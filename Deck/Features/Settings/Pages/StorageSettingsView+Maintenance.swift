@@ -156,16 +156,18 @@ extension StorageSettingsView {
 
         guard alert.runModal() == .alertFirstButtonReturn else { return }
 
-        let restored = DeckSQLManager.shared.restoreDatabaseRecoveryBackupNow()
         Task {
+            // An encrypted backup is only restored with its key.
+            if DeckUserDefaults.securityModeEnabled { _ = await SecurityService.requestKey() }
+            let restored = DeckSQLManager.shared.restoreDatabaseRecoveryBackupNow()
             if restored, DeckUserDefaults.securityModeEnabled {
                 DeckSQLManager.shared.createDatabaseRecoveryBackupNow()
                 await DeckDataStore.shared.encryptionChanged?()
             }
             await DeckDataStore.shared.loadInitialData()
+            refreshRecoveryBackupAvailability()
+            refreshStorageInfo(force: true)
         }
-        refreshRecoveryBackupAvailability()
-        refreshStorageInfo(force: true)
     }
     
     func switchBackToDefaultStorage() {

@@ -4303,4 +4303,288 @@ theorem aligned_input_advances (x y : Int) (hx : x ≤ 0) (hy : 0 ≤ y) (moving
 
 end HistoryWheel
 
+-- =============================================================================
+-- The key of the history in the Keychain (issue 329)
+-- =============================================================================
+
+/-! `KeychainKeySource` in `Deck/Core/Security`, for every key, every stamp, every status and any number of callers and steps. -/
+namespace KeychainKey
+
+/-- What the Keychain says to one question. -/
+inductive Answer (Value : Type) where
+  | found (value : Value)
+  | missing
+  | failed (status : Int)
+
+inductive Failure where
+  | refused
+  | unavailable (status : Int)
+deriving DecidableEq
+
+/-- `KeychainKeyFailure.init`: errSecInteractionNotAllowed and errSecInteractionRequired. -/
+def failure (status : Int) : Failure :=
+  if status = -25308 ∨ status = -25315 then .unavailable status else .refused
+
+inductive Reading (Key : Type) where
+  | key (value : Key)
+  | none
+  | failed (failure : Failure)
+
+/-- The answers to one attempt of `readItems`. They may come from different moments: other processes and the person change the
+items between two questions, so nothing relates the answers to each other. -/
+structure Attempt (Key Stamp : Type) where
+  stamp : Answer Stamp
+  /-- The item of this team: the key that belongs with that original, or none any more. -/
+  copy : Answer (Option Key × Stamp)
+  original : Answer Key
+  /-- 0 for success, -25299 for an original that is there already. -/
+  add : Int
+
+/-- What a reading did to the Keychain. -/
+inductive Effect (Key Stamp : Type) where
+  | readsStamp
+  | readsCopy
+  /-- The only question that macOS may put to the person about an item of another team. -/
+  | readsOriginal
+  | savesCopy (key : Key) (stamp : Stamp)
+  | addsOriginal (key : Key)
+deriving DecidableEq
+
+variable {Key Stamp : Type} [DecidableEq Stamp]
+
+/-- One attempt. No reading means that another process was faster and the next attempt looks again. -/
+def attempt (creating : Bool) (new : Key) (a : Attempt Key Stamp) : List (Effect Key Stamp) × Option (Reading Key) :=
+  match a.stamp with
+  | .failed status => ([.readsStamp], some (.failed (.unavailable status)))
+  | .found stamp =>
+    let fromOriginal : List (Effect Key Stamp) × Option (Reading Key) :=
+      match a.original with
+      | .found key => ([.readsStamp, .readsCopy, .readsOriginal, .savesCopy key stamp], some (.key key))
+      | .failed status => ([.readsStamp, .readsCopy, .readsOriginal], some (.failed (failure status)))
+      | .missing => ([.readsStamp, .readsCopy, .readsOriginal], none)
+    match a.copy with
+    | .found (key, copied) =>
+      if copied = stamp then ([.readsStamp, .readsCopy], some (match key with | some key => .key key | none => .none))
+      else fromOriginal
+    | .failed status => ([.readsStamp, .readsCopy], some (.failed (failure status)))
+    | .missing => fromOriginal
+  | .missing =>
+    let add (key : Key) : List (Effect Key Stamp) × Option (Reading Key) :=
+      ([.readsStamp, .readsCopy, .addsOriginal key],
+        if a.add = 0 then some (.key key) else if a.add = -25299 then none else some (.failed (failure a.add)))
+    match a.copy with
+    | .failed status => ([.readsStamp, .readsCopy], some (.failed (failure status)))
+    | .found (some key, _) => add key
+    | .found (none, _) | .missing => if creating then add new else ([.readsStamp, .readsCopy], some .none)
+
+/-- `readItems`. -/
+def read (creating : Bool) (new : Key) (first second : Attempt Key Stamp) : List (Effect Key Stamp) × Reading Key :=
+  match attempt creating new first with
+  | (effects, some reading) => (effects, reading)
+  | (effects, none) =>
+    match attempt creating new second with
+    | (more, some reading) => (effects ++ more, reading)
+    | (more, none) => (effects ++ more, .failed (.unavailable (-25299)))
+
+section Renaming
+/-! Why finitely many cases stand for all. Keys and stamps are only passed on or compared, so other keys and stamps with the same
+equalities give the same steps. A status counts by its class. The tests run every case that is left. -/
+
+variable {Key' Stamp' : Type} [DecidableEq Stamp']
+
+def Answer.map {A B : Type} (f : A → B) : Answer A → Answer B
+  | .found value => .found (f value)
+  | .missing => .missing
+  | .failed status => .failed status
+
+def Reading.map (f : Key → Key') : Reading Key → Reading Key'
+  | .key value => .key (f value)
+  | .none => .none
+  | .failed failure => .failed failure
+
+def Effect.map (f : Key → Key') (g : Stamp → Stamp') : Effect Key Stamp → Effect Key' Stamp'
+  | .readsStamp => .readsStamp
+  | .readsCopy => .readsCopy
+  | .readsOriginal => .readsOriginal
+  | .savesCopy key stamp => .savesCopy (f key) (g stamp)
+  | .addsOriginal key => .addsOriginal (f key)
+
+def Attempt.map (f : Key → Key') (g : Stamp → Stamp') (a : Attempt Key Stamp) : Attempt Key' Stamp' :=
+  ⟨a.stamp.map g, a.copy.map fun (key, stamp) => (key.map f, g stamp), a.original.map f, a.add⟩
+
+theorem attemptRenames (f : Key → Key') (g : Stamp → Stamp') (injective : ∀ x y, g x = g y → x = y)
+    (creating : Bool) (new : Key) (a : Attempt Key Stamp) :
+    attempt creating (f new) (a.map f g) =
+      ((attempt creating new a).1.map (Effect.map f g), (attempt creating new a).2.map (Reading.map f)) := by
+  have same (x y : Stamp) : (g x = g y) = (x = y) := propext ⟨injective x y, fun h => by rw [h]⟩
+  obtain ⟨stamp, copy, original, add⟩ := a
+  by_cases added : add = 0 <;> by_cases there : add = -25299 <;>
+    cases stamp <;> rcases copy with ⟨_ | _, _⟩ | _ | _ <;> cases original <;> cases creating <;>
+    simp only [attempt, Attempt.map, Answer.map, Option.map, same, added, there] <;>
+    (try split) <;> simp_all [Effect.map, Reading.map]
+
+/-- The steps and the reading of `readItems` do not depend on which keys and stamps there are. -/
+theorem readRenames (f : Key → Key') (g : Stamp → Stamp') (injective : ∀ x y, g x = g y → x = y)
+    (creating : Bool) (new : Key) (first second : Attempt Key Stamp) :
+    read creating (f new) (first.map f g) (second.map f g) =
+      ((read creating new first second).1.map (Effect.map f g), (read creating new first second).2.map f) := by
+  simp only [read, attemptRenames f g injective]
+  rcases attempt creating new first with ⟨effects, _ | reading⟩ <;>
+    rcases attempt creating new second with ⟨more, _ | next⟩ <;> simp [Reading.map]
+
+end Renaming
+
+/-- A reading ends as a refusal unless macOS says that it could not ask. No status is left out. -/
+theorem everyStatusCounts (status : Int) :
+    failure status = .refused ∨ status = -25308 ∨ status = -25315 := by
+  unfold failure; split <;> simp_all
+
+/-- After a refusal nothing more is asked in the same reading: a failed answer is the last one. -/
+theorem refusalEndsAttempt (creating : Bool) (new : Key) (a : Attempt Key Stamp) (status : Int) :
+    (a.stamp = .failed status → (attempt creating new a).1 = [.readsStamp]) ∧
+    (∀ stamp, a.stamp = .found stamp → a.copy = .failed status →
+      attempt creating new a = ([.readsStamp, .readsCopy], some (.failed (failure status)))) ∧
+    (∀ stamp, a.stamp = .found stamp → a.copy = .missing → a.original = .failed status →
+      attempt creating new a = ([.readsStamp, .readsCopy, .readsOriginal], some (.failed (failure status)))) := by
+  refine ⟨fun h => ?_, fun stamp h c => ?_, fun stamp h c o => ?_⟩
+  · simp [attempt, h]
+  · simp [attempt, h, c]
+  · simp [attempt, h, c, o]
+
+/-- With a copy of the original that is there, the original is not read, so macOS has nothing to ask. -/
+theorem copyIsEnough (creating : Bool) (new key : Key) (stamp : Stamp) (a second : Attempt Key Stamp)
+    (there : a.stamp = .found stamp) (copied : a.copy = .found (some key, stamp)) :
+    read creating new a second = ([.readsStamp, .readsCopy], .key key) := by
+  simp [read, attempt, there, copied]
+
+/-- A key that was given up while macOS kept its original does not come back, and nobody is asked for it. -/
+theorem givenUpStaysGivenUp (creating : Bool) (new : Key) (stamp : Stamp) (a second : Attempt Key Stamp)
+    (there : a.stamp = .found stamp) (givenUp : a.copy = .found (none, stamp)) :
+    read creating new a second = ([.readsStamp, .readsCopy], .none) := by
+  simp [read, attempt, there, givenUp]
+
+/-- A new key is only stored when both items are missing, and only when it was wanted. Nothing that failed counts as missing. -/
+theorem newKeyOnlyWhenMissing (creating : Bool) (new key : Key) (a : Attempt Key Stamp)
+    (added : Effect.addsOriginal key ∈ (attempt creating new a).1) :
+    a.stamp = .missing ∧ ((∃ stamp, a.copy = .found (some key, stamp)) ∨
+      ((a.copy = .missing ∨ ∃ stamp, a.copy = .found (none, stamp)) ∧ creating = true ∧ key = new)) := by
+  obtain ⟨stamp, copy, original, add⟩ := a
+  cases stamp with
+  | failed => simp [attempt] at added
+  | found stamp =>
+    rcases copy with ⟨_ | _, _⟩ | _ | _ <;> cases original <;> simp only [attempt] at added <;>
+      (try split at added) <;> simp at added
+  | missing =>
+    rcases copy with ⟨_ | copied, stamp⟩ | _ | _
+    · cases creating <;> simp [attempt] at added; exact ⟨rfl, .inr ⟨.inr ⟨stamp, rfl⟩, rfl, added⟩⟩
+    · simp [attempt] at added; exact ⟨rfl, .inl ⟨stamp, by rw [added]⟩⟩
+    · cases creating <;> simp [attempt] at added; exact ⟨rfl, .inr ⟨.inl rfl, rfl, added⟩⟩
+    · simp [attempt] at added
+
+/-- The copy only ever gets what the original held, with the stamp that was read before it. -/
+theorem copyIsOfOriginal (creating : Bool) (new key : Key) (stamp : Stamp) (a : Attempt Key Stamp)
+    (saved : Effect.savesCopy key stamp ∈ (attempt creating new a).1) :
+    a.stamp = .found stamp ∧ a.original = .found key := by
+  obtain ⟨there, copy, original, add⟩ := a
+  cases there with
+  | failed => simp [attempt] at saved
+  | missing =>
+    rcases copy with ⟨_ | _, _⟩ | _ | _ <;> cases creating <;> simp [attempt] at saved
+  | found there =>
+    rcases copy with ⟨_ | _, _⟩ | _ | _ <;> cases original <;> simp only [attempt] at saved <;>
+      (try split at saved) <;> simp at saved <;> simp [saved]
+
+section Memory
+/-! The memory of the source, for any number of callers, readings, refusals and locked screens, in any order. The queue lets one
+reading run at a time, so a state has one reading or none. -/
+
+structure State where
+  /-- The generation of the reading that found the key in the memory. -/
+  key : Option Nat
+  isRefused : Bool
+  generation : Nat
+  /-- The generation in which the running reading began. Only it may bring up a question. -/
+  reading : Option Nat
+  /-- How many wait for the key however long it takes, as `loadOnceAllowed` does. -/
+  waiting : Nat
+  /-- Counted for the proofs. -/
+  questions : Nat
+  refusals : Nat
+  wishes : Nat
+
+inductive Step : State → State → Prop
+  | begins (s : State) (empty : s.key = none) (willing : s.isRefused = false) (alone : s.reading = none) :
+      Step s { s with reading := some s.generation }
+  | asks (s : State) (running : s.reading.isSome) : Step s { s with questions := s.questions + 1 }
+  | finds (s : State) (began : Nat) (running : s.reading = some began) :
+      Step s { s with reading := none, key := if began = s.generation then some began else s.key, waiting := 0 }
+  | isRefused (s : State) (running : s.reading.isSome) :
+      Step s { s with reading := none, isRefused := true, refusals := s.refusals + 1 }
+  | findsNothing (s : State) : Step s { s with reading := none }
+  /-- Looks for the key and joins those who wait in one step of the lock. -/
+  | waits (s : State) (empty : s.key = none) : Step s { s with waiting := s.waiting + 1 }
+  /-- `askAgain`, also while a reading runs. -/
+  | wants (s : State) : Step s { s with isRefused := false, wishes := s.wishes + 1 }
+  /-- `forget`, also while a reading runs. -/
+  | forgets (s : State) : Step s { s with key := none, generation := s.generation + 1 }
+
+inductive Reachable : State → Prop
+  | start : Reachable ⟨none, false, 0, none, 0, 0, 0, 0⟩
+  | step {s t : State} : Reachable s → Step s t → Reachable t
+
+def Invariant (s : State) : Prop :=
+  s.refusals ≤ s.wishes + 1 ∧
+  (s.isRefused = false → s.refusals ≤ s.wishes) ∧
+  (s.reading.isSome → s.refusals ≤ s.wishes) ∧
+  (∀ found, s.key = some found → found = s.generation) ∧
+  (s.waiting = 0 ∨ s.key = none)
+
+theorem invariantHolds {s : State} (reachable : Reachable s) : Invariant s := by
+  induction reachable with
+  | start => simp [Invariant]
+  | step _ step held =>
+    obtain ⟨bounded, willing, running, current, answered⟩ := held
+    cases step with
+    | begins empty isWilling alone => exact ⟨bounded, willing, fun _ => willing isWilling, current, answered⟩
+    | asks isRunning => exact ⟨bounded, willing, running, current, answered⟩
+    | finds began isRunning =>
+      refine ⟨bounded, willing, fun h => by simp at h, fun found h => ?_, .inl rfl⟩
+      dsimp only at h; split at h
+      · simp at h; dsimp only; omega
+      · exact current found h
+    | isRefused isRunning =>
+      have := running isRunning
+      exact ⟨by dsimp only; omega, fun h => by simp at h, fun h => by simp at h, current, answered⟩
+    | findsNothing => exact ⟨bounded, willing, fun h => by simp at h, current, answered⟩
+    | waits empty => exact ⟨bounded, willing, running, current, .inr empty⟩
+    | wants =>
+      exact ⟨by dsimp only; omega, fun _ => by dsimp only; omega, fun _ => by dsimp only; omega, current, answered⟩
+    | forgets => exact ⟨bounded, willing, running, fun _ h => by simp at h, .inr rfl⟩
+
+/-- However long Deck runs and however many callers want the key, the person refuses at most once, and once more each time that
+they wanted to be asked. -/
+theorem refusalsAreBounded {s : State} (reachable : Reachable s) : s.refusals ≤ s.wishes + 1 :=
+  (invariantHolds reachable).1
+
+/-- After a refusal no reading begins and nothing is asked, until the person wants it. -/
+theorem nothingIsAskedAfterRefusal {s t : State} (refused : s.isRefused = true) (step : Step s t)
+    (began : s.reading = none) : t.reading = none ∧ t.questions = s.questions := by
+  cases step <;> simp_all
+
+/-- The key in the memory was read after the screen was last locked. -/
+theorem memoryIsCurrent {s : State} (reachable : Reachable s) (found : Nat) (held : s.key = some found) :
+    found = s.generation :=
+  (invariantHolds reachable).2.2.2.1 found held
+
+/-- Nobody goes on waiting while the memory has the key. -/
+theorem nobodyIsForgotten {s : State} (reachable : Reachable s) (found : Nat) (held : s.key = some found) :
+    s.waiting = 0 := by
+  rcases (invariantHolds reachable).2.2.2.2 with h | h
+  · exact h
+  · simp [h] at held
+
+end Memory
+
+end KeychainKey
+
 end DeckVerification

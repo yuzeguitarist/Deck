@@ -505,7 +505,7 @@ extension DeckSQLManager {
 
             guard let matches = await encryptedSearchCache.matchingIDs(
                 in: rows, keyword: lowercasedKeyword, limit: limit - matchingIds.count,
-                scope: scope, revision: revision, firstRowIndex: scanned, loadKey: SecurityService.loadSearchKey
+                scope: scope, revision: revision, firstRowIndex: scanned, loadKey: SecurityService.loadKey
             ) else { return [] }
             matchingIds.append(contentsOf: matches)
 
@@ -724,6 +724,8 @@ extension DeckSQLManager {
 
             cursor = self.cursor(from: rows.last)
 
+            guard let key = await SecurityService.loadKey() else { break }
+            func open(_ text: String) -> String { HistoryCipher.open(text, isSealed: true, with: key) ?? "" }
             for row in rows {
                 guard matchingIds.count < limit else { break }
                 guard !Task.isCancelled else { break }
@@ -734,13 +736,13 @@ extension DeckSQLManager {
                     let rawAppName = try row.get(Col.appName)
                     let rawCustomTitle = (try? row.get(Col.customTitle)) ?? nil
 
-                    let appName = decryptString(rawAppName)
+                    let appName = open(rawAppName)
                     if let encryptedAppFilter,
                        !encryptedAppFilter.matches(appName: appName, appPath: (try? row.get(Col.appPath)) ?? "") {
                         continue
                     }
-                    let searchText = decryptString(rawSearchText)
-                    let customTitle = rawCustomTitle.map { decryptString($0) } ?? ""
+                    let searchText = open(rawSearchText)
+                    let customTitle = rawCustomTitle.map(open) ?? ""
 
                     if !customTitle.isEmpty {
                         let range = NSRange(customTitle.startIndex..., in: customTitle)

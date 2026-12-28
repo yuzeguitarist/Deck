@@ -435,7 +435,7 @@ jobs:
           HISTORY_STRIP: ${{ contains(fromJSON(needs.changes.outputs.scenarios), 'history-strip') }}
         run: |
           scenarios=()
-          if [[ "$STORAGE" == true ]]; then scenarios+=(paging deferred-text search-quality storage-upgrade); fi
+          if [[ "$STORAGE" == true ]]; then scenarios+=(paging deferred-text search-quality storage-upgrade key-access key-access-later); fi
           if [[ "$HISTORY_STRIP" == true ]]; then scenarios+=(history-strip); fi
           for scenario in "${scenarios[@]}"; do
             store="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-ci.XXXXXX")"
@@ -616,6 +616,9 @@ jobs:
           restore-keys: xcode-27.1-${{ runner.arch }}-unit-
       - name: Run the tests
         if: contains(fromJSON(needs.changes.outputs.scenarios), 'unit')
+        env:
+          # The login keychain of this machine is nobody's.
+          TEST_RUNNER_DECK_TEST_KEYCHAIN: 1
         run: |
           mkdir "$RUNNER_TEMP/deck-results"
           xcodebuild test -quiet \

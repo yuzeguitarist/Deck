@@ -26,13 +26,13 @@ extension MemOptBenchmark {
         manager.createDatabaseRecoveryBackupNow(synchronous: true)
         let backupURL = URL(fileURLWithPath: manager.getDatabaseRecoveryBackupPath())
         guard FileManager.default.fileExists(atPath: backupURL.path),
-              let key = SecurityService.shared.getOrCreateEncryptionKey() else {
+              let key = await SecurityService.requestKey(creating: true) else {
             throw BenchError("missing recovery backup or isolated key")
         }
         let originalBackup = try Data(contentsOf: backupURL)
 
         MemOptIsolation.isProtected = true
-        guard await manager.migrateEncryption(encrypt: true) else {
+        guard await setEncryption(true, manager: manager) else {
             throw BenchError("failed to encrypt live history")
         }
         let attachment = Data(repeating: 0x5C, count: Const.largeBlobThreshold + 1)

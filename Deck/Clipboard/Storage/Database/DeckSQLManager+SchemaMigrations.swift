@@ -302,12 +302,13 @@ extension DeckSQLManager {
 
         Task(priority: .background) { [weak self] in
             guard let self else { return }
-            await self.performFileSearchTextBackfill()
+            guard await self.performFileSearchTextBackfill() else { return }
             DeckUserDefaults.fileSearchTextBackfillVersion = Self.fileSearchTextBackfillTargetVersion
         }
     }
 
-    private func performFileSearchTextBackfill() async {
+    /// False if Deck may not have the key. It is done at another launch then.
+    private func performFileSearchTextBackfill() async -> Bool {
         let batchSize = 200
         var lastSeenID: Int64 = 0
         var updated = 0
@@ -330,15 +331,15 @@ extension DeckSQLManager {
                 lastSeenID = lastID
             }
 
+            guard let cipher = await SecurityService.prepareKey() else { return false }
             for row in rows {
                 guard !Task.isCancelled else { break }
                 do {
                     let id = try row.get(Col.id)
-                    let rawSearchText = try row.get(Col.searchText)
-                    let existingSearchText = decryptString(rawSearchText)
-
-                    let rawData = try row.get(Col.data)
-                    let decodedData = decryptData(rawData)
+                    guard let existingSearchText = HistoryCipher.open(
+                        try row.get(Col.searchText), isSealed: cipher.isEncrypting, with: cipher.key
+                    ), let decodedData = HistoryCipher.open(try row.get(Col.data), isSealed: cipher.isEncrypting, with: cipher.key)
+                    else { continue }
                     guard let text = String(data: decodedData, encoding: .utf8) else { continue }
                     let paths = text.components(separatedBy: "\n").filter { !$0.isEmpty }
                     let newSearchText = ClipboardItem.searchTextForFilePaths(paths)
@@ -370,6 +371,7 @@ extension DeckSQLManager {
         if updated > 0 {
             await log.info("File search text backfill completed: \(updated) items updated")
         }
+        return true
     }
 
     private nonisolated func migrateLargeImagesIfNeeded(
@@ -430,21 +432,21 @@ extension DeckSQLManager {
                     return false
                 }
 
-                guard let item = rowToClipboardItem(row, isEncrypted: nil) else { continue }
-                guard item.data.count > Const.largeBlobThreshold else { continue }
-                guard let rowId = try? row.get(Col.id) else { continue }
+                // Without the key nothing counts as done.
+                guard let cipher = await SecurityService.prepareKey(), let items = await items(from: [row], loadFullData: true) else { return false }
+                guard let item = items.first, item.data.count > Const.largeBlobThreshold, let rowId = item.id else { continue }
 
                 guard let lease = await BlobStorage.acquireStagingLease() else { return false }
                 defer { withExtendedLifetime(lease) {} }
-                let path = await BlobStorage.shared.storeAsync(data: item.data, uniqueId: item.uniqueId, lease: lease)
+                let path = await BlobStorage.shared.storeAsync(data: item.data, uniqueId: item.uniqueId, key: cipher.key, lease: lease)
 
                 guard let path else { continue }
 
                 // Avoid storing preview duplicates for blob-backed items.
-                guard let encryptedData = encryptData(Data()) else { return false }
+                guard let encryptedData = cipher.seal(Data()) else { return false }
 
                 let updated = await withDBAsyncBackground {
-                    guard let db = self.db, let table = self.table,
+                    guard cipher.isCurrent, let db = self.db, let table = self.table,
                           Self.database(db, matches: lease) else { return false }
                     let query = table.filter(Col.id == rowId)
                     try db.run(query.update(

@@ -72,6 +72,10 @@ enum MemOptBenchmark {
             try await checkEncryptedSearchCache()
         case "storage-upgrade":
             try await checkStorageUpgrade(manager: manager, storage: storage)
+        case "key-access":
+            try await checkKeyAccess(manager: manager)
+        case "key-access-later":
+            try await checkWorkBeforeAccess(manager: manager)
         case "filter-switch":
             await measureFilterSwitch(manager: manager)
         case "ai-chat":

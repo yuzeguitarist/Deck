@@ -237,17 +237,17 @@ enum ClipItemMenu {
         if item.itemType == .text || item.itemType == .code || item.itemType == .richText {
             let stegoMenu = PanelMenuList()
             stegoMenu.add(ClipItemContextMenuText.stegoToImage, symbol: "photo") {
-                stegoEncodeToImage(item: item)
+                Task { await stegoEncodeToImage(item: item) }
             }
             stegoMenu.add(ClipItemContextMenuText.stegoToText, symbol: "text.badge.plus") {
-                stegoEncodeToText(item: item)
+                Task { await stegoEncodeToText(item: item) }
             }
             menu.addSubmenu(ClipItemContextMenuText.steganography, symbol: "lock.doc", stegoMenu)
         }
 
         if item.itemType == .image || item.itemType == .text || item.itemType == .code || item.itemType == .richText {
             menu.add(ClipItemContextMenuText.decodeStego, symbol: "lock.open") {
-                stegoDecodeFromItem(item: item)
+                Task { await stegoDecodeFromItem(item: item) }
             }
         }
 
@@ -375,7 +375,7 @@ enum ClipItemMenu {
         }
     }
 
-    private static func stegoEncodeToImage(item: ClipboardItem) {
+    private static func stegoEncodeToImage(item: ClipboardItem) async {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
@@ -386,7 +386,7 @@ enum ClipItemMenu {
             showAlert(title: String(localized: "无法读取图片"), message: String(localized: "请选择可用的图片文件。"))
             return
         }
-        guard let stegoData = SteganographyService.shared.encode(text: item.searchText, into: imageData) else {
+        guard let stegoData = await SteganographyService.shared.encode(text: item.searchText, into: imageData) else {
             showAlert(title: String(localized: "隐写失败"), message: String(localized: "图片容量不足或加密失败。"))
             return
         }
@@ -404,16 +404,16 @@ enum ClipItemMenu {
         DeckViewModel.shared.storeAndCopy(newItem)
     }
 
-    private static func stegoEncodeToText(item: ClipboardItem) {
-        guard let encoded = SteganographyService.shared.encode(text: item.searchText, asZeroWidthWithCover: nil) else {
+    private static func stegoEncodeToText(item: ClipboardItem) async {
+        guard let encoded = await SteganographyService.shared.encode(text: item.searchText, asZeroWidthWithCover: nil) else {
             showAlert(title: String(localized: "隐写失败"), message: String(localized: "加密失败或内容为空。"))
             return
         }
         DeckViewModel.shared.storeAndCopy(makeTextItem(from: encoded))
     }
 
-    private static func stegoDecodeFromItem(item: ClipboardItem) {
-        guard let decoded = SteganographyService.shared.decodeIfPossible(from: item) else {
+    private static func stegoDecodeFromItem(item: ClipboardItem) async {
+        guard let decoded = await SteganographyService.shared.decodeIfPossible(from: item) else {
             showAlert(title: String(localized: "未检测到隐写内容"), message: String(localized: "请确认载体未被压缩或密钥一致。"))
             return
         }

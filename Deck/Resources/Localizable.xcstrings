@@ -26716,6 +26716,54 @@
         }
       }
     },
+    "允许访问…" : {
+      "comment" : "Button below “Can’t access encryption key”: macOS then asks for access to the keychain",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zugriff erlauben…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow Access…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autoriser l’accès…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アクセスを許可…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "접근 허용…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许访问…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許取用⋯"
+          }
+        }
+      }
+    },
     "先显示缓存，再同步最新内容" : {
       "comment" : "History loading subtitle",
       "extractionState" : "stale",
@@ -31033,6 +31081,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "剪貼板歷史已加密"
+          }
+        }
+      }
+    },
+    "剪贴板历史不再加密。macOS 不允许 Deck 删除旧版本创建的密钥。若要删除，请在“钥匙串访问”中移除所有名为“com.deck.encryption”的项目。" : {
+      "comment" : "The history was decrypted, but the key of an older version is still in the keychain. Keychain Access is the app of macOS",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Zwischenablageverlauf ist nicht mehr verschlüsselt. macOS lässt nicht zu, dass Deck einen Schlüssel löscht, den eine ältere Version erstellt hat. Um ihn zu löschen, entfernen Sie in der Schlüsselbundverwaltung alle Objekte mit dem Namen „com.deck.encryption“."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clipboard history is no longer encrypted. macOS doesn’t let Deck delete a key that an older version created. To delete it, remove all items named “com.deck.encryption” in Keychain Access."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’historique du presse-papiers n’est plus chiffré. macOS n’autorise pas Deck à supprimer une clé créée par une version antérieure. Pour la supprimer, retirez tous les éléments nommés « com.deck.encryption » dans Trousseaux d’accès."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クリップボード履歴は暗号化されなくなりました。以前のバージョンが作成したキーは、macOS により Deck から削除できません。削除するには、「キーチェーンアクセス」で「com.deck.encryption」という名前の項目をすべて削除してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "클립보드 기록이 더 이상 암호화되지 않습니다. macOS는 Deck이 이전 버전에서 생성한 키를 삭제하도록 허용하지 않습니다. 삭제하려면 ‘키체인 접근’에서 이름이 ‘com.deck.encryption’인 항목을 모두 제거하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "剪贴板历史不再加密。macOS 不允许 Deck 删除旧版本创建的密钥。若要删除，请在“钥匙串访问”中移除所有名为“com.deck.encryption”的项目。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "剪貼板歷史不再加密。macOS 不允許 Deck 刪除舊版本建立的金鑰。若要刪除，請在「鑰匙圈存取」中移除所有名為「com.deck.encryption」的項目。"
           }
         }
       }
@@ -38102,53 +38198,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "安全"
-          }
-        }
-      }
-    },
-    "安全模式加密失败，请重新认证或关闭安全模式后重试" : {
-      "comment" : "Security mode encryption failed",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Verschlüsselung im Sicherheitsmodus fehlgeschlagen. Bitte erneut authentifizieren oder Sicherheitsmodus deaktivieren und erneut versuchen."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Security mode encryption failed. Re-authenticate or turn off security mode, then try again."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Échec du chiffrement en mode sécurisé. Réauthentifiez-vous ou désactivez le mode sécurisé, puis réessayez."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "セキュリティモードの暗号化に失敗しました。再認証するか、セキュリティモードをオフにして再試行してください"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "안전 모드 암호화에 실패했습니다. 다시 인증하거나 안전 모드를 끈 뒤 다시 시도하세요."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "安全模式加密失败，请重新认证或关闭安全模式后重试"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "安全模式加密失敗，請重新驗證或關閉安全模式後重試"
           }
         }
       }
@@ -54999,6 +55048,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法存取所選檔案夾：%@"
+          }
+        }
+      }
+    },
+    "无法访问加密密钥" : {
+      "comment" : "Title in the panel: security mode is on, but Deck may not read its key",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kein Zugriff auf den Verschlüsselungsschlüssel"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Can’t access encryption key"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible d’accéder à la clé de chiffrement"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暗号化キーにアクセスできません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "암호화 키에 접근할 수 없습니다"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法访问加密密钥"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法取用加密金鑰"
           }
         }
       }
@@ -75780,6 +75877,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "若要讀取剪貼板歷史，請驗證身分。"
+          }
+        }
+      }
+    },
+    "若要读取历史记录并保存新复制的内容，请允许 Deck 访问钥匙串。" : {
+      "comment" : "Message below “Can’t access encryption key”",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um den Verlauf zu lesen und neue Kopien zu sichern, erlauben Sie Deck den Zugriff auf den Schlüsselbund."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To read your history and save what you copy, allow Deck to access the keychain."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pour lire l’historique et enregistrer ce que vous copiez, autorisez Deck à accéder au trousseau."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "履歴を読み取り、新しくコピーした内容を保存するには、Deck にキーチェーンへのアクセスを許可してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기록을 읽고 새로 복사한 내용을 저장하려면 Deck이 키체인에 접근하도록 허용하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "若要读取历史记录并保存新复制的内容，请允许 Deck 访问钥匙串。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "若要讀取歷史記錄並儲存新拷貝的內容，請允許 Deck 取用鑰匙圈。"
           }
         }
       }

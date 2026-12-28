@@ -337,7 +337,7 @@ final class TemplatePayloadStore {
         try ensureDirectory()
 
         let encrypt = DeckUserDefaults.securityModeEnabled
-        let key = encrypt ? SecurityService.shared.getOrCreateEncryptionKey() : nil
+        let key = encrypt ? SecurityService.historyKey.key : nil
         if encrypt && key == nil {
             throw TemplatePayloadStoreError.encryptionFailed
         }
@@ -366,7 +366,7 @@ final class TemplatePayloadStore {
         let key: SymmetricKey? = if let decryptionKey {
             decryptionKey
         } else if useSecurityModeDefault && DeckUserDefaults.securityModeEnabled {
-            SecurityService.shared.existingEncryptionKey()
+            SecurityService.historyKey.key
         } else {
             nil
         }

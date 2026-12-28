@@ -12,7 +12,7 @@ extension DeckSQLManager {
             let query = table.order(Col.ts.desc).limit(limit, offset: offset)
             return Array(try db.prepare(query))
         } ?? []
-        return rows.compactMap { rowToClipboardItem($0, loadFullData: loadFullData) }
+        return await mapRowsToClipboardItems(rows, loadFullData: loadFullData)
     }
 
     func fetchAllBeforeCursor(
@@ -29,15 +29,7 @@ extension DeckSQLManager {
             query = query.order(Col.ts.desc, Col.id.desc).limit(limit)
             return Array(try db.prepare(query))
         } ?? []
-        return rows.compactMap { rowToClipboardItem($0, loadFullData: loadFullData) }
-    }
-
-    func fetchAll(limit: Int = 10000, offset: Int = 0, loadFullData: Bool = false) -> [ClipboardItem] {
-        let rows: [Row] = withReadDB { db, table in
-            let query = table.order(Col.ts.desc).limit(limit, offset: offset)
-            return Array(try db.prepare(query))
-        } ?? []
-        return rows.compactMap { rowToClipboardItem($0, loadFullData: loadFullData) }
+        return await mapRowsToClipboardItems(rows, loadFullData: loadFullData)
     }
 
     /// Images with a smaller id, the newest first. Nil if the history can't be read.
@@ -50,7 +42,7 @@ extension DeckSQLManager {
             ))
         }
         guard let rows else { return nil }
-        return await mapRowsToClipboardItems(rows)
+        return await items(from: rows)
     }
 
     func countImages(below id: Int64) async -> Int {
@@ -97,11 +89,13 @@ extension DeckSQLManager {
             let encrypted = try row.get(Col.isEncrypted)
             // Legacy rows may carry plaintext under the encrypted flag, including Base64 text.
             if expectedItem != nil, encrypted, let sealed = Data(base64Encoded: rawText), sealed.count >= 28 {
-                guard let key = SecurityService.shared.existingEncryptionKey() else { return nil }
+                guard let key = SecurityService.historyKey.key else { return nil }
                 guard let plaintext = SecurityService.decryptWithKeySilently(sealed, using: key) else { return rawText }
                 return String(data: plaintext, encoding: .utf8)
             }
-            return self.decryptString(rawText, force: encrypted || isEncrypted == true)
+            return HistoryCipher.open(
+                rawText, isSealed: encrypted || isEncrypted == true || DeckUserDefaults.securityModeEnabled, with: SecurityService.historyKey.key
+            )
         } ?? nil
         if let expectedItem, expectedItem.generation != currentStorageGeneration { return nil }
         return text
@@ -175,9 +169,9 @@ extension DeckSQLManager {
             } ?? nil
             guard !Task.isCancelled, let raw, currentStorageGeneration == generation else { return nil }
             guard raw.encrypted || DeckUserDefaults.securityModeEnabled else { return raw.data }
-            let key = await SecurityService.loadSearchKey()
+            let key = await SecurityService.loadKey()
             guard !Task.isCancelled, currentStorageGeneration == generation else { return nil }
-            return key.flatMap { SecurityService.decryptWithKeySilently(raw.data, using: $0) } ?? raw.data
+            return HistoryCipher.open(raw.data, isSealed: true, with: key)
         } onCancel: {
             cancelled.withLock { $0 = true }
         }
@@ -195,7 +189,7 @@ extension DeckSQLManager {
         } ?? nil
         guard let raw else { return nil }
         let shouldDecrypt = raw.encrypted || isEncrypted == true || DeckUserDefaults.securityModeEnabled
-        return shouldDecrypt ? decryptData(raw.data, force: true) : raw.data
+        return HistoryCipher.open(raw.data, isSealed: shouldDecrypt, with: SecurityService.historyKey.key)
     }
 
     func fetchData(for id: Int64, isEncrypted: Bool? = nil) -> Data? {
@@ -203,8 +197,8 @@ extension DeckSQLManager {
             let query = table.select(Col.data).filter(Col.id == id).limit(1)
             guard let row = try db.pluck(query) else { return nil }
             let rawData = try row.get(Col.data)
-            let shouldDecrypt = isEncrypted ?? DeckUserDefaults.securityModeEnabled
-            return self.decryptData(rawData, force: shouldDecrypt)
+            let shouldDecrypt = isEncrypted == true || DeckUserDefaults.securityModeEnabled
+            return HistoryCipher.open(rawData, isSealed: shouldDecrypt, with: SecurityService.historyKey.key)
         } ?? nil
     }
 
@@ -229,12 +223,9 @@ extension DeckSQLManager {
             guard !Task.isCancelled, let payload,
                   matchesHistoryImageStorage(path: path, generation: generation) else { return nil }
             guard payload.encrypted || DeckUserDefaults.securityModeEnabled else { return payload.data }
-            let key = await MainActor.run { () -> SymmetricKey? in
-                guard matchesHistoryImageStorage(path: path, generation: generation) else { return nil }
-                return SecurityService.shared.getOrCreateEncryptionKey()
-            }
+            let key = await SecurityService.loadKey()
             guard !Task.isCancelled, matchesHistoryImageStorage(path: path, generation: generation) else { return nil }
-            let data = key.flatMap { SecurityService.decryptWithKeySilently(payload.data, using: $0) } ?? payload.data
+            let data = HistoryCipher.open(payload.data, isSealed: true, with: key)
             guard !Task.isCancelled, matchesHistoryImageStorage(path: path, generation: generation) else { return nil }
             return data
         } onCancel: {
@@ -246,7 +237,9 @@ extension DeckSQLManager {
         withReadDB { db, table in
             let query = table.select(Col.clipboardRepresentations, Col.isEncrypted).filter(Col.id == id)
             guard let row = try db.pluck(query), let data = try row.get(Col.clipboardRepresentations) else { return nil }
-            return self.decryptData(data, force: try row.get(Col.isEncrypted))
+            return HistoryCipher.open(
+                data, isSealed: try row.get(Col.isEncrypted) || DeckUserDefaults.securityModeEnabled, with: SecurityService.historyKey.key
+            )
         } ?? nil
     }
 

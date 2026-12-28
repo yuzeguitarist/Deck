@@ -211,7 +211,7 @@ final class CloudSyncService {
             let number = try DeviceSecrets.number()
             let device = String(number, radix: 16)
             let (commits, commit) = AsyncStream.makeStream(of: [Replica.Change].self)
-            let replica = try await Self.openFile(file, device: number, isProtected: isProtected) { commit.yield($0) }
+            let replica = try await file.open(device: number, isProtected: isProtected) { commit.yield($0) }
             let identity = try await ReplicaFile.identity(of: replica)
 
             let links = DeviceLinks(
@@ -258,13 +258,12 @@ final class CloudSyncService {
         } catch {
             await log.error("Sync could not start: \(error)")
             status = .problem(.unavailable)
+            guard error is KeychainKeyFailure else { return }
+            Task {
+                _ = await SecurityService.historyKey.loadOnceAllowed()
+                schedule { await $0.open(isAskedFor: isAskedFor) }
+            }
         }
-    }
-
-    @concurrent private nonisolated static func openFile(
-        _ file: ReplicaFile, device: UInt64, isProtected: Bool, committed: @escaping @Sendable ([Replica.Change]) -> Void
-    ) async throws -> Replica {
-        try file.open(device: device, isProtected: isProtected, committed: committed)
     }
 
     /// Tried again later when the Keychain could not be read.

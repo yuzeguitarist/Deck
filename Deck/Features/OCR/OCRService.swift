@@ -304,7 +304,7 @@ final class OCRService: @unchecked Sendable {
                 recognizeText(from: url, completion: handleResult)
             } else {
                 recognizeDeferredCapture(matching: identity, fallback: fallback, isAwaited: item.isAwaited, completion: handleResult) {
-                    guard let key = await SecurityService.loadSearchKey(), identity.isCurrent,
+                    guard let key = await SecurityService.loadKey(), identity.isCurrent,
                           let sealed = try? Data(contentsOf: url, options: [.mappedIfSafe]),
                           sealed.count <= self.maxImageDataBytesForOCR else { return nil }
                     return SecurityService.decryptWithKeySilently(sealed, using: key)

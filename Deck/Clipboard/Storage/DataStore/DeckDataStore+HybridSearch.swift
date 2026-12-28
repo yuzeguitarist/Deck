@@ -552,7 +552,7 @@ extension DeckDataStore {
         limit: Int,
         securityMode: Bool,
         isCurrent: @Sendable () -> Bool,
-        loadKey: @Sendable () async -> SymmetricKey? = SecurityService.loadSearchKey
+        loadKey: @Sendable () async -> SymmetricKey? = SecurityService.loadKey
     ) async -> [(id: Int64, row: Row)]? {
         let semantic = SemanticSearchService.shared
         let rawQuery = keyword?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

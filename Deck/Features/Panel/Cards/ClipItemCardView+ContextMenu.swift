@@ -178,13 +178,13 @@ extension ClipItemCardView {
         if item.itemType == .text || item.itemType == .code || item.itemType == .richText {
             Menu {
                 Button {
-                    stegoEncodeToImage()
+                    Task { await stegoEncodeToImage() }
                 } label: {
                     Label(ClipItemContextMenuText.stegoToImage, systemImage: "photo")
                 }
 
                 Button {
-                    stegoEncodeToText()
+                    Task { await stegoEncodeToText() }
                 } label: {
                     Label(ClipItemContextMenuText.stegoToText, systemImage: "text.badge.plus")
                 }
@@ -195,7 +195,7 @@ extension ClipItemCardView {
 
         if item.itemType == .image || item.itemType == .text || item.itemType == .code || item.itemType == .richText {
             Button {
-                stegoDecodeFromItem()
+                Task { await stegoDecodeFromItem() }
             } label: {
                 Label(ClipItemContextMenuText.decodeStego, systemImage: "lock.open")
             }

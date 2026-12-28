@@ -1,13 +1,15 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
+import CryptoKit
 @preconcurrency import SQLite
 
 extension DeckDataStore {
     /// Migrates the database encryption state
     /// - Parameter encrypt: true to encrypt, false to decrypt
+    /// - Parameter key: from `SecurityService.requestKey`, before anything stops for the migration: the person may take their time
     /// - Returns: whether the migration succeeded. securityModeEnabled is updated only on success
-    func resaveWithCurrentEncryption(encrypt: Bool) async -> Bool {
+    func resaveWithCurrentEncryption(encrypt: Bool, using key: SymmetricKey) async -> Bool {
         // When transitioning from plaintext into Security Mode, verify plaintext thumbnails can be removed
         // before migrating the DB so the database state and security flag stay consistent if cleanup fails.
         // If Security Mode is already active (e.g. re-encrypting a restored backup), always encrypt the DB
@@ -21,7 +23,7 @@ extension DeckDataStore {
         }
 
         var cleanedAfterMigrate = true
-        let success = await sqlManager.migrateEncryption(encrypt: encrypt) { [weak self] migrationKey in
+        let success = await sqlManager.migrateEncryption(encrypt: encrypt, using: key) { [weak self] migrationKey in
             guard let self else { return false }
             cleanedAfterMigrate = await HistoryThumbnailStore.removeAllAndWait()
             guard DeckUserDefaults.securityModeEnabled != encrypt else { return true }
@@ -564,7 +566,7 @@ extension DeckDataStore {
             timestamp: item.timestamp, appPath: item.appPath, appName: item.appName, searchText: text, contentLength: attributed.length
         )
         guard let kept = await sqlManager.replaceText(id: id, with: edited),
-              let row = await sqlManager.fetch(id: kept), let saved = sqlManager.rowToClipboardItem(row) else { return false }
+              let row = await sqlManager.fetch(id: kept), let saved = await sqlManager.items(from: [row], loadFullData: true)?.first else { return false }
 
         func replace(in list: inout [ClipboardItem]) {
             if kept != id { list.removeAll { $0.id == id } }

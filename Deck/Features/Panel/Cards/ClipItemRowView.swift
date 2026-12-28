@@ -730,12 +730,12 @@ struct ClipItemRowView: View {
         if item.itemType == .text || item.itemType == .code || item.itemType == .richText {
             Menu {
                 Button {
-                    stegoEncodeToImage()
+                    Task { await stegoEncodeToImage() }
                 } label: {
                     Label(String(localized: "隐写到图片..."), systemImage: "photo")
                 }
                 Button {
-                    stegoEncodeToText()
+                    Task { await stegoEncodeToText() }
                 } label: {
                     Label(String(localized: "隐写为文本"), systemImage: "text.badge.plus")
                 }
@@ -746,7 +746,7 @@ struct ClipItemRowView: View {
 
         if item.itemType == .image || item.itemType == .text || item.itemType == .code || item.itemType == .richText {
             Button {
-                stegoDecodeFromItem()
+                Task { await stegoDecodeFromItem() }
             } label: {
                 Label(String(localized: "解密隐写"), systemImage: "lock.open")
             }
@@ -895,7 +895,7 @@ struct ClipItemRowView: View {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
-    private func stegoEncodeToImage() {
+    private func stegoEncodeToImage() async {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
@@ -911,7 +911,7 @@ struct ClipItemRowView: View {
             return
         }
 
-        guard let stegoData = SteganographyService.shared.encode(text: item.searchText, into: imageData) else {
+        guard let stegoData = await SteganographyService.shared.encode(text: item.searchText, into: imageData) else {
             showStegoAlert(
                 title: String(localized: "隐写失败"),
                 message: String(localized: "图片容量不足或加密失败。")
@@ -934,8 +934,8 @@ struct ClipItemRowView: View {
         vm.storeAndCopy(newItem)
     }
 
-    private func stegoEncodeToText() {
-        guard let encoded = SteganographyService.shared.encode(text: item.searchText, asZeroWidthWithCover: nil) else {
+    private func stegoEncodeToText() async {
+        guard let encoded = await SteganographyService.shared.encode(text: item.searchText, asZeroWidthWithCover: nil) else {
             showStegoAlert(
                 title: String(localized: "隐写失败"),
                 message: String(localized: "加密失败或内容为空。")
@@ -946,8 +946,8 @@ struct ClipItemRowView: View {
         vm.storeAndCopy(newItem)
     }
 
-    private func stegoDecodeFromItem() {
-        guard let decoded = SteganographyService.shared.decodeIfPossible(from: item) else {
+    private func stegoDecodeFromItem() async {
+        guard let decoded = await SteganographyService.shared.decodeIfPossible(from: item) else {
             showStegoAlert(
                 title: String(localized: "未检测到隐写内容"),
                 message: String(localized: "请确认载体未被压缩或密钥一致。")

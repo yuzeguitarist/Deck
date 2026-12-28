@@ -155,29 +155,31 @@ extension DeckSQLManager {
             await log.error("Skipped updating item \(id): its full text is not loaded")
             return
         }
+        // Before the lease, which others wait for: macOS may be asking the person.
+        guard let cipher = await SecurityService.prepareKey() else { return }
+        // What the item loads from the history is read before anything suspends, while the key is in the memory.
+        let payloadData = item.data
+        var dataToStore = payloadData
+        var previewData = item.resolvedPreviewData()
+        var blobPathToStore = item.blobPath
+        let representationData = item.resolvedRepresentationData()
+        guard !item.hasRepresentationData || representationData != nil else { return }
+        let loadedData = blobPathToStore == nil && !item.hasFullData ? item.loadFullData() : nil
+
         let requiresLease = needsBlobLease(for: item, hasFullData: item.hasFullData)
         let lease = requiresLease ? await BlobStorage.acquireStagingLease() : nil
         guard !encryptionMigrationInProgress else { return }
         guard item.blobPath == nil || lease != nil else { return }
         defer { withExtendedLifetime(lease) {} }
-        // Keep update behavior aligned with insert, including blob storage handling.
-        let payloadData = item.data
-        var dataToStore = payloadData
-        var previewData = item.resolvedPreviewData()
-        var blobPathToStore = item.blobPath
-        let isSecurityMode = DeckUserDefaults.securityModeEnabled
-        let representationData = item.resolvedRepresentationData()
-        guard !item.hasRepresentationData || representationData != nil else { return }
-        let storedRepresentations = isSecurityMode ? representationData.flatMap(encryptData) : representationData
-        guard representationData == nil || storedRepresentations != nil else { return }
 
+        // Keep update behavior aligned with insert, including blob storage handling.
         if item.itemType == .image, item.hasFullData, payloadData.count > Const.largeBlobThreshold {
             // Large updates can also be triggered from UI flows (e.g., edits / reprocessing).
             // Persist off the caller's executor to keep UI responsive.
             if let lease, let path = await BlobStorage.shared.storeAsync(
                 data: payloadData,
                 uniqueId: item.uniqueId,
-                encrypt: isSecurityMode,
+                key: cipher.key,
                 lease: lease
             ) {
                 blobPathToStore = path
@@ -193,7 +195,7 @@ extension DeckSQLManager {
             if let lease, let path = await BlobStorage.shared.storeAsync(
                 data: payloadData,
                 uniqueId: item.uniqueId,
-                encrypt: isSecurityMode,
+                key: cipher.key,
                 lease: lease
             ) {
                 blobPathToStore = path
@@ -210,77 +212,36 @@ extension DeckSQLManager {
             } else {
                 dataToStore = previewData ?? dataToStore
             }
-        } else if !item.hasFullData, let fullData = item.loadFullData() {
-            dataToStore = fullData
+        } else if let loadedData {
+            dataToStore = loadedData
         }
 
-        let encryptedData: Data
-        let encryptedPreviewData: Data?
-        let encryptedSearchText: String
-        let encryptedAppName: String
-        let encryptedCustomTitle: String?
-        let encryptedSourceAnchor: String?
-        let encodedSourceAnchor = item.sourceAnchor?.toJSON()
-        let normalizedCustomTitle = ClipboardItem.normalizedCustomTitle(item.customTitle)
-
-        if isSecurityMode {
-            guard let data = encryptData(dataToStore),
-                  let searchText = encryptString(item.searchText),
-                  let appName = encryptString(item.appName) else {
-                return
-            }
-            if let previewData {
-                guard let encryptedPreview = encryptData(previewData) else { return }
-                encryptedPreviewData = encryptedPreview
-            } else {
-                encryptedPreviewData = nil
-            }
-            encryptedData = data
-            encryptedSearchText = searchText
-            encryptedAppName = appName
-            if let normalizedCustomTitle {
-                guard let encryptedTitle = encryptString(normalizedCustomTitle) else { return }
-                encryptedCustomTitle = encryptedTitle
-            } else {
-                encryptedCustomTitle = nil
-            }
-            if let encodedSourceAnchor {
-                guard let encryptedAnchor = encryptString(encodedSourceAnchor) else { return }
-                encryptedSourceAnchor = encryptedAnchor
-            } else {
-                encryptedSourceAnchor = nil
-            }
-        } else {
-            encryptedData = dataToStore
-            encryptedPreviewData = previewData
-            encryptedSearchText = item.searchText
-            encryptedAppName = item.appName
-            encryptedCustomTitle = normalizedCustomTitle
-            encryptedSourceAnchor = encodedSourceAnchor
-        }
+        guard let sealed = sealedColumns(
+            of: item, data: dataToStore, previewData: previewData, representationData: representationData, cipher: cipher
+        ) else { return }
 
         let setters: [Setter] = [
             Col.type <- item.pasteboardType.rawValue,
             Col.itemType <- item.itemType.rawValue,
-            Col.data <- encryptedData,
-            Col.previewData <- encryptedPreviewData,
+            Col.data <- sealed.data,
+            Col.previewData <- sealed.previewData,
             Col.ts <- item.timestamp,
             Col.appPath <- item.appPath,
-            Col.appName <- encryptedAppName,
-            Col.customTitle <- encryptedCustomTitle,
-            Col.sourceAnchor <- encryptedSourceAnchor,
-            Col.searchText <- encryptedSearchText,
+            Col.appName <- sealed.appName,
+            Col.customTitle <- sealed.customTitle,
+            Col.sourceAnchor <- sealed.sourceAnchor,
+            Col.searchText <- sealed.searchText,
             Col.length <- item.contentLength,
             Col.tagId <- item.tagId,
             Col.blobPath <- blobPathToStore,
             Col.isTemporary <- item.isTemporary,
-            Col.isEncrypted <- isSecurityMode,
+            Col.isEncrypted <- cipher.isEncrypting,
             Col.receivedFromLan <- item.receivedFromLAN,
-            Col.clipboardRepresentations <- storedRepresentations
+            Col.clipboardRepresentations <- sealed.representationData
         ]
         let result: (count: Int, obsoleteBlob: (path: String, directory: URL)?)? = await withDBAsync {
             @Sendable [blobPathToStore] in
-            guard !self.encryptionMigrationInProgress,
+            guard !self.encryptionMigrationInProgress, cipher.isCurrent,
                   let db = self.db, let table = self.table,
                   Self.database(db, matches: lease) else { return (0, nil) }
             let query = table.filter(Col.id == id)
@@ -316,12 +277,11 @@ extension DeckSQLManager {
     /// database. A row that already has the text takes over a tag and a title it lacks and stays in its place.
     /// Returns the row with the text, or nil if there is none.
     func replaceText(id: Int64, with edited: ClipboardItem) async -> Int64? {
-        let isSecurityMode = DeckUserDefaults.securityModeEnabled
-        guard !encryptionMigrationInProgress,
-              let data = encryptData(edited.data), let searchText = encryptString(edited.searchText) else { return nil }
+        guard let cipher = await SecurityService.prepareKey(), !encryptionMigrationInProgress,
+              let data = cipher.seal(edited.data), let searchText = cipher.seal(edited.searchText) else { return nil }
         var preview: Data?
         if let plain = edited.previewData {
-            guard let encrypted = encryptData(plain) else { return nil }
+            guard let encrypted = cipher.seal(plain) else { return nil }
             preview = encrypted
         }
         let setters: [Setter] = [
@@ -332,12 +292,12 @@ extension DeckSQLManager {
             Col.previewData <- preview,
             Col.searchText <- searchText,
             Col.length <- edited.contentLength,
-            Col.isEncrypted <- isSecurityMode,
+            Col.isEncrypted <- cipher.isEncrypting,
             Col.clipboardRepresentations <- nil
         ]
         let uniqueId = edited.uniqueId
         let kept: Int64? = await withDBAsync { () throws -> Int64? in
-            guard !self.encryptionMigrationInProgress,
+            guard !self.encryptionMigrationInProgress, cipher.isCurrent,
                   let db = self.db, let table = self.table else { return nil }
             let row = table.filter(Col.id == id)
             let twin = table.filter(Col.uniqueId == uniqueId && Col.id != id)
@@ -417,27 +377,16 @@ extension DeckSQLManager {
     }
 
     func updateCustomTitle(id: Int64, customTitle: String?) async {
-        guard !encryptionMigrationInProgress else { return }
+        guard let cipher = await SecurityService.prepareKey(), !encryptionMigrationInProgress else { return }
         let normalized = ClipboardItem.normalizedCustomTitle(customTitle)
-        let isSecurityMode = DeckUserDefaults.securityModeEnabled
-        let encryptedTitle: String?
-
-        if isSecurityMode {
-            if let normalized {
-                guard let encrypted = encryptString(normalized) else {
-                    await log.error("Failed to encrypt customTitle for item \(id)")
-                    return
-                }
-                encryptedTitle = encrypted
-            } else {
-                encryptedTitle = nil
-            }
-        } else {
-            encryptedTitle = normalized
+        let encryptedTitle = normalized.flatMap { cipher.seal($0) }
+        guard normalized == nil || encryptedTitle != nil else {
+            await log.error("Failed to encrypt customTitle for item \(id)")
+            return
         }
 
         if let count: Int = await withDBAsync({
-            guard !self.encryptionMigrationInProgress,
+            guard !self.encryptionMigrationInProgress, cipher.isCurrent,
                   let db = self.db, let table = self.table else { return 0 }
             let query = table.filter(Col.id == id)
             let update = query.update(Col.customTitle <- encryptedTitle)
@@ -463,15 +412,16 @@ extension DeckSQLManager {
             return identity.id == id && identity.storageGeneration == self.currentStorageGeneration &&
                 identity.isEncrypted == DeckUserDefaults.securityModeEnabled
         }
+        let cipher = await SecurityService.prepareKey()
         guard isCurrent(), !encryptionMigrationInProgress else { return false }
 
-        guard let textToStore = encryptString(searchText) else {
+        guard let textToStore = cipher?.seal(searchText) else {
             await log.error("OCR DB: Failed to encrypt searchText for item \(id)")
             return false
         }
 
         let update: () throws -> Int = {
-            guard isCurrent(), !self.encryptionMigrationInProgress,
+            guard isCurrent(), !self.encryptionMigrationInProgress, cipher?.isCurrent == true,
                   let db = self.db, let table = self.table else { return 0 }
             var filter = Col.id == id
             if let identity {

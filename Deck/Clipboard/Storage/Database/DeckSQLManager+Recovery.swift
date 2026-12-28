@@ -178,7 +178,6 @@ extension DeckSQLManager {
         syncOnErrorStateQueue {
             consecutiveErrorCount = 0
             hasNotifiedUser = false
-            hasNotifiedEncryptionFailure = false
             lastErrorTime = nil
         }
     }
@@ -578,6 +577,16 @@ extension DeckSQLManager {
         return directory
     }
 
+    /// A protected history can only be restored with its key. Copies, search and everything else go on when the person allows it.
+    private nonisolated func reopenOnceKeyIsThere() {
+        Task { @MainActor in
+            _ = await SecurityService.historyKey.loadOnceAllowed()
+            guard !Self.initLock.withLock({ Self.isInitialized }) else { return }
+            reinitialize()
+            await DeckDataStore.shared.loadInitialData()
+        }
+    }
+
     nonisolated func restoreDatabaseFromBackup(
         dbPath: String,
         backupPath: String,
@@ -614,9 +623,10 @@ extension DeckSQLManager {
         do {
             guard removeRecoveryStaging(databaseURL: tempURL, blobsURL: blobsTempURL) else { return false }
             let encrypt = DeckUserDefaults.securityModeEnabled
-            let key = try encrypt ? SecurityService.storedKey() : nil
+            let key = encrypt ? SecurityService.historyKey.key : nil
             if encrypt && key == nil {
-                log.warn("Encrypted recovery backup restore skipped because the encryption key is unavailable")
+                log.warn("Encrypted recovery backup restore waits for the encryption key")
+                reopenOnceKeyIsThere()
                 return false
             }
             try fileManager.copyItem(at: backupURL, to: tempURL)

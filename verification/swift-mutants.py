@@ -36,6 +36,10 @@ TARGETS = [
         "Deck/Core/Settings/AppIconAppearanceResolver.swift",
         "DeckTests/Unit/Settings/AppIconAppearanceTests.swift",
     ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "DeckTests/Unit/Security/KeychainKeySourceTests.swift",
+    ),
 ]
 
 # Explicit pre-fix historical-bug mutants: each reverts one fixed invariant back to the
@@ -112,6 +116,318 @@ HISTORICAL_BUG_MUTANTS = [
         "bug3-single-cache-ignores-variant",
         "entries[key]",
         "entries.values.first",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-refusal-not-answered",
+        "return isRefused ? .failure(.refused) : nil",
+        "return nil",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-lock-keeps-key",
+        "            $0.key = nil\n",
+        "",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-lock-keeps-generation",
+        "            $0.generation &+= 1\n",
+        "",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-readings-overlap",
+        "qos: .userInitiated)",
+        "qos: .userInitiated, attributes: .concurrent)",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-wish-ignored",
+        "func askAgain() { memory.withLock { $0.isRefused = false } }",
+        "func askAgain() {}",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-other-statuses-ask-forever",
+        "default: self = .refused",
+        "default: self = .unavailable(status)",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-first-silent-status",
+        "case errSecInteractionNotAllowed, errSecInteractionRequired:",
+        "case errSecInteractionRequired:",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-second-silent-status",
+        "case errSecInteractionNotAllowed, errSecInteractionRequired:",
+        "case errSecInteractionNotAllowed:",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-copy-of-another-original",
+        "case .found(let own) where own.stamp == stamp:",
+        "case .found(let own):",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-copy-never-used",
+        "case .found(let own) where own.stamp == stamp:",
+        "case .found(let own) where false && own.stamp == stamp:",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-no-copy",
+        "                    _ = items.saveOwn(key, stamp)\n",
+        "",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-unreadable-copy-asks-for-original",
+        "case .failed(let status): return .failure(KeychainKeyFailure(status))\n                case .found, .missing: break",
+        "case .failed, .found, .missing: break",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-unreadable-original-tried-again",
+        "case .failed(let status): return .failure(KeychainKeyFailure(status))\n                case .missing: break",
+        "case .failed, .missing: break",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-unreadable-copy-makes-new-key",
+        "case .failed(let status): return .failure(KeychainKeyFailure(status))\n                // The original",
+        "case .failed: key = makeKey()\n                // The original",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-copy-does-not-save-the-key",
+        "case .found((let own?, _)): key = own",
+        "case .found((_?, _)): key = makeKey()",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-new-key-unasked",
+        "guard creating else { return .success(nil) }\n                    ",
+        "",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-no-new-key",
+        "guard creating else { return .success(nil) }",
+        "guard !creating else { return .success(nil) }",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-unsaved-key-is-used",
+        "case let status: return .failure(KeychainKeyFailure(status))\n                }\n            }",
+        "case _: return .success(key)\n                }\n            }",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-one-attempt",
+        "for _ in 0..<2 {",
+        "for _ in 0..<1 {",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-three-attempts",
+        "for _ in 0..<2 {",
+        "for _ in 0..<3 {",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-changed-items-are-a-refusal",
+        "return .failure(.unavailable(errSecDuplicateItem))",
+        "return .failure(.refused)",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-limit-ignored",
+        "                answer(nil)\n",
+        "",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-limit-only",
+        "            Task { answer(try? await self.load().get()) }\n",
+        "",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-replace-ignores-kept-original",
+        "case .found(let stamp): isSaved = self.items.saveOwn(key, stamp) == errSecSuccess",
+        "case .found: isSaved = key.map { self.items.addOriginal($0) == errSecSuccess } ?? true",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-replace-without-keychain-succeeds",
+        "case .failed: isSaved = false",
+        "case .failed: isSaved = true",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-refusal-forgotten",
+        "case .failure(.refused): memory.isRefused = true",
+        "case .failure(.refused): break",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-waiting-callers-ask-again",
+        "memory.withLock { $0.reading } ?? readKeychain(creating: creating)",
+        "readKeychain(creating: creating)",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-key-from-before-lock",
+        "if memory.generation == generation { memory.key = key }",
+        "memory.key = key",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-key-not-kept",
+        "if memory.generation == generation { memory.key = key }",
+        "_ = key",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-unreadable-stamp-is-missing",
+        "case .failed(let status): return .failure(.unavailable(status))\n            case .found(let stamp):",
+        "case .failed: continue\n            case .found(let stamp):",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-stored-by-memory",
+        "(try? self.readKeychain(creating: false).get()) == key",
+        "(self.key ?? (try? self.readKeychain(creating: false).get())) == key",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-replace-keeps-items",
+        "            self.items.removeOriginal()\n            let isSaved",
+        "            let isSaved",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-replace-keeps-memory",
+        "            self.askAgain()\n            self.forget()\n            return isSaved",
+        "            self.askAgain()\n            return isSaved",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-replace-keeps-refusal",
+        "            self.askAgain()\n            self.forget()\n            return isSaved",
+        "            self.forget()\n            return isSaved",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-replace-hides-failure",
+        "            self.askAgain()\n            self.forget()\n            return isSaved",
+        "            self.askAgain()\n            self.forget()\n            return isSaved || true",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-remove-keeps-items",
+        "            self.items.removeOriginal()\n            let isGone",
+        "            let isGone",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-remove-keeps-memory",
+        "            if isGone { self.items.removeOwn() }\n            self.forget()\n",
+        "            if isGone { self.items.removeOwn() }\n",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-removal-trusted",
+        "            if isGone { self.items.removeOwn() }\n",
+        "            self.items.removeOwn()\n",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-removal-forgets-item",
+        "            if isGone { self.items.removeOwn() }\n",
+        "",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-removal-always-told-as-done",
+        "            return isGone\n",
+        "            _ = isGone\n            return true\n",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-replace-keeps-own",
+        "                self.items.removeOwn()\n                isSaved",
+        "                isSaved",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-saved-ignores-given-up",
+        "case (.found(let stamp), .found(let own)): own.stamp != stamp || own.hasKey",
+        "case (.found, .found): true",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-saved-ignores-stamp",
+        "own.stamp != stamp || own.hasKey",
+        "own.hasKey",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-saved-without-original",
+        "case (_, .found(let own)): own.hasKey",
+        "case (_, .found): false",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-no-original-seen",
+        "case (.found, _): true",
+        "case (.found, _): false",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-failed-stamp-is-refusal",
+        "case .failed(let status): return .failure(.unavailable(status))\n            case .found(let stamp):",
+        "case .failed(let status): return .failure(KeychainKeyFailure(status))\n            case .found(let stamp):",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-look-for-stored-key-ignores-refusal",
+        "!self.isRefused && (try?",
+        "(try?",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-wait-ends-with-refusal",
+        "memory.waiting.append(continuation)",
+        "memory.waiting = [continuation]",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-wait-misses-key",
+        "                guard key != nil else { return [] }\n                defer { memory.waiting = [] }\n                return memory.waiting",
+        "                return []",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-wait-answered-twice",
+        "                defer { memory.waiting = [] }\n",
+        "",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-wait-beside-key",
+        "                if memory.key == nil { memory.waiting.append(continuation) }\n                return memory.key",
+        "                memory.waiting.append(continuation)\n                return nil",
+    ),
+    (
+        "Deck/Core/Security/KeychainKeySource.swift",
+        "issue329-given-up-comes-back",
+        "case .found, .missing:\n                    guard creating",
+        "case .found: key = makeKey()\n                case .missing:\n                    guard creating",
     ),
 ]
 
@@ -221,13 +537,16 @@ let package = Package(
 
 
 def run_swift_test(pkg_dir: Path) -> tuple[int, str]:
-    proc = subprocess.run(
-        ["swift", "test", "--quiet"],
-        cwd=pkg_dir,
-        capture_output=True,
-        text=True,
-        timeout=90,
-    )
+    try:
+        proc = subprocess.run(
+            ["swift", "test", "--quiet"],
+            cwd=pkg_dir,
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+    except subprocess.TimeoutExpired:
+        return 1, "Test run did not end"
     return proc.returncode, proc.stdout + proc.stderr
 
 
@@ -249,6 +568,10 @@ def evaluate_mutant(mutant: Mutant, base_template: Path) -> tuple[Mutant, str, s
 
 
 def main() -> int:
+    # Names of files in TARGETS limit the run to them.
+    if names := sys.argv[1:]:
+        TARGETS[:] = [target for target in TARGETS if Path(target[0]).name in names]
+        HISTORICAL_BUG_MUTANTS[:] = [mutant for mutant in HISTORICAL_BUG_MUTANTS if Path(mutant[0]).name in names]
     template_root = Path(tempfile.mkdtemp(prefix="deck-mut-base-"))
     try:
         base_pkg = template_root / "pkg"

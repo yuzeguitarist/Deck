@@ -17,7 +17,7 @@ LAYERS = {"Core": 0, "Support": 1, "Clipboard": 2, "UI": 2, "Features": 3, "App"
 # Existing references to a higher layer. Entries are removed, never added.
 KNOWN_REFERENCES = {
     "Clipboard/Pasteboard/ClipboardService+Capture.swift": {
-        "AppDelegate", "IDEAnchorService", "SteganographyKeyStore", "SteganographyService",
+        "AppDelegate", "IDEAnchorService", "SteganographyService",
     },
     "Clipboard/Pasteboard/ClipboardService+Paste.swift": {"MainWindowController"},
     "Clipboard/Pasteboard/ClipboardService+SensitiveContent.swift": {"MainWindowController"},
@@ -315,6 +315,25 @@ def check_regression_guards(sources_text, problem, pbxproj_text=None):
             problem(path, "hear modifier keys with EventMonitor: an event tap needs a permission, and macOS notes a vain attempt as a refusal")
         if re.search(r"\bsecondsSinceLastEventType\s*\(", code_text):
             problem(path, "use event timestamps and the presses that DoubleTapMonitor counts: macOS 27 rounds this time to half a second")
+
+    # A question of macOS for the key of the history can stay open for hours (issue 329).
+    for path, text in sources_text.items():
+        if path.name in ("KeychainKeySource.swift", "ReplicaFile.swift"):
+            continue
+        code_text = code_only(text)
+        if "waitForKey" in code_text:
+            problem(path, "suspend with KeychainKeySource.load instead of waiting: macOS may be asking the person for the key")
+        if path.name != "SecurityService.swift" and '"com.deck.encryption"' in text:
+            problem(path, "take the key of the history from SecurityService.historyKey")
+    if (entry := by_name.get("KeychainKeyItems+LoginKeychain.swift")) is None or re.search(r"SecItemUpdate\((?!item\(ownAccount\))", code_only(entry[1])):
+        problem(APP / "Core/Security/KeychainKeyItems+LoginKeychain.swift",
+                "change only the item of this team: for another one macOS asks the person, whatever the query says")
+
+    # What is copied while macOS asks for the key goes to the history that is open since the start.
+    if (entry := by_name.get("AppDelegate.swift")) is None or not re.search(
+        r"^    private func initializeApp\(\) \{(?:(?!^    \}).)*^        DeckDataStore\.shared\.setup\(\)", entry[1], re.DOTALL | re.MULTILINE
+    ):
+        problem(APP / "App/AppDelegate.swift", "open the history at once: a history that opens later does not take the copies made before")
 
     # Without a shortcut and a menu bar icon, opening the app again is the only way to Deck.
     if (entry := by_name.get("AppDelegate.swift")) is None or "applicationShouldHandleReopen" not in code_only(entry[1]):

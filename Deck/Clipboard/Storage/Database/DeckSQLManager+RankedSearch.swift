@@ -49,7 +49,7 @@ extension DeckSQLManager {
         in rows: [Row], securityMode: Bool,
         inferredFacets: [SearchQueryTerm] = [],
         isCurrent: @Sendable () -> Bool,
-        loadKey: @Sendable () async -> SymmetricKey? = SecurityService.loadSearchKey
+        loadKey: @Sendable () async -> SymmetricKey? = SecurityService.loadKey
     ) async -> [SemanticSearchService.RankCandidate] {
         let formats = inferredFacets.filter {
             !$0.facetHints.pasteboardTypes.isEmpty || !$0.facetHints.fileExtensions.isEmpty

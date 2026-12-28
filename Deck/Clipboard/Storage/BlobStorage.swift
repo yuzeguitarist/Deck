@@ -3,6 +3,7 @@
 //  Lightweight helper to offload large binary payloads to filesystem
 //  Supports encryption in security mode
 
+import CryptoKit
 import Foundation
 import os.lock
 
@@ -119,17 +120,16 @@ final class BlobStorage: Sendable {
         return targetPath == basePath || targetPath.hasPrefix(basePath + "/")
     }
     
-    /// Stores data, encrypting it automatically in security mode unless `encrypt` overrides.
+    /// Stores data, encrypted if there is a key.
     /// - Returns: The stored path, or nil on failure.
-    nonisolated func store(data: Data, uniqueId: String, encrypt: Bool? = nil, lease: LifecycleLease) -> String? {
+    private nonisolated func store(data: Data, uniqueId: String, key: SymmetricKey?, lease: LifecycleLease) -> String? {
         let directory = lease.storageDirectory.appendingPathComponent("Blobs", isDirectory: true)
         ensureDirectory(directory)
         
-        let shouldEncrypt = encrypt ?? DeckUserDefaults.securityModeEnabled
         let dataToStore: Data
         
-        if shouldEncrypt {
-            guard let encrypted = SecurityService.backgroundEncryptSilently(data) else {
+        if let key {
+            guard let encrypted = SecurityService.encryptWithKey(data, using: key) else {
                 log.error("Failed to encrypt blob data for \(uniqueId)")
                 return nil
             }
@@ -140,7 +140,7 @@ final class BlobStorage: Sendable {
         
         // Encrypted blobs are marked with an .enc suffix.
         let safeId = sanitizeFilename(uniqueId)
-        let filename = shouldEncrypt ? "\(safeId).enc" : safeId
+        let filename = key == nil ? safeId : "\(safeId).enc"
         let url = directory.appendingPathComponent(filename)
         
         let existed = FileManager.default.fileExists(atPath: url.path)
@@ -158,10 +158,10 @@ final class BlobStorage: Sendable {
         }
     }
     
-    nonisolated func storeAsync(data: Data, uniqueId: String, encrypt: Bool? = nil, lease: LifecycleLease) async -> String? {
-        await withCheckedContinuation { continuation in
+    nonisolated func storeAsync(data: Data, uniqueId: String, key: SymmetricKey?, lease: LifecycleLease) async -> String? {
+        return await withCheckedContinuation { continuation in
             ioQueue.async {
-                let path = self.store(data: data, uniqueId: uniqueId, encrypt: encrypt, lease: lease)
+                let path = self.store(data: data, uniqueId: uniqueId, key: key, lease: lease)
                 continuation.resume(returning: path)
             }
         }
@@ -210,29 +210,29 @@ final class BlobStorage: Sendable {
     }
 
     nonisolated func storeForImport(
-        data: Data, uniqueId: String, encrypt: Bool, lease: LifecycleLease, reservations: ImportNameReservations
+        data: Data, uniqueId: String, key: SymmetricKey?, lease: LifecycleLease, reservations: ImportNameReservations
     ) async -> (path: String, created: Bool)? {
         await withCheckedContinuation { continuation in
             ioQueue.async {
                 continuation.resume(returning: self.publishImportBlob(
-                    data: data, uniqueId: uniqueId, encrypt: encrypt, lease: lease, reservations: reservations
+                    data: data, uniqueId: uniqueId, key: key, lease: lease, reservations: reservations
                 ))
             }
         }
     }
 
     private nonisolated func publishImportBlob(
-        data: Data, uniqueId: String, encrypt: Bool, lease: LifecycleLease, reservations: ImportNameReservations
+        data: Data, uniqueId: String, key: SymmetricKey?, lease: LifecycleLease, reservations: ImportNameReservations
     ) -> (path: String, created: Bool)? {
         let directory = lease.storageDirectory.appendingPathComponent("Blobs", isDirectory: true)
         ensureDirectory(directory)
-        guard let filename = importBlobFilename(uniqueId: uniqueId, encrypt: encrypt) else { return nil }
-        let extensionSuffix = encrypt ? ".enc" : ""
+        guard let filename = importBlobFilename(uniqueId: uniqueId, encrypt: key != nil) else { return nil }
+        let extensionSuffix = key == nil ? "" : ".enc"
         let canonical = directory.appendingPathComponent(filename)
-        let hasIdenticalBlob = importBlobMatches(data, at: canonical, encrypted: encrypt)
+        let hasIdenticalBlob = importBlobMatches(data, at: canonical, key: key)
         if hasIdenticalBlob == true { return (canonical.path, false) }
 
-        guard let storedData = encrypt ? SecurityService.backgroundEncryptSilently(data) : data else { return nil }
+        guard let storedData = key.map({ SecurityService.encryptWithKey(data, using: $0) }) ?? data else { return nil }
         let alternate: URL
         if reservations.volumeSupportsHardLinks == false {
             alternate = directory.appendingPathComponent("import-\(UUID().uuidString)" + extensionSuffix)
@@ -247,7 +247,7 @@ final class BlobStorage: Sendable {
                 if Darwin.link(staged.path, canonical.path) == 0 { return (canonical.path, true) }
                 let linkError = errno
                 if linkError == EEXIST {
-                    if importBlobMatches(data, at: canonical, encrypted: encrypt) == true {
+                    if importBlobMatches(data, at: canonical, key: key) == true {
                         return (canonical.path, false)
                     }
                 } else {
@@ -291,7 +291,7 @@ final class BlobStorage: Sendable {
     }
 
     /// A missing file can use the canonical path. Read a plaintext match in bounded chunks.
-    private nonisolated func importBlobMatches(_ data: Data, at url: URL, encrypted: Bool) -> Bool? {
+    private nonisolated func importBlobMatches(_ data: Data, at url: URL, key: SymmetricKey?) -> Bool? {
         let descriptor = Darwin.open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
         guard descriptor >= 0 else { return errno == ENOENT ? nil : false }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
@@ -299,13 +299,13 @@ final class BlobStorage: Sendable {
         guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return false }
 
         do {
-            if encrypted {
+            if let key {
                 // The combined AES-GCM format contains a 12-byte nonce and 16-byte tag.
                 let encodedSize = data.count + 28
                 guard info.st_size == encodedSize,
                       let encoded = try handle.read(upToCount: encodedSize + 1),
                       encoded.count == encodedSize else { return false }
-                return SecurityService.backgroundDecryptSilently(encoded) == data
+                return SecurityService.decryptWithKeySilently(encoded, using: key) == data
             }
 
             guard info.st_size == data.count else { return false }
@@ -324,7 +324,8 @@ final class BlobStorage: Sendable {
     }
     
     /// Loads data, decrypting .enc files automatically.
-    func load(path: String) -> Data? {
+    /// Items load their data without suspending, so they take the key that is in the memory.
+    func load(path: String, key: SymmetricKey? = SecurityService.historyKey.key) -> Data? {
         guard isPathInBaseDirectory(path) else {
             log.warn("Refusing to load blob outside base directory: \(path)")
             return nil
@@ -334,7 +335,7 @@ final class BlobStorage: Sendable {
         }
         
         if path.hasSuffix(".enc") {
-            guard let decrypted = SecurityService.shared.decrypt(data) else {
+            guard let decrypted = key.flatMap({ SecurityService.decryptWithKeySilently(data, using: $0) }) else {
                 log.error("Failed to decrypt blob at \(path)")
                 return nil
             }
@@ -346,13 +347,13 @@ final class BlobStorage: Sendable {
 
     /// Background-safe variant used by list-row thumbnail generation.
     /// It avoids touching main-actor-isolated services while still supporting encrypted blobs.
-    nonisolated static func loadForBackgroundThumbnail(path: String) -> Data? {
+    nonisolated static func loadForBackgroundThumbnail(path: String, key: SymmetricKey? = SecurityService.historyKey.key) -> Data? {
         guard isManagedBlobPathForBackgroundLoad(path) else { return nil }
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: [.mappedIfSafe]) else {
             return nil
         }
         if path.hasSuffix(".enc") {
-            return SecurityService.backgroundDecryptSilently(data)
+            return key.flatMap { SecurityService.decryptWithKeySilently(data, using: $0) }
         }
         return data
     }
@@ -488,13 +489,9 @@ final class BlobStorage: Sendable {
     /// Migrates blob encryption state: true encrypts all plaintext blobs, false decrypts all encrypted ones.
     /// Does NOT delete old blob files immediately so callers can roll back cleanly if SQLite or template
     /// migration fails; callers must remove `oldPathsToDelete` on commit or `writtenPaths` on rollback.
-    func migrateEncryption(encrypt: Bool, lease: LifecycleLease) async -> BlobMigrationResult {
+    func migrateEncryption(encrypt: Bool, using migrationKey: SymmetricKey, lease: LifecycleLease) async -> BlobMigrationResult {
         HistoryThumbnailStore.removeAll()
         let dir = lease.storageDirectory.appendingPathComponent("Blobs", isDirectory: true)
-        guard let migrationKey = SecurityService.shared.getOrCreateEncryptionKey() else {
-            await log.error("Blob encryption migration failed: encryption key unavailable")
-            return BlobMigrationResult(succeeded: false, writtenPaths: [], oldPathsToDelete: [])
-        }
         return await Task.detached(priority: .utility) {
             guard FileManager.default.fileExists(atPath: dir.path) else {
                 return BlobMigrationResult(succeeded: true, writtenPaths: [], oldPathsToDelete: [])

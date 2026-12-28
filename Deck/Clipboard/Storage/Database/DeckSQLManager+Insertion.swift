@@ -68,75 +68,31 @@ extension DeckSQLManager {
         dataToStore: Data,
         previewData: Data?,
         blobPath: String?,
-        isSecurityMode: Bool
+        representationData: Data?,
+        cipher: HistoryCipher
     ) -> InsertPayload? {
-        let representationData = item.resolvedRepresentationData()
-        guard !item.hasRepresentationData || representationData != nil else { return nil }
-        let storedRepresentations = isSecurityMode ? representationData.flatMap(encryptData) : representationData
-        guard representationData == nil || storedRepresentations != nil else { return nil }
-        let encodedSourceAnchor = item.sourceAnchor?.toJSON()
-        let normalizedCustomTitle = ClipboardItem.normalizedCustomTitle(item.customTitle)
-        let encryptedData: Data
-        let encryptedPreviewData: Data?
-        let encryptedSearchText: String
-        let encryptedAppName: String
-        let encryptedCustomTitle: String?
-        let encryptedSourceAnchor: String?
-
-        if isSecurityMode {
-            guard let data = encryptData(dataToStore),
-                  let searchText = encryptString(item.searchText),
-                  let appName = encryptString(item.appName) else {
-                return nil
-            }
-            if let previewData = previewData {
-                guard let encryptedPreview = encryptData(previewData) else { return nil }
-                encryptedPreviewData = encryptedPreview
-            } else {
-                encryptedPreviewData = nil
-            }
-            encryptedData = data
-            encryptedSearchText = searchText
-            encryptedAppName = appName
-            if let normalizedCustomTitle {
-                guard let encryptedTitle = encryptString(normalizedCustomTitle) else { return nil }
-                encryptedCustomTitle = encryptedTitle
-            } else {
-                encryptedCustomTitle = nil
-            }
-            if let encodedSourceAnchor {
-                guard let encryptedAnchor = encryptString(encodedSourceAnchor) else { return nil }
-                encryptedSourceAnchor = encryptedAnchor
-            } else {
-                encryptedSourceAnchor = nil
-            }
-        } else {
-            encryptedData = dataToStore
-            encryptedPreviewData = previewData
-            encryptedSearchText = item.searchText
-            encryptedAppName = item.appName
-            encryptedCustomTitle = normalizedCustomTitle
-            encryptedSourceAnchor = encodedSourceAnchor
-        }
+        guard !item.hasRepresentationData || representationData != nil,
+              let sealed = sealedColumns(of: item, data: dataToStore, previewData: previewData, representationData: representationData, cipher: cipher)
+        else { return nil }
 
         return InsertPayload(
             uniqueId: item.uniqueId,
             pasteboardType: item.pasteboardType.rawValue,
             itemType: item.itemType.rawValue,
-            data: encryptedData,
-            previewData: encryptedPreviewData,
-            representationData: storedRepresentations,
+            data: sealed.data,
+            previewData: sealed.previewData,
+            representationData: sealed.representationData,
             timestamp: item.timestamp,
             appPath: item.appPath,
-            appName: encryptedAppName,
-            customTitle: encryptedCustomTitle,
-            sourceAnchor: encryptedSourceAnchor,
-            searchText: encryptedSearchText,
+            appName: sealed.appName,
+            customTitle: sealed.customTitle,
+            sourceAnchor: sealed.sourceAnchor,
+            searchText: sealed.searchText,
             contentLength: item.contentLength,
             tagId: item.tagId,
             blobPath: blobPath,
             isTemporary: item.isTemporary,
-            isEncrypted: isSecurityMode,
+            isEncrypted: cipher.isEncrypting,
             receivedFromLAN: item.receivedFromLAN,
             searchTextPlain: item.searchText
         )
@@ -166,12 +122,14 @@ extension DeckSQLManager {
             == storageDirectory.standardizedFileURL.resolvingSymlinksInPath()
     }
 
-    func prepareInsertPayload(for item: ClipboardItem, lease: BlobStorage.LifecycleLease?) async -> InsertPayload? {
+    func prepareInsertPayload(
+        for item: ClipboardItem, lease: BlobStorage.LifecycleLease?, cipher: HistoryCipher
+    ) async -> InsertPayload? {
         let payloadData = item.data
         var dataToStore = payloadData
         var blobPath = item.blobPath
         var previewData = item.resolvedPreviewData()
-        let isSecurityMode = DeckUserDefaults.securityModeEnabled
+        let representationData = item.resolvedRepresentationData()
 
         if item.itemType == .image && payloadData.count > Const.largeBlobThreshold {
             // Large image blobs can be 10s-100s of MB. Persisting them synchronously on the
@@ -180,7 +138,7 @@ extension DeckSQLManager {
             if let lease, let path = await BlobStorage.shared.storeAsync(
                 data: payloadData,
                 uniqueId: item.uniqueId,
-                encrypt: isSecurityMode,
+                key: cipher.key,
                 lease: lease
             ) {
                 blobPath = path
@@ -197,7 +155,7 @@ extension DeckSQLManager {
             if let lease, let path = await BlobStorage.shared.storeAsync(
                 data: payloadData,
                 uniqueId: item.uniqueId,
-                encrypt: isSecurityMode,
+                key: cipher.key,
                 lease: lease
             ) {
                 blobPath = path
@@ -213,25 +171,27 @@ extension DeckSQLManager {
             dataToStore: dataToStore,
             previewData: previewData,
             blobPath: blobPath,
-            isSecurityMode: isSecurityMode
+            representationData: representationData,
+            cipher: cipher
         )
     }
 
     private func prepareImportPayload(
         for item: ClipboardItem, lease: BlobStorage.LifecycleLease?, reservations: BlobStorage.ImportNameReservations?,
-        isSecurityMode: Bool, createdBlobPaths: inout [String]
+        cipher: HistoryCipher, createdBlobPaths: inout [String]
     ) async -> InsertPayload? {
         let data = item.data
         var dataToStore = data
         var blobPath = item.blobPath
         var previewData = item.resolvedPreviewData()
+        let representationData = item.resolvedRepresentationData()
         let isImage = item.itemType == .image
 
         if (isImage || item.isUnsupported) && data.count > Const.largeBlobThreshold {
             if let lease, let reservations, let blob = await BlobStorage.shared.storeForImport(
                 data: data,
                 uniqueId: item.uniqueId,
-                encrypt: isSecurityMode,
+                key: cipher.key,
                 lease: lease,
                 reservations: reservations
             ) {
@@ -253,7 +213,8 @@ extension DeckSQLManager {
             dataToStore: dataToStore,
             previewData: previewData,
             blobPath: blobPath,
-            isSecurityMode: isSecurityMode
+            representationData: representationData,
+            cipher: cipher
         )
     }
 
@@ -513,7 +474,7 @@ extension DeckSQLManager {
 
     func importItemsAtomically(_ items: [ClipboardItem]) async throws -> Int {
         guard !items.isEmpty else { return 0 }
-        guard !encryptionMigrationInProgress else { throw ImportError.databaseUnavailable }
+        guard !encryptionMigrationInProgress, let cipher = await SecurityService.prepareKey() else { throw ImportError.databaseUnavailable }
         var createdBlobPaths: [String] = []
         var storageDirectory: URL?
         var attemptedInsert = false
@@ -530,13 +491,12 @@ extension DeckSQLManager {
             storageDirectory = lease?.storageDirectory
             defer { withExtendedLifetime(lease) {} }
 
-            let isSecurityMode = DeckUserDefaults.securityModeEnabled
             let reservations: BlobStorage.ImportNameReservations?
             if let lease {
                 let filenames = Set(items.lazy.filter {
                     ($0.itemType == .image || $0.isUnsupported) && $0.data.count > Const.largeBlobThreshold
                 }.compactMap {
-                    BlobStorage.shared.importBlobFilename(uniqueId: $0.uniqueId, encrypt: isSecurityMode)
+                    BlobStorage.shared.importBlobFilename(uniqueId: $0.uniqueId, encrypt: cipher.isEncrypting)
                 })
                 reservations = await BlobStorage.importNameReservations(for: filenames, in: lease.storageDirectory)
             } else {
@@ -547,7 +507,7 @@ extension DeckSQLManager {
             prepared.reserveCapacity(items.count)
             for item in items {
                 guard let payload = await prepareImportPayload(
-                    for: item, lease: lease, reservations: reservations, isSecurityMode: isSecurityMode,
+                    for: item, lease: lease, reservations: reservations, cipher: cipher,
                     createdBlobPaths: &createdBlobPaths
                 ) else {
                     throw ImportError.payloadPreparationFailed(item.uniqueId)
@@ -558,7 +518,7 @@ extension DeckSQLManager {
 
             attemptedInsert = true
             (rowIds, previousBlobPaths) = try await asyncOnDBQueue {
-                guard !self.encryptionMigrationInProgress,
+                guard !self.encryptionMigrationInProgress, cipher.isCurrent,
                       let db = self.db, let table = self.table,
                       Self.database(db, matches: lease) else {
                     throw ImportError.databaseUnavailable
@@ -655,15 +615,17 @@ extension DeckSQLManager {
     ) async -> Int64 {
         guard !encryptionMigrationInProgress else { return -1 }
         if let expectedStorageGeneration, currentStorageGeneration != expectedStorageGeneration { return -1 }
+        // Before the lease, which others wait for: macOS may be asking the person.
+        guard let cipher = await SecurityService.prepareKey() else { return -1 }
         let requiresLease = needsBlobLease(for: item)
         let lease = requiresLease ? await BlobStorage.acquireStagingLease() : nil
         guard !encryptionMigrationInProgress else { return -1 }
         guard item.blobPath == nil || lease != nil else { return -1 }
         defer { withExtendedLifetime(lease) {} }
-        guard let payload = await prepareInsertPayload(for: item, lease: lease) else { return -1 }
+        guard let payload = await prepareInsertPayload(for: item, lease: lease, cipher: cipher) else { return -1 }
 
         let result: (rowId: Int64, usedUpsert: Bool)? = await withDBAsync {
-            guard !self.encryptionMigrationInProgress,
+            guard !self.encryptionMigrationInProgress, cipher.isCurrent,
                   let db = self.db, let table = self.table,
                   Self.database(db, matches: lease) else { return (-1, false) }
             if let expectedStorageGeneration, self.currentStorageGeneration != expectedStorageGeneration { return (-1, false) }
@@ -686,7 +648,7 @@ extension DeckSQLManager {
     }
 
     func insertBatch(_ items: [ClipboardItem]) async -> [Int64] {
-        guard !items.isEmpty, !encryptionMigrationInProgress else { return [] }
+        guard !items.isEmpty, !encryptionMigrationInProgress, let cipher = await SecurityService.prepareKey() else { return [] }
         let requiresLease = items.contains { needsBlobLease(for: $0) }
         let lease = requiresLease ? await BlobStorage.acquireStagingLease() : nil
         guard !encryptionMigrationInProgress else { return [] }
@@ -695,7 +657,7 @@ extension DeckSQLManager {
         var payloads: [InsertPayload] = []
         payloads.reserveCapacity(items.count)
         for item in items where item.blobPath == nil || lease != nil {
-            if let payload = await prepareInsertPayload(for: item, lease: lease) {
+            if let payload = await prepareInsertPayload(for: item, lease: lease, cipher: cipher) {
                 payloads.append(payload)
             }
         }
@@ -703,7 +665,7 @@ extension DeckSQLManager {
         guard !payloads.isEmpty else { return [] }
 
         let rowIds: [Int64]? = await withDBAsync {
-            guard !self.encryptionMigrationInProgress,
+            guard !self.encryptionMigrationInProgress, cipher.isCurrent,
                   let db = self.db, let table = self.table,
                   Self.database(db, matches: lease) else { return [] }
             return try self.insertPreparedPayloadsInTransaction(payloads, using: db, table: table).rowIds

@@ -16,7 +16,7 @@ struct SecuritySettingsSections: View {
     @State var showDeleteKeyAlert = false
     @State var isRestoringToggle = false
     @State var stegoPassphrase = ""
-    @State var hasStegoKey = SteganographyKeyStore.shared.isSharedKeySaved
+    @State var hasStegoKey = false
 
     var body: some View {
         Group {
@@ -98,6 +98,7 @@ struct SecuritySettingsSections: View {
                 }
             }
         }
+        .task { hasStegoKey = await SecurityService.passphraseKey.hasKey() }
         .alert(NSLocalizedString("提示", comment: "Alert title"), isPresented: $showingAlert) {
             Button(NSLocalizedString("确定", comment: "OK"), role: .cancel) {}
         } message: {
@@ -128,10 +129,11 @@ extension SecuritySettingsSections {
         if enabled {
             Task {
                 let authenticated = await SecurityService.shared.authenticate(reason: NSLocalizedString("验证身份以启用安全模式", comment: "Authenticate to enable security mode"))
-                
+                let key = authenticated ? await SecurityService.requestKey(creating: true) : nil
+
                 await MainActor.run {
                     if authenticated {
-                        guard SecurityService.shared.getOrCreateEncryptionKey() != nil else {
+                        guard let key else {
                             restoreSecurityToggle(to: false)
                             alertMessage = NSLocalizedString("无法创建加密密钥", comment: "Failed to create encryption key")
                             showingAlert = true
@@ -144,7 +146,7 @@ extension SecuritySettingsSections {
                         processingMessage = NSLocalizedString("正在加密…", comment: "Encrypting existing data...")
 
                         Task {
-                            let success = await DeckDataStore.shared.resaveWithCurrentEncryption(encrypt: true)
+                            let success = await DeckDataStore.shared.resaveWithCurrentEncryption(encrypt: true, using: key)
 
                             await MainActor.run {
                                 isProcessing = false
@@ -170,9 +172,17 @@ extension SecuritySettingsSections {
         } else {
             Task {
                 let authenticated = await SecurityService.shared.authenticate(reason: NSLocalizedString("验证身份以关闭安全模式", comment: "Authenticate to disable security mode"))
+                // Nothing stops for the migration before the person has answered macOS.
+                let key = authenticated ? await SecurityService.requestKey() : nil
 
                 await MainActor.run {
                     if authenticated {
+                        guard let key else {
+                            restoreSecurityToggle(to: true)
+                            alertMessage = NSLocalizedString("无法解密剪贴板历史。数据和密钥均已保留。请重试。", comment: "Decryption failed, data and key preserved, please try later")
+                            showingAlert = true
+                            return
+                        }
                         // Block panel opening during decryption
                         MainWindowController.shared.setProcessingMode(true)
                         isProcessing = true
@@ -181,7 +191,9 @@ extension SecuritySettingsSections {
                         Task {
                             // Decrypt data first (while key is still available)
                             // resaveWithCurrentEncryption updates securityModeEnabled internally
-                            let success = await DeckDataStore.shared.resaveWithCurrentEncryption(encrypt: false)
+                            let success = await DeckDataStore.shared.resaveWithCurrentEncryption(encrypt: false, using: key)
+                            // Delete the key only if decryption succeeded
+                            if success { _ = await SecurityService.shared.deleteEncryptionKey() }
 
                             await MainActor.run {
                                 isProcessing = false
@@ -189,8 +201,6 @@ extension SecuritySettingsSections {
                                 MainWindowController.shared.setProcessingMode(false)
 
                                 if success {
-                                    // Delete the key only if decryption succeeded
-                                    SecurityService.shared.deleteEncryptionKey()
                                     alertMessage = NSLocalizedString("安全模式已关闭，剪贴板历史不再加密。", comment: "Security mode disabled, data decrypted")
                                 } else {
                                     // Decryption failed; restore the toggle and keep the key
@@ -212,9 +222,15 @@ extension SecuritySettingsSections {
     func handleDeleteKey() {
         Task {
             let authenticated = await SecurityService.shared.authenticate(reason: NSLocalizedString("验证身份以删除加密密钥", comment: "Authenticate to delete encryption key"))
+            let key = authenticated ? await SecurityService.requestKey() : nil
 
             await MainActor.run {
                 if authenticated {
+                    guard let key else {
+                        alertMessage = NSLocalizedString("无法解密剪贴板历史。数据和密钥均已保留。请重试。", comment: "Decryption failed, data and key preserved, please try later")
+                        showingAlert = true
+                        return
+                    }
                     isProcessing = true
                     processingMessage = NSLocalizedString("正在解密…", comment: "Decrypting data...")
                     MainWindowController.shared.setProcessingMode(true)
@@ -222,7 +238,9 @@ extension SecuritySettingsSections {
                     Task {
                         // IMPORTANT: Decrypt all data first while key is still available
                         // resaveWithCurrentEncryption updates securityModeEnabled internally
-                        let success = await DeckDataStore.shared.resaveWithCurrentEncryption(encrypt: false)
+                        let success = await DeckDataStore.shared.resaveWithCurrentEncryption(encrypt: false, using: key)
+                        // Delete the key only if decryption succeeded
+                        let isKeyDeleted = success ? await SecurityService.shared.deleteEncryptionKey() : false
 
                         await MainActor.run {
                             isProcessing = false
@@ -230,10 +248,13 @@ extension SecuritySettingsSections {
                             MainWindowController.shared.setProcessingMode(false)
 
                             if success {
-                                // Delete the key only if decryption succeeded
-                                SecurityService.shared.deleteEncryptionKey()
                                 restoreSecurityToggle(to: false)
-                                alertMessage = NSLocalizedString("加密密钥已删除，剪贴板历史已保留。", comment: "Encryption key deleted, data decrypted and preserved")
+                                alertMessage = isKeyDeleted
+                                    ? NSLocalizedString("加密密钥已删除，剪贴板历史已保留。", comment: "Encryption key deleted, data decrypted and preserved")
+                                    : NSLocalizedString(
+                                        "剪贴板历史不再加密。macOS 不允许 Deck 删除旧版本创建的密钥。若要删除，请在“钥匙串访问”中移除所有名为“com.deck.encryption”的项目。",
+                                        comment: "The history was decrypted, but the key of an older version is still in the keychain. Keychain Access is the app of macOS"
+                                    )
                             } else {
                                 // Decryption failed; keep the key and data
                                 alertMessage = NSLocalizedString("无法解密剪贴板历史。数据和密钥均已保留。请重试。", comment: "Decryption failed, data and key preserved, please try later")
@@ -258,13 +279,12 @@ extension SecuritySettingsSections {
     func saveStegoPassphrase() {
         let trimmed = stegoPassphrase.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        hasStegoKey = SteganographyKeyStore.shared.storePassphrase(trimmed)
         stegoPassphrase = ""
+        Task { hasStegoKey = await SteganographyKeyStore.shared.storePassphrase(trimmed) }
     }
 
     func clearStegoPassphrase() {
-        SteganographyKeyStore.shared.clearSharedKey()
-        hasStegoKey = false
         stegoPassphrase = ""
+        Task { hasStegoKey = await !SteganographyKeyStore.shared.clearSharedKey() }
     }
 }

@@ -48,12 +48,13 @@ extension DeckSQLManager {
         do {
             let db = try Connection(path)
             let table = Table("ClipboardHistory")
+            let key = SecurityService.historyKey.key
             try db.transaction(.immediate) {
                 let rows = Array(try db.prepare(table.select(Col.id, Col.data, Col.isEncrypted).filter(Col.type == PasteboardType.fileURL.rawValue)))
                 for row in rows {
                     let (id, isEncrypted, stored) = (try row.get(Col.id), try row.get(Col.isEncrypted), try row.get(Col.data))
                     if stored.isEmpty { continue }
-                    guard let data = isEncrypted ? SecurityService.shared.decryptSilently(stored) : stored else {
+                    guard let data = isEncrypted ? key.flatMap({ SecurityService.decryptWithKeySilently(stored, using: $0) }) : stored else {
                         throw NSError(domain: "DeckSQL", code: -33, userInfo: [
                             NSLocalizedDescriptionKey: "Unable to decrypt file path row \(id) during storage migration"
                         ])
@@ -62,7 +63,7 @@ extension DeckSQLManager {
                     let moved = paths.map { ReceivedFiles.moved($0, from: oldStorage, to: newStorage) }
                     guard moved.contains(where: { $0 != nil }) else { continue }
                     let text = Data(zip(paths, moved).map { $1 ?? $0 }.joined(separator: "\n").utf8)
-                    guard let new = isEncrypted ? SecurityService.shared.encrypt(text) : text else {
+                    guard let new = isEncrypted ? key.flatMap({ SecurityService.encryptWithKey(text, using: $0) }) : text else {
                         throw NSError(domain: "DeckSQL", code: -34, userInfo: [
                             NSLocalizedDescriptionKey: "Unable to re-encrypt file path row \(id) during storage migration"
                         ])

@@ -1,6 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import Compression
+import CryptoKit
 import Foundation
 @preconcurrency import SQLite
 
@@ -158,7 +159,8 @@ extension StorageMaintenanceService {
     static func snapshotDatabaseMatchesSecurityMode(
         atPath path: String,
         blobs: [SnapshotBlob],
-        expectedEncrypted: Bool
+        expectedEncrypted: Bool,
+        key: SymmetricKey?
     ) -> Bool {
         if expectedEncrypted {
             guard blobs.allSatisfy({ $0.filename.hasSuffix(".enc") }) else { return false }
@@ -178,7 +180,7 @@ extension StorageMaintenanceService {
             // When Security Mode is enabled, do not trust `is_encrypted = 1` alone on legacy pre-1.4.8 rows
             // (which could carry plaintext under the encrypted flag); verify payloads actually decrypt with the key.
             if expectedEncrypted {
-                guard let key = (try? SecurityService.storedKey()) ?? nil else { return false }
+                guard let key else { return false }
                 let stmt = try db.prepare("SELECT data, search_text FROM ClipboardHistory")
                 while let row = try stmt.failableNext() {
                     if let rawBlob = row[0] as? SQLite.Blob, !rawBlob.bytes.isEmpty {
