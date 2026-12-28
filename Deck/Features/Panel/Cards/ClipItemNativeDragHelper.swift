@@ -3,17 +3,17 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// Builds native AppKit `NSDraggingItem`s for recycled horizontal cards and vertical rows,
+/// Builds what a dragged card or row writes to the pasteboard,
 /// matching `ClipboardItem+Drag` (real image bytes + file URL for images, all existing URLs
 /// for multi-file items, and rich/plain representations for text/URL/color items).
 @MainActor
 enum ClipItemNativeDragHelper {
-    static func makeDraggingItems(for item: ClipboardItem, frame: NSRect) -> [NSDraggingItem] {
+    static func makeWriters(for item: ClipboardItem) -> [any NSPasteboardWriting] {
         switch item.itemType {
         case .image:
-            return makeImageDraggingItems(for: item, frame: frame)
+            return makeImageWriters(for: item)
         case .file:
-            return makeFileDraggingItems(for: item, frame: frame)
+            return makeFileWriters(for: item)
         case .text, .code, .color, .richText, .url:
             guard let content = item.completeSearchText else { return [] }
             let text = content.isEmpty ? item.displayDescription() : content
@@ -27,13 +27,13 @@ enum ClipItemNativeDragHelper {
             if !content.isEmpty, let file = item.makeTextFile() {
                 writer.setString(file.absoluteString, forType: .fileURL)
             }
-            return [wrap(writer, frame: frame)]
+            return [writer]
         }
     }
 
-    private static func makeImageDraggingItems(for item: ClipboardItem, frame: NSRect) -> [NSDraggingItem] {
+    private static func makeImageWriters(for item: ClipboardItem) -> [any NSPasteboardWriting] {
         if item.pasteboardType == .fileURL, (item.filePaths?.count ?? 0) > 1 {
-            return makeFileDraggingItems(for: item, frame: frame)
+            return makeFileWriters(for: item)
         }
         let writer = NSPasteboardItem()
         let file = item.makeImageFile()
@@ -45,19 +45,11 @@ enum ClipItemNativeDragHelper {
             writer.setData(bytes, forType: type)
         }
         guard !writer.types.isEmpty else { return [] }
-        return [wrap(writer, frame: frame)]
+        return [writer]
     }
 
-    private static func makeFileDraggingItems(for item: ClipboardItem, frame: NSRect) -> [NSDraggingItem] {
-        let urls = item.filesForPaste()
-        guard !urls.isEmpty else { return [] }
-        return urls.map { wrap($0 as NSURL, frame: frame) }
-    }
-
-    private static func wrap(_ writer: any NSPasteboardWriting, frame: NSRect) -> NSDraggingItem {
-        let draggingItem = NSDraggingItem(pasteboardWriter: writer)
-        draggingItem.setDraggingFrame(frame, contents: nil)
-        return draggingItem
+    private static func makeFileWriters(for item: ClipboardItem) -> [any NSPasteboardWriting] {
+        item.filesForPaste().map { $0 as NSURL }
     }
 
     private static func resolvedImagePasteboardType(

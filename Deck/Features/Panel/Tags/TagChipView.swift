@@ -9,6 +9,8 @@ struct TagChipView: View {
     let tag: DeckTag
     let isSelected: Bool
     var isDragging: Bool = false
+    /// Whether a dragged card would get this tag if it was dropped now.
+    var isDropTarget: Bool = false
     let scrollEdges: TagScrollEdges
     @State private var isHovered = false
     @Environment(\.colorScheme) private var colorScheme
@@ -45,14 +47,14 @@ struct TagChipView: View {
 
             Text(tag.name)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(isSelected ? .primary : .secondary)
+                .foregroundStyle(isSelected || isDropTarget ? .primary : .secondary)
         }
         .padding(.horizontal, TagChipMetrics.horizontalPadding)
         .padding(.vertical, TagChipMetrics.verticalPadding)
         .background {
             Capsule()
-                .fill(Const.adaptiveGray(0.08, darkOpacity: 0.1))
-                .opacity(!isSelected && isHovered ? 1 : 0)
+                .fill(isDropTarget ? Const.adaptiveGray(0.16, darkOpacity: 0.26) : Const.adaptiveGray(0.08, darkOpacity: 0.1))
+                .opacity(isDropTarget || !isSelected && isHovered ? 1 : 0)
         }
         .modifier(TagScrollEdgeLabelBlur(edges: scrollEdges))
         .background {
@@ -61,6 +63,8 @@ struct TagChipView: View {
             }
         }
         .contentShape(Capsule())
+        .scaleEffect(isDropTarget ? 1.12 : 1)
+        .animation(.spring(response: 0.24, dampingFraction: 0.7), value: isDropTarget)
     }
 
     func menuEntries() -> [SettingsMenuEntry] {

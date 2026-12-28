@@ -55,7 +55,7 @@ Tags group items. In the item menu they are called groups.
 
 1. Click the **+** button at the end of the chip row.
 2. Type a name, such as `Work`, and press **Return**.
-3. Right-click the item, choose **Add to Group**, and pick the tag.
+3. Drag the item onto the tag. Or right-click the item, choose **Add to Group**, and pick the tag.
 
 Right-click a tag chip to choose **Edit**, change its color, or **Delete** it. Deleting a tag keeps its items in your history. To take an item out of a tag, right-click it and choose **Remove from Group**.
 

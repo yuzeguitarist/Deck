@@ -59,13 +59,10 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     private let resignIgnoreIntervalAfterPresent: CFTimeInterval = 0.35
 
     private var globalMouseMonitor: Any?
-    private var dragEndGlobalMonitor: Any?
-    private var dragEndLocalMonitor: Any?
     private var previousPresentationOptions: NSApplication.PresentationOptions?
     private var dockWorkItem: DispatchWorkItem?
     private let dockHideDelay: TimeInterval = -1
     private let dockShowDelay: TimeInterval = 0.10
-    private var isClipItemDragLevelRelaxed = false
     private var pinnedObservers: [NSObjectProtocol] = []
 
     // MARK: - Panel Resize (horizontal mode top-edge drag)
@@ -121,34 +118,9 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         guard DeckUserDefaults.keepPanelAboveOtherApps else { return vm.isPanelPinned ? .floating : .normal }
         // A panel that stays open leaves the menus and drags of other apps above it.
         if vm.isPanelPinned { return .statusBar }
-        return isClipItemDragLevelRelaxed ? .statusBar : .screenSaver
+        return ClipItemDrag.shared.isRunning ? .statusBar : .screenSaver
     }
 
-    func beginClipItemDragWindowLevelRelaxation() {
-        guard DeckUserDefaults.keepPanelAboveOtherApps else { return }
-
-        if !isClipItemDragLevelRelaxed {
-            isClipItemDragLevelRelaxed = true
-            applyWindowLevelPreference()
-            if PreviewWindowController.isInitialized {
-                PreviewWindowController.shared.beginClipItemDragWindowLevelRelaxation()
-            }
-        }
-
-        startClipItemDragEndMonitoring()
-    }
-
-    func endClipItemDragWindowLevelRelaxation() {
-        stopClipItemDragEndMonitoring()
-
-        guard isClipItemDragLevelRelaxed else { return }
-        isClipItemDragLevelRelaxed = false
-        applyWindowLevelPreference()
-        if PreviewWindowController.isInitialized {
-            PreviewWindowController.shared.endClipItemDragWindowLevelRelaxation()
-        }
-    }
-    
     func configureWindowSharing() {
         guard let win = window else { return }
         
@@ -688,7 +660,6 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
             PanelMinuteClock.shared.stop()
             ScrollGestureGuard.shared.endAllScrolling(in: win)
             setPinned(false)
-            endClipItemDragWindowLevelRelaxation()
             if PreviewWindowController.isInitialized {
                 PreviewWindowController.shared.hide()
             }
@@ -898,37 +869,6 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         if let monitor = globalMouseMonitor {
             NSEvent.removeMonitor(monitor)
             globalMouseMonitor = nil
-        }
-    }
-
-    private func startClipItemDragEndMonitoring() {
-        if dragEndGlobalMonitor == nil {
-            dragEndGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp]) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.endClipItemDragWindowLevelRelaxation()
-                }
-            }
-        }
-
-        if dragEndLocalMonitor == nil {
-            dragEndLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseUp, .keyDown]) { [weak self] event in
-                if event.type == .leftMouseUp || (event.type == .keyDown && event.keyCode == 53) {
-                    self?.endClipItemDragWindowLevelRelaxation()
-                }
-                return event
-            }
-        }
-    }
-
-    private func stopClipItemDragEndMonitoring() {
-        if let monitor = dragEndGlobalMonitor {
-            NSEvent.removeMonitor(monitor)
-            dragEndGlobalMonitor = nil
-        }
-
-        if let monitor = dragEndLocalMonitor {
-            NSEvent.removeMonitor(monitor)
-            dragEndLocalMonitor = nil
         }
     }
 

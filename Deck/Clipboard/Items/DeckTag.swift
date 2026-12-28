@@ -78,6 +78,9 @@ struct DeckTag: Identifiable, Equatable, Codable {
     var isImportant: Bool {
         id == DeckTag.importantTagId
     }
+
+    /// Whether a person gives it to items: their own tags, and Important. The others sort by kind.
+    var isAssignable: Bool { !isSystem || isImportant }
     
     init(id: Int, name: String, color: Color, isSystem: Bool) {
         self.id = id
@@ -110,8 +113,7 @@ struct DeckTag: Identifiable, Equatable, Codable {
         ]
     }
 
-    /// The tags an item can be given: the person's own, and Important.
     static var assignableTags: [DeckTag] {
-        (systemTags + DeckUserDefaults.userTags).filter { !$0.isSystem || $0.isImportant }
+        (systemTags + DeckUserDefaults.userTags).filter(\.isAssignable)
     }
 }

@@ -482,7 +482,7 @@ extension DeckDataStore {
 
     func updateItemTag(itemId: Int64, tagId: Int) {
         if let item = items.first(where: { $0.id == itemId }) {
-            if tagId == DeckTag.importantTagId && item.isTemporary {
+            if !item.canTake(tagId: tagId) {
                 log.warn("updateItemTag: skip important tag for temporary item id=\(itemId)")
                 return
             }

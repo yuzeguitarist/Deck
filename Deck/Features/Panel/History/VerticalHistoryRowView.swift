@@ -9,7 +9,7 @@ import QuartzCore
 /// zero `NSView.draw(_:)`, and zero permanent `NSTextField` subviews, keeping vertical
 /// heavy-scrolling completely immune to `AttributeGraph` retention and CoreAnimation's
 /// `CA::CG::AccelRenderer` Whippet promotion.
-final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegate, DeferredTextSurfaceClient {
+final class VerticalHistoryRowView: NSView, NSTextFieldDelegate, DeferredTextSurfaceClient {
     private static var symbolCache: [String: CGImage] = [:]
     static let imageFallbackLabel = NSLocalizedString("图片", comment: "Clipboard item description: image")
 
@@ -322,6 +322,8 @@ final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegat
 
     // MARK: - Layout & Rendering
 
+    static func cornerRadius(isCompact: Bool) -> CGFloat { isCompact ? 9 : 16 }
+
     private func layoutSublayers(disableActions: Bool) {
         if disableActions {
             CATransaction.begin()
@@ -333,7 +335,7 @@ final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegat
 
         let w = bounds.width
         let h = bounds.height
-        let cornerRadius: CGFloat = isCompact ? 9 : 16
+        let cornerRadius = Self.cornerRadius(isCompact: isCompact)
         let hPad: CGFloat = isCompact ? Const.space8 : Const.space12
         let iconSize: CGFloat = isCompact ? Const.verticalCompactRowIconSize : Const.verticalRowIconSize
         let iconRadius: CGFloat = isCompact ? 4 : 6
@@ -639,12 +641,10 @@ final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegat
         let current = convert(event.locationInWindow, from: nil)
         if hypot(current.x - start.x, current.y - start.y) < 5 { return }
         didStartDrag = true
-
-        let draggingItems = ClipItemNativeDragHelper.makeDraggingItems(for: item, frame: bounds)
-        guard !draggingItems.isEmpty else { return }
-        MainWindowController.shared.beginClipItemDragWindowLevelRelaxation()
-        if !DeckViewModel.shared.markedItemIDs.isEmpty { DeckViewModel.shared.markedItemIDs = [] }
-        beginDraggingSession(with: draggingItems, event: event, source: self)
+        ClipItemDrag.shared.begin(
+            item, from: self, in: bounds, cornerRadius: Self.cornerRadius(isCompact: isCompact), without: [backgroundLayer, selectionBorderLayer],
+            with: event
+        )
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -656,10 +656,6 @@ final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegat
         let pt = convert(event.locationInWindow, from: nil)
         guard bounds.contains(pt) else { return }
         onTap?(item)
-    }
-
-    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        .copy
     }
 
     override func rightMouseDown(with event: NSEvent) {

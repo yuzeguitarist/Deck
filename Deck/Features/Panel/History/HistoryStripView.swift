@@ -41,6 +41,8 @@ final class HistoryStripView: NSView {
         var fadingIDs: Set<Int64>
         var collapsingIDs: Set<Int64>
         var previewItemID: ClipboardItem.ID?
+        /// `uniqueId` of the item that is being dragged. An outline is in the place of its card.
+        var draggedID: String?
 
         var onTap: (ClipboardItem) -> Void
         var onTogglePreview: (ClipboardItem.ID?) -> Void
@@ -78,6 +80,7 @@ final class HistoryStripView: NSView {
     private var cardCells: [Int: HorizontalHistoryCardView] = [:]
     private var spareCardCells: [HorizontalHistoryCardView] = []
     private var surveyCell: HistoryStripCell?
+    private let placeholder = DragPlaceholderView()
     private var minuteListenerID: UUID?
     private var pendingVisibilityDelivery = false
     private var pendingAppearedPlaces: [Int] = []
@@ -119,6 +122,9 @@ final class HistoryStripView: NSView {
         scrollView.contentView.drawsBackground = false
         document.autoresizesSubviews = false
         scrollView.documentView = document
+        placeholder.isHidden = true
+        placeholder.cornerRadius = Const.radius
+        document.addSubview(placeholder)
         // The stack let shadows reach over its edges, into the space above and below it.
         for view in [self, scrollView, scrollView.contentView, document] as [NSView] {
             view.clipsToBounds = false
@@ -291,6 +297,8 @@ final class HistoryStripView: NSView {
         tearDownGenericCellsIfNeeded()
         let oldIDs = activeIDs
         let oldCollapsing = activeCollapsing
+        var oldDraggedID: String?
+        if case .clipboard(let old, _, _, _, _) = mode { oldDraggedID = old.draggedID }
 
         var markedNumbers: [Int64: Int] = [:]
         if !configuration.markedOrder.isEmpty {
@@ -342,6 +350,9 @@ final class HistoryStripView: NSView {
 
         applyDocumentWidthAndPlacement(width: width, folds: folds)
         refreshVisible()
+        if let oldDraggedID, oldDraggedID != configuration.draggedID, let cell = cardCells.values.first(where: { $0.currentItemID == oldDraggedID }) {
+            DragPlaceholderView.bringBack(cell)
+        }
     }
 
     private func applyDocumentWidthAndPlacement(width: CGFloat, folds: Bool) {
@@ -468,6 +479,7 @@ final class HistoryStripView: NSView {
             cardCells.removeAll()
             surveyCell?.isHidden = true
             surveyCell?.retire()
+            placeholder.isHidden = true
             visible = nil
             lastDeliveredItemCount = 0
             return
@@ -545,9 +557,15 @@ final class HistoryStripView: NSView {
                 }
             }
 
+            let dragged = configuration.draggedID.flatMap { id in cardCells.first { $0.value.currentItemID == id }?.key }
             for (place, cell) in cardCells {
-                let alpha: CGFloat = isInSight(place) ? 1 : 0
+                let alpha: CGFloat = isInSight(place) && place != dragged ? 1 : 0
                 if cell.alphaValue != alpha { cell.alphaValue = alpha }
+            }
+            placeholder.isHidden = dragged == nil
+            if let dragged {
+                let slot = frame(of: dragged)
+                placeholder.frame = NSRect(x: slot.minX + Self.margin, y: slot.minY + Self.margin, width: configuration.cardSize, height: configuration.cardSize)
             }
         }
 

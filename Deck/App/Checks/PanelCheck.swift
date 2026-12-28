@@ -21,7 +21,7 @@ enum PanelCheck {
     static let panel = MainWindowController.shared
     private static var pasteboard: NSPasteboard { ClipboardService.shared.pasteboard }
     private static var problems: [String] = []
-    private static var itemCount = 13
+    static var itemCount = 13
     private static var backdrop = AIChatWindowCheck.Backdrop.light
 
     static func run(manager: DeckSQLManager, output: String) async throws {
@@ -57,10 +57,14 @@ enum PanelCheck {
             try await soak(manager)
             return try finish()
         }
-        if environment["DECK_MEMOPT_RUN"] == "dark" { backdrop = .dark }
+        if environment["DECK_MEMOPT_RUN"]?.hasSuffix("dark") == true { backdrop = .dark }
         NSApp.appearance = NSAppearance(named: backdrop.appearance)
         try checkAdaptiveBackdrop()
         let image = try await fill(manager)
+        if environment["DECK_MEMOPT_RUN"]?.hasPrefix("dragging") == true {
+            try await dragging(manager, folder)
+            return try finish()
+        }
         try await recognition(of: image, manager)
         try await open(.horizontal, animated: true)
         try checkHistoryActions()
@@ -71,6 +75,7 @@ enum PanelCheck {
         try await pinning(folder)
         try await editing(manager)
         try await rows(folder)
+        try await dragging(manager, folder)
         try finish()
     }
 
@@ -214,7 +219,7 @@ enum PanelCheck {
         controller.stopBackdropLuminanceMonitoring()
     }
 
-    private static func open(_ layout: LayoutMode, animated: Bool = false) async throws {
+    static func open(_ layout: LayoutMode, animated: Bool = false) async throws {
         if panel.window?.isVisible == true {
             panel.setPresented(false, animated: false)
             try await settle(900)
@@ -231,7 +236,7 @@ enum PanelCheck {
         try await settle(1_200)
     }
 
-    private static func item(_ index: Int) throws -> ClipboardItem {
+    static func item(_ index: Int) throws -> ClipboardItem {
         guard let item = store.items.first(where: { $0.searchText.hasPrefix("Item \(index):") }) else { throw Failure(description: "item \(index) is missing") }
         return item
     }
@@ -287,7 +292,7 @@ enum PanelCheck {
         try await settle(600)
     }
 
-    private static func picture(_ name: String, of window: NSWindow? = nil, _ folder: URL?) async throws {
+    static func picture(_ name: String, of window: NSWindow? = nil, _ folder: URL?) async throws {
         guard let folder, let window = window ?? panel.window else { return }
         try await AIChatWindowCheck.picture(of: window, over: backdrop, to: folder.appendingPathComponent("\(name).png"))
     }

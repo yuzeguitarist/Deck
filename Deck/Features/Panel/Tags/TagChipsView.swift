@@ -39,6 +39,8 @@ struct TagChipsView: View {
     @State var isAddButtonHovering: Bool = false
     @State var viewportWidth: CGFloat = 0
     @State var scrollContentFrame: CGRect = .zero
+    /// The tag that a dragged card is over.
+    @State var dropTargetID: Int?
 
     var scrollEdges: TagScrollEdges {
         guard viewportWidth > 0 else { return .clear }
@@ -130,6 +132,12 @@ struct TagChipsView: View {
             } action: { frame in
                 scrollContentFrame = frame
             }
+            .background {
+                TagDropArea(
+                    tags: tags, frames: tagFrames.mapValues { $0.offsetBy(dx: -scrollContentFrame.minX, dy: -scrollContentFrame.minY) },
+                    target: $dropTargetID
+                )
+            }
             .backgroundPreferenceValue(TagSelectionBoundsKey.self) { anchor in
                 GeometryReader { geometry in
                     if let anchor {
@@ -164,7 +172,7 @@ struct TagChipsView: View {
                 .transition(Self.tagChipMutationTransition)
         } else {
             let isSelected = vm.selectedTagId == tag.id
-            TagChipView(tag: tag, isSelected: isSelected, isDragging: draggingTagId == tag.id, scrollEdges: scrollEdges)
+            TagChipView(tag: tag, isSelected: isSelected, isDragging: draggingTagId == tag.id, isDropTarget: dropTargetID == tag.id, scrollEdges: scrollEdges)
                 .anchorPreference(key: TagSelectionBoundsKey.self, value: .bounds) { bounds in
                     isSelected && draggingTagId != tag.id ? bounds : nil
                 }

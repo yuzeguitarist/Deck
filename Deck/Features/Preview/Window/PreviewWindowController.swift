@@ -21,7 +21,6 @@ final class PreviewWindowController {
     private var currentItemId: Int64?
     private var currentHeight: PreviewWindowHeight = .standard
     private var frameAnimationTimer: Timer?
-    private var isClipItemDragLevelRelaxed = false
 
     private init() {}
 
@@ -100,20 +99,7 @@ final class PreviewWindowController {
         if MainWindowController.isStaged || MemOptIsolation.isActive { return NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1) }
         #endif
         guard DeckUserDefaults.keepPanelAboveOtherApps else { return DeckViewModel.shared.isPanelPinned ? .floating : .normal }
-        return isClipItemDragLevelRelaxed ? .statusBar : .popUpMenu
-    }
-
-    func beginClipItemDragWindowLevelRelaxation() {
-        guard DeckUserDefaults.keepPanelAboveOtherApps else { return }
-        guard !isClipItemDragLevelRelaxed else { return }
-        isClipItemDragLevelRelaxed = true
-        applyWindowLevelPreference()
-    }
-
-    func endClipItemDragWindowLevelRelaxation() {
-        guard isClipItemDragLevelRelaxed else { return }
-        isClipItemDragLevelRelaxed = false
-        applyWindowLevelPreference()
+        return ClipItemDrag.shared.isRunning ? .statusBar : .popUpMenu
     }
 
     func isPointInside(_ point: NSPoint) -> Bool {

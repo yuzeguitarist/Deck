@@ -12,7 +12,7 @@ import SwiftUI
 /// - Zero `NSView.draw(_:)` or `SwiftUI.Canvas` (guarantees `0.02 MB` graphics ledger, zero Whippet AGX).
 /// - Precomputed continuous-squircle `shadowPath`, cached SF Symbols, shared checkerboard pattern tile,
 ///   pooled BGRA8 `IOSurface` image & text rendering, and a context menu made on demand.
-final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDelegate, DeferredTextSurfaceClient {
+final class HorizontalHistoryCardView: NSView, NSTextFieldDelegate, DeferredTextSurfaceClient {
     private static let disabledActions: [String: CAAction] = [
         "bounds": NSNull(),
         "position": NSNull(),
@@ -792,7 +792,9 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
         if hypot(current.x - start.x, current.y - start.y) < 4 { return }
         didStartDrag = true
         mouseDownPoint = nil
-        beginCardDrag(for: item, with: event)
+        ClipItemDrag.shared.begin(
+            item, from: self, in: cardRect, cornerRadius: Const.radius, without: [selectionBorderLayer, badgeSurfaceLayer], with: event
+        )
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -837,20 +839,6 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
             ),
             at: point, in: window
         )
-    }
-
-    private func beginCardDrag(for item: ClipboardItem, with event: NSEvent) {
-        let draggingItems = ClipItemNativeDragHelper.makeDraggingItems(for: item, frame: cardRect)
-        guard !draggingItems.isEmpty else { return }
-        MainWindowController.shared.beginClipItemDragWindowLevelRelaxation()
-        if !DeckViewModel.shared.markedItemIDs.isEmpty {
-            DeckViewModel.shared.markedItemIDs = []
-        }
-        beginDraggingSession(with: draggingItems, event: event, source: self)
-    }
-
-    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        .copy
     }
 
     // MARK: - Ephemeral Inline Title Editor

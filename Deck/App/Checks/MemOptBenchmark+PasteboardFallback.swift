@@ -152,21 +152,21 @@ extension MemOptBenchmark {
         let image = file.deletingPathExtension().appendingPathExtension("png")
         try png.write(to: image)
         defer { try? FileManager.default.removeItem(at: image) }
-        func writers(_ type: NSPasteboard.PasteboardType, _ value: String) -> [NSDraggingItem] {
+        func writers(_ type: NSPasteboard.PasteboardType, _ value: String) -> [any NSPasteboardWriting] {
             let item = ClipboardItem(
                 pasteboardType: type, data: Data(value.utf8), previewData: nil, timestamp: Int64(Date().timeIntervalSince1970),
                 appPath: "", appName: "", searchText: value, contentLength: value.utf8.count
             )
-            return ClipItemNativeDragHelper.makeDraggingItems(for: item, frame: NSRect(x: 0, y: 0, width: 120, height: 100))
+            return ClipItemNativeDragHelper.makeWriters(for: item)
         }
         let picture = writers(.fileURL, image.path)
-        guard let writer = picture.first?.item as? NSPasteboardItem, writer.data(forType: .png) == png,
+        guard let writer = picture.first as? NSPasteboardItem, writer.data(forType: .png) == png,
               let name = writer.string(forType: .fileURL), let copy = URL(string: name),
               copy != image, copy.lastPathComponent == image.lastPathComponent, try Data(contentsOf: copy) == png else {
             throw BenchError("a native image drag did not preserve the temporary file, name and image bytes")
         }
         let plain = writers(.string, text)
-        guard let plainWriter = plain.first?.item as? NSPasteboardItem, plainWriter.string(forType: .string) == text,
+        guard let plainWriter = plain.first as? NSPasteboardItem, plainWriter.string(forType: .string) == text,
               let name = plainWriter.string(forType: .fileURL), let exported = URL(string: name),
               try String(contentsOf: exported, encoding: .utf8) == text else {
             throw BenchError("a native text drag did not offer a file with the original content")
@@ -181,7 +181,7 @@ extension MemOptBenchmark {
         )
         deferred.deferLongSearchText { nil }
         guard deferred.completeSearchText == nil else { throw BenchError("failed to simulate an unreadable long text") }
-        guard ClipItemNativeDragHelper.makeDraggingItems(for: deferred, frame: NSRect(x: 0, y: 0, width: 120, height: 100)).isEmpty else {
+        guard ClipItemNativeDragHelper.makeWriters(for: deferred).isEmpty else {
             throw BenchError("a native drag exported only the prefix of an unreadable long text")
         }
         print("MEMOPT_NATIVE_DRAG_OK")
