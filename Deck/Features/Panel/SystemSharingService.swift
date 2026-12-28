@@ -47,6 +47,13 @@ enum SystemSharingService {
         service.perform(withItems: items)
     }
 
+    /// The entries of a menu that shares a link.
+    static func menuEntries(for link: URL) -> [SettingsMenuEntry] {
+        legacySharingServices(for: [link]).map { service in
+            .item(service.title, icon: .image(service.image)) { service.perform(withItems: [link]) }
+        }
+    }
+
     // MARK: - Item preparation (private, disk I/O)
 
     private static func shareableItems(for item: ClipboardItem) -> [Any] {

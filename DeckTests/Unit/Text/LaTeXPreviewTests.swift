@@ -104,7 +104,7 @@ struct LaTeXPreviewTests {
         \\]
         ```
         """
-        let copied = MarkdownPreviewRenderer.plainText(markdown)
+        let copied = MarkdownExport.plainText(markdown)
         #expect(copied.contains("x = (-b ± √(b² - 4ac))⁄(2a)"))
         #expect(copied.contains("E = mc²"))
         #expect(copied.contains("∑ᵢ₌₁ⁿ i = (n(n+1))⁄(2)"))

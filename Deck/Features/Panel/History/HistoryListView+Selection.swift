@@ -122,7 +122,7 @@ extension HistoryListView {
     }
 
     func isItemSelected(_ item: ClipboardItem) -> Bool {
-        selectedId == item.id || item.id.map(vm.markedItemIDs.contains) ?? false
+        (vm.areCardsFocused && selectedId == item.id) || item.id.map(vm.markedItemIDs.contains) ?? false
     }
 
     func resetInitialSelection(force: Bool = false) {

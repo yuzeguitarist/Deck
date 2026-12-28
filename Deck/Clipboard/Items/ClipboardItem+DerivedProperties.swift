@@ -199,6 +199,16 @@ extension ClipboardItem {
         return normalized
     }
 
+    /// Whether none of the copied files is there any more. Looks on the disk without holding up the caller.
+    func isMissingOnDisk() async -> Bool {
+        guard pasteboardType == .fileURL, !isMissingFile else { return false }
+        let paths = normalizedFilePaths
+        guard !paths.isEmpty else { return false }
+        return await Task.detached(priority: .userInitiated) {
+            !paths.contains { FileManager.default.fileExists(atPath: $0) }
+        }.value
+    }
+
     func isFileMissingOnDisk() -> Bool {
         guard pasteboardType == .fileURL else { return false }
         let paths = normalizedFilePaths

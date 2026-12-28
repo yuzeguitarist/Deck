@@ -40,7 +40,7 @@ enum FilePreviewRules {
     nonisolated static func requiresMediaHeight(for rawPath: String) -> Bool {
         let path = resolvedPath(rawPath)
         guard !path.isEmpty else { return false }
-        return isImage(path)
+        return isImage(path) || isMovie(path)
     }
 
     nonisolated static func isPDF(_ path: String) -> Bool {
@@ -51,12 +51,6 @@ enum FilePreviewRules {
         markdownExtensions.contains(fileExtension(for: path))
     }
 
-    nonisolated static func isOffice(_ path: String) -> Bool {
-        let ext = fileExtension(for: path)
-        guard officeExtensions.contains(ext) else { return false }
-        return FileManager.default.fileExists(atPath: path)
-    }
-
     nonisolated static func isImage(_ path: String) -> Bool {
         let ext = fileExtension(for: path)
         if imageExtensions.contains(ext) {
@@ -64,5 +58,9 @@ enum FilePreviewRules {
         }
         guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else { return false }
         return type.conforms(to: .image)
+    }
+
+    nonisolated static func isMovie(_ path: String) -> Bool {
+        UTType(filenameExtension: fileExtension(for: path))?.conforms(to: .movie) == true
     }
 }

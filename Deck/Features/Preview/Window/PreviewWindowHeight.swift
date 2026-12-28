@@ -43,7 +43,7 @@ enum PreviewWindowHeight {
            url.host?.lowercased() != "apple.co" {
             return .appleStream
         }
-        if item.isPDF || item.isMarkdownFile || item.officePreviewPath != nil {
+        if item.itemType == .color {
             return .extended
         }
         if item.itemType == .image {

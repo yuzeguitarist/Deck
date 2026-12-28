@@ -4,50 +4,14 @@ import SwiftUI
 import AppKit
 import QuickLookUI
 
-/// QuickLook preview for Office documents in the space preview panel.
+/// What Quick Look shows of a file: documents, sound, archives and anything else.
 struct QuickLookPreviewView: View {
     let filePath: String
 
-    private var fileURL: URL {
-        URL(fileURLWithPath: filePath)
-    }
-
-    private var fileName: String {
-        fileURL.lastPathComponent
-    }
-
-    private var fileTypeLabel: String {
-        fileURL.pathExtension.uppercased()
-    }
-
     var body: some View {
-        VStack(spacing: 0) {
-            QuickLookPreviewRepresentable(fileURL: fileURL)
-                .frame(minWidth: 100, minHeight: 150)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-
-            quickLookToolbar
-        }
-    }
-
-    private var quickLookToolbar: some View {
-        HStack(spacing: Const.space16) {
-            if !fileTypeLabel.isEmpty {
-                Text(fileTypeLabel)
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer()
-
-            Text(fileName)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, Const.space12)
-        .padding(.vertical, Const.space6)
+        QuickLookPreviewRepresentable(fileURL: URL(fileURLWithPath: filePath))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
     }
 }
 
@@ -103,7 +67,8 @@ private final class QuickLookContainerView: NSView {
     private func setup(for fileURL: URL) {
         if let previewView = QLPreviewView(frame: .zero, style: .normal) {
             self.previewView = previewView
-            previewView.autostarts = true
+            // The preview follows the selection, so nothing may play by itself.
+            previewView.autostarts = false
             previewView.shouldCloseWithWindow = false
             previewView.wantsLayer = true
             previewView.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor

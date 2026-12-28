@@ -105,7 +105,7 @@ extension HorizontalHistoryCardView {
         footerIconLayer.contentsGravity = .center
         contentLayer.addSublayer(footerIconLayer)
 
-        colorSwatchLayer.cornerRadius = Const.smallRadius
+        colorSwatchLayer.cornerRadius = Const.radius - Self.pictureInset
         colorSwatchLayer.cornerCurve = .continuous
         colorSwatchLayer.borderWidth = 1
         colorSwatchLayer.masksToBounds = true
@@ -302,6 +302,18 @@ extension HorizontalHistoryCardView {
         contactShadowLayer.opacity = isFading ? 0 : 1
     }
 
+    /// Below the color, which has the place that a picture has on its card.
+    var colorNameFrame: CGRect {
+        let height = ceil((14 + contentFontIncrease) * 1.25)
+        return CGRect(x: 0, y: cardSize - Const.cardHeaderSize - Const.space8 - height, width: cardSize, height: height)
+    }
+
+    /// Whether the card lists its files by icon and name. Every card does whose files are gone, since nothing
+    /// else is left to show of them.
+    func showsFileRows(_ item: ClipboardItem) -> Bool {
+        !item.isUnsupported && (item.isMissingFile || (item.itemType == .file && !item.isPDF && !item.isMarkdownFile))
+    }
+
     // MARK: - Content Mode Switching (Graphic Layers)
 
     func updateContentPresentation(for item: ClipboardItem) {
@@ -330,9 +342,14 @@ extension HorizontalHistoryCardView {
         }
         removeFallbackHostingView()
 
-        if item.isMissingFile {
-            centerIconLayer.isHidden = false
-            centerIconLayer.contents = Self.cachedSymbolCGImage(name: "exclamationmark.triangle.fill", pointSize: 22, color: .systemOrange, colorKey: 21)
+        if showsFileRows(item) {
+            for (idx, path) in item.normalizedFilePaths.prefix(3).enumerated() {
+                fileRowIconLayers[idx].isHidden = false
+                fileRowIconLayers[idx].opacity = item.isMissingFile ? 0.45 : 1
+                fileRowIconLayers[idx].contents = fileIconCGImages[idx]
+                    ?? IconCache.shared.cachedCGImage(forFile: path)
+                    ?? Self.cachedSymbolCGImage(name: "doc", pointSize: 16, color: secondaryColor, colorKey: dark ? 15 : 14)
+            }
             return
         }
 
@@ -374,17 +391,6 @@ extension HorizontalHistoryCardView {
                 color: secondaryColor,
                 colorKey: dark ? 13 : 12
             )
-
-        case .file:
-            if !item.isMarkdownFile, let paths = item.filePaths {
-                for (idx, path) in paths.prefix(3).enumerated() {
-                    let icon = fileIconCGImages[idx]
-                        ?? IconCache.shared.cachedCGImage(forFile: path)
-                        ?? Self.cachedSymbolCGImage(name: "doc", pointSize: 16, color: secondaryColor, colorKey: dark ? 15 : 14)
-                    fileRowIconLayers[idx].isHidden = false
-                    fileRowIconLayers[idx].contents = icon
-                }
-            }
 
         case .url:
             centerIconLayer.isHidden = false
@@ -519,19 +525,18 @@ extension HorizontalHistoryCardView {
         } else {
             contentTextSurfaceLayer.frame = CGRect(origin: .zero, size: contentFrame.size)
             if item.itemType == .color && !item.isMissingFile && !item.isUnsupported {
-                let swatchSz: CGFloat = 80
-                let hexH = ceil((14 + contentFontIncrease) * 1.25)
-                let totalH = swatchSz + Const.space12 + hexH
-                let topY = floor((contentH - totalH) * 0.5)
-                colorSwatchLayer.frame = CGRect(x: floor((size - swatchSz) * 0.5), y: topY, width: swatchSz, height: swatchSz)
-            } else if item.itemType == .file && !item.isPDF && !item.isMarkdownFile && !item.isMissingFile && !item.isUnsupported {
+                colorSwatchLayer.frame = CGRect(
+                    x: Self.pictureInset, y: Self.pictureInset, width: size - Self.pictureInset * 2,
+                    height: colorNameFrame.minY - Const.space6 - Self.pictureInset
+                )
+            } else if showsFileRows(item) {
                 let rowH: CGFloat = 24
                 var y = Const.space12
                 for idx in 0..<3 where !fileRowIconLayers[idx].isHidden {
                     fileRowIconLayers[idx].frame = CGRect(x: padH, y: y, width: rowH, height: rowH)
                     y += rowH + Const.space8
                 }
-            } else if item.isMissingFile || item.isUnsupported {
+            } else if item.isUnsupported {
                 if item.isFigmaClipboard {
                     centerIconLayer.frame = CGRect(x: floor((size - 64) * 0.5), y: floor((contentH - 64) * 0.5), width: 64, height: 64)
                 } else if !centerIconLayer.isHidden {
@@ -543,9 +548,7 @@ extension HorizontalHistoryCardView {
             } else if item.itemType == .url && !DeckUserDefaults.enableLinkPreview {
                 centerIconLayer.frame = CGRect(x: padH, y: Const.space12, width: 26, height: 26)
             } else if !footerIconLayer.isHidden {
-                let footerH: CGFloat = 13
-                let footerY = contentH - Const.space12 - footerH
-                footerIconLayer.frame = CGRect(x: padH, y: footerY, width: 14, height: footerH)
+                footerIconLayer.frame = CGRect(x: padH, y: Self.footerY(in: contentH), width: 14, height: Self.footerHeight)
             }
         }
 
@@ -556,6 +559,14 @@ extension HorizontalHistoryCardView {
         renderBadgeSurface(cardBox: cardBox, allowDeferred: allowDeferredText)
     }
 
+
+    static let footerHeight: CGFloat = 13
+
+    /// The upper edge of the last line. Its characters end two points above the box of the line, so the box goes
+    /// that much below the margin, and the characters keep the same distance to the bottom as to the side.
+    static func footerY(in contentHeight: CGFloat) -> CGFloat {
+        contentHeight - Const.space12 + 2 - footerHeight
+    }
 
     func formattedImageMetaText() -> String {
         let dims = imageDimensionText ?? Self.imageFallbackLabel

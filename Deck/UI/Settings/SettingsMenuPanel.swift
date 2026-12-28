@@ -8,6 +8,11 @@ struct SettingsMenuPanel: View {
     let scrolls: Bool
     let onHover: (Bool) -> Void
 
+    /// Where the rows are, from the upper edge of what is in sight.
+    @State private var rows = CGRect.zero
+    @State private var listHeight: CGFloat = 0
+    private nonisolated static let scrollSpace = "menu list"
+
     var body: some View {
         list
             .frame(width: size.width, height: size.height, alignment: .top)
@@ -68,11 +73,22 @@ struct SettingsMenuPanel: View {
                     }
                     .padding(SettingsMenuMetrics.padding)
                     .padding(.trailing, scrolls ? SettingsMenuMetrics.scrollGutter : 0)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.scrollSpace)) } action: { rows = $0 }
                 }
+                .coordinateSpace(name: Self.scrollSpace)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
+                // The rows that are left run out of sight instead of ending at an edge.
+                .overlay(alignment: .bottom) {
+                    ProgressiveBlur(edge: .bottom)
+                        .frame(height: model.rowHeight)
+                        .opacity(isCutOff ? 1 : 0)
+                        .animation(.easeOut(duration: 0.15), value: isCutOff)
+                }
+                .overlay(alignment: .topTrailing) { if scrolls { knob } }
                 // A search can find more than the menu has room for.
                 .scrollDisabled(!scrolls && model.query.isEmpty)
                 .scrollBounceBehavior(.basedOnSize)
-                .scrollIndicators(scrolls ? .automatic : .never)
+                .scrollIndicators(.never)
                 .onAppear {
                     if scrolls, let target = model.scrollTarget {
                         proxy.scrollTo(target, anchor: .center)
@@ -83,6 +99,23 @@ struct SettingsMenuPanel: View {
                 }
             }
         }
+    }
+
+    /// Whether there is more below.
+    private var isCutOff: Bool { scrolls && rows.maxY - listHeight > 1 }
+
+    /// The scroll bar of the menu. It always shows, since nothing else tells that a menu goes on.
+    private var knob: some View {
+        let inset = SettingsMenuMetrics.cornerRadius / 2
+        let track = max(0, listHeight - inset * 2)
+        let share = rows.height > 0 ? min(1, listHeight / rows.height) : 1
+        return Capsule()
+            .fill(Const.adaptiveGray(0.28, darkOpacity: 0.34))
+            .frame(width: 4, height: max(24, track * share))
+            .offset(y: inset + (rows.height > 0 ? -rows.minY / rows.height * track : 0))
+            .padding(.trailing, 4)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     @ViewBuilder

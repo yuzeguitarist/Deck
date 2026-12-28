@@ -7,7 +7,6 @@ enum MarkdownPreviewRenderer {
     // so previews keep up to 1M characters.
     nonisolated static let defaultMaxLength = 1_000_000
     nonisolated static let fileReadLimitBytes = 3 * 1024 * 1024
-    nonisolated static let copyPlainTextMaxLength = 2_000_000
     nonisolated static let copyPlainTextFileReadLimitBytes = 2 * 1024 * 1024
     nonisolated static let maxRenderableInlineTextCharacters = 8_192
     nonisolated static let maxRenderableUnbrokenRunCharacters = 768
@@ -29,14 +28,6 @@ enum MarkdownPreviewRenderer {
             attributedContent: renderDocument(prepared.content, tableColumns: tableColumns),
             isTruncated: prepared.isTruncated
         )
-    }
-
-    nonisolated static func plainText(
-        _ text: String,
-        maxLength: Int = copyPlainTextMaxLength
-    ) -> String {
-        let prepared = preparedContent(text, maxLength: maxLength)
-        return renderPlainTextDocument(prepared.content)
     }
 
     nonisolated static func readMarkdownFileText(
@@ -268,8 +259,14 @@ enum MarkdownPreviewRenderer {
                     .foregroundColor: item.number == nil && item.isChecked == nil ? NSColor.secondaryLabelColor : NSColor.labelColor,
                 ])
                 line.append(renderInline(item.text, baseFont: baseFont, color: NSColor.labelColor))
-                appendLine(line, to: output, paragraphStyle: listStyle(for: item))
                 lineIndex += 1
+                while lineIndex < lines.count, MarkdownLine.continues(item, lines[lineIndex]) {
+                    // Within the paragraph, so the line stands under the text and not under the marker.
+                    line.append(NSAttributedString(string: "\u{2028}", attributes: [.font: baseFont]))
+                    line.append(renderInline(lines[lineIndex].trimmingCharacters(in: .whitespaces), baseFont: baseFont, color: NSColor.labelColor))
+                    lineIndex += 1
+                }
+                appendLine(line, to: output, paragraphStyle: listStyle(for: item))
                 continue
             }
 
@@ -279,125 +276,6 @@ enum MarkdownPreviewRenderer {
         }
 
         finishCodeFence()
-        return output
-    }
-
-    private nonisolated static func renderPlainTextDocument(_ text: String) -> String {
-        let shouldParseTables = text.contains("|") && text.contains("---")
-        let lines = text.components(separatedBy: "\n")
-        var output = String()
-        output.reserveCapacity(text.count + lines.count)
-        var codeFence: MarkdownCodeFence?
-        var lineIndex = 0
-        var isInBlockquoteGroup = false
-
-        func appendLine(_ line: String) {
-            output.append(line)
-            output.append("\n")
-        }
-
-        func resetBlockquoteGroup() {
-            isInBlockquoteGroup = false
-        }
-
-        while lineIndex < lines.count {
-            if Task.isCancelled { break }
-
-            let rawLine = lines[lineIndex]
-            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
-            if let fence = codeFence {
-                resetBlockquoteGroup()
-                if fence.closes(on: trimmed) {
-                    codeFence = nil
-                } else {
-                    appendLine(rawLine)
-                }
-                lineIndex += 1
-                continue
-            }
-
-            if let fence = MarkdownCodeFence(opening: trimmed) {
-                resetBlockquoteGroup()
-                codeFence = fence
-                lineIndex += 1
-                continue
-            }
-
-            if trimmed.isEmpty {
-                resetBlockquoteGroup()
-                appendLine("")
-                lineIndex += 1
-                continue
-            }
-
-            if let displayMath = LaTeXPreviewRenderer.parseDisplayMathBlock(lines: lines, startIndex: lineIndex) {
-                resetBlockquoteGroup()
-                appendLine(LaTeXPreviewRenderer.plainText(for: displayMath.expression))
-                lineIndex += displayMath.sourceLineCount
-                continue
-            }
-
-            if let standaloneMath = LaTeXPreviewRenderer.parseStandaloneMathLine(rawLine) {
-                resetBlockquoteGroup()
-                appendLine(LaTeXPreviewRenderer.plainText(for: standaloneMath))
-                lineIndex += 1
-                continue
-            }
-
-            if shouldParseTables,
-               let table = parseTableBlock(lines: lines, startIndex: lineIndex) {
-                resetBlockquoteGroup()
-                appendPlainTableFallback(table, to: &output)
-                lineIndex += table.sourceLineCount
-                continue
-            }
-
-            if shouldParseTables, MarkdownLine.isRule(trimmed) {
-                resetBlockquoteGroup()
-                appendLine(String(repeating: "─", count: 180))
-                lineIndex += 1
-                continue
-            }
-
-            if let heading = MarkdownLine.heading(trimmed) {
-                resetBlockquoteGroup()
-                appendLine(renderInlinePlainText(heading.text))
-                lineIndex += 1
-                continue
-            }
-
-            if MarkdownLine.isRule(trimmed) {
-                resetBlockquoteGroup()
-                appendLine(String(repeating: "─", count: 180))
-                lineIndex += 1
-                continue
-            }
-
-            if let quote = MarkdownLine.quote(rawLine)?.trimmingCharacters(in: .whitespaces) {
-                isInBlockquoteGroup = true
-                appendLine(renderInlinePlainText(quote))
-                lineIndex += 1
-                continue
-            }
-
-            if isInBlockquoteGroup, isLazyBlockquoteContinuation(rawLine) {
-                appendLine(renderInlinePlainText(rawLine.trimmingCharacters(in: .whitespaces)))
-                lineIndex += 1
-                continue
-            }
-
-            resetBlockquoteGroup()
-
-            if let item = MarkdownLine.item(rawLine) {
-                appendLine(listPrefix(of: item) + renderInlinePlainText(item.text))
-                lineIndex += 1
-                continue
-            }
-
-            appendLine(renderInlinePlainText(rawLine))
-            lineIndex += 1
-        }
-
         return output
     }
 

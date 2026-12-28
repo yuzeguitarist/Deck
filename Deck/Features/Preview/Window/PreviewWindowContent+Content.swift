@@ -11,165 +11,84 @@ extension PreviewWindowContent {
         return AppleStreamingMetadataResolver.isCandidateURL(url)
     }
 
-    func contentBodyView() -> AnyView {
+    @ViewBuilder
+    var content: some View {
         if item.isMissingFile {
-            return AnyView(
-                missingFilePreviewContent
-                    .frame(maxHeight: heightMode.contentHeight)
-            )
-        }
-
-        if item.itemType == .file,
-           let paths = item.filePaths,
-           paths.count > 1 {
-            return AnyView(
-                MultiFilePreviewView(paths: paths)
-                    .id(item.uniqueId)
-                    .frame(maxHeight: heightMode.contentHeight)
-            )
-        }
-
-        if item.itemType == .image,
-           item.pasteboardType == .fileURL,
-           let paths = item.filePaths,
-           paths.count > 1 {
-            return AnyView(
-                MultiFilePreviewView(paths: paths)
-                    .id(item.uniqueId)
-                    .frame(maxHeight: heightMode.contentHeight)
-            )
-        }
-
-        if item.isPDF {
-            return AnyView(
-                pdfContent
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            )
-        }
-
-        if let officePath = item.officePreviewPath {
-            return AnyView(
-                QuickLookPreviewView(filePath: officePath)
-                    .padding(.top, Const.space8)
-                    .frame(maxHeight: heightMode.contentHeight)
-            )
-        }
-
-        if item.isMarkdownFile {
-            return AnyView(
-                markdownContent
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .frame(height: edgeToEdgeMarkdownViewportHeight, alignment: .top)
-            )
-        }
-
-        if isMarkdownText {
-            return AnyView(
-                markdownTextContent
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .frame(height: edgeToEdgeMarkdownViewportHeight, alignment: .top)
-            )
-        }
-
-        if isLaTeXTextPreview {
-            if isEdgeToEdgeTextPreview {
-                return AnyView(
-                    LaTeXTextPreviewView(
-                        text: item.searchText,
-                        textHorizontalInset: 18,
-                        textVerticalInset: 16,
-                        scrollContentInsets: NSEdgeInsets(top: 0, left: 0, bottom: edgeToEdgeTextFooterOverlayHeight, right: 0)
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                )
-            }
-
-            return AnyView(
-                VStack(alignment: .leading, spacing: Const.space8) {
-                    LaTeXTextPreviewView(
-                        text: item.searchText,
-                        textHorizontalInset: 18,
-                        textVerticalInset: 16
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                    .layoutPriority(1)
-
-                    if let calc = smartState.calculationResult {
-                        calculationResultView(calc)
-                    }
-                }
-                .padding(Const.space16)
+            missingFilePreviewContent
                 .frame(height: heightMode.contentHeight)
-            )
-        }
-
-        if isPlainTextPreview {
-            if isEdgeToEdgeTextPreview {
-                return AnyView(
-                    LargeTextPreviewView(
-                        text: item.searchText,
-                        totalLength: item.contentLength,
-                        edgeToEdge: true,
-                        textHorizontalInset: 18,
-                        textVerticalInset: 16,
-                        scrollContentInsets: NSEdgeInsets(top: 0, left: 0, bottom: edgeToEdgeTextFooterOverlayHeight, right: 0),
-                        truncationNoticeBottomPadding: edgeToEdgeTextFooterOverlayHeight
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                )
-            }
-
-            return AnyView(
-                VStack(alignment: .leading, spacing: Const.space8) {
-                    LargeTextPreviewView(
-                        text: item.searchText,
-                        totalLength: item.contentLength
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                    .layoutPriority(1)
-
-                    if let calc = smartState.calculationResult {
-                        calculationResultView(calc)
-                    }
-                }
-                .padding(Const.space16)
-                .frame(height: heightMode.contentHeight)
-            )
-        }
-
-        if isStandaloneCodePreview {
-            return AnyView(
-                previewContent
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .frame(height: standaloneCodeViewportHeight, alignment: .top)
-            )
-        }
-
-        if item.itemType == .image {
-            return AnyView(
-                previewContent
+        } else if let path = shownPath {
+            FilePreview(path: path, topInset: files.count > 1 ? FileSwitcher.height : 0, pdfScale: $pdfScaleMultiplier, barLook: $barLook)
+                .id(path)
+        } else if item.isFigmaClipboard {
+            scrolling(FigmaClipboardPreviewView(item: item))
+        } else {
+            switch item.itemType {
+            case .image:
+                ClipboardImagePreviewView(picture: .clip(item))
                     .frame(maxWidth: .infinity)
                     .frame(height: heightMode.contentHeight)
-            )
-        }
-
-        if item.itemType == .url,
-           let url = item.url,
-           shouldUseAppleStreamingLayout(for: url) {
-            return AnyView(
-                previewContent
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .frame(height: heightMode.contentHeight, alignment: .top)
-            )
-        }
-
-        return AnyView(
-            ScrollView {
-                previewContent
-                    .padding(Const.space16)
+            case .color:
+                if let color = item.colorValue.flatMap(ColorNotation.init) {
+                    ColorPreview(color: color, copy: copyText)
+                        .frame(height: heightMode.contentHeight)
+                }
+            case .url:
+                if let url = item.url { linkContent(url) }
+            case .file:
+                FileFallbackPreviewView(path: "", message: "无法读取文件")
+                    .frame(height: heightMode.contentHeight)
+            case .text, .richText, .code:
+                if let soleValue {
+                    RecognizedValuePreview(value: soleValue, source: item.searchText, copy: copyText)
+                        .frame(height: heightMode.contentHeight)
+                } else {
+                    textContent
+                }
             }
-            .frame(maxHeight: heightMode.contentHeight)
+        }
+    }
+
+    /// Every text reaches to the edges of the preview and scrolls below the bar.
+    @ViewBuilder
+    private var textContent: some View {
+        let insets = NSEdgeInsets(top: 0, left: 0, bottom: PreviewChromeMetrics.footerHeight, right: 0)
+        if smartState.isMarkdown {
+            MarkdownTextPreviewView(text: item.searchText, scrollContentInsets: insets)
+        } else if isLaTeXText {
+            LaTeXTextPreviewView(text: item.searchText, scrollContentInsets: insets)
+        } else if let language = smartState.analysis?.codeLanguage {
+            CodePreview(text: item.searchText, language: language, bottomInset: PreviewChromeMetrics.footerHeight, copy: copyText)
+        } else {
+            LargeTextPreviewView(text: item.searchText, totalLength: item.contentLength, scrollContentInsets: insets)
+        }
+    }
+
+    private var isLaTeXText: Bool {
+        guard smartState.containsLaTeX else { return false }
+        guard item.itemType == .code, let language = smartState.analysis?.codeLanguage else { return true }
+        return language == .unknown && LaTeXPreviewRenderer.shouldPreferLaTeXPreview(overCodeDetectionFor: item.searchText)
+    }
+
+    @ViewBuilder
+    private func linkContent(_ url: URL) -> some View {
+        let detail = LinkPreviewDetailView(
+            url: url, sourceURLForFooter: $linkSourceURLForFooter, resolvedAppleStreamingStyle: $linkResolvedAppleStreamingStyle
         )
+        .id(url.absoluteString)
+        if shouldUseAppleStreamingLayout(for: url) {
+            detail
+                .frame(maxWidth: .infinity)
+                .frame(height: heightMode.contentHeight, alignment: .top)
+        } else {
+            scrolling(detail)
+        }
+    }
+
+    private func scrolling(_ view: some View) -> some View {
+        ScrollView {
+            view.padding(Const.space16)
+        }
+        .frame(maxHeight: heightMode.contentHeight)
     }
 
     var missingFileMessage: String {

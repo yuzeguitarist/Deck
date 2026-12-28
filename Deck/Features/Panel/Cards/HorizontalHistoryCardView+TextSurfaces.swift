@@ -2,6 +2,7 @@
 
 import AppKit
 import QuartzCore
+import SwiftUI
 
 extension HorizontalHistoryCardView {
     // MARK: - Pre-Allocated Static Fonts & Labels (Zero CoreText TASCIIDataCache Churn)
@@ -20,23 +21,17 @@ extension HorizontalHistoryCardView {
     private static let dateFont10 = NSFont.systemFont(ofSize: 10, weight: .regular)
     private static let queueFont11Bold = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .bold)
     private static let multiFont9Medium = NSFont.systemFont(ofSize: 9, weight: .medium)
-    private static let missingFont11Semibold = NSFont.systemFont(ofSize: 11, weight: .semibold)
     private static let unsupportedFont12Medium = NSFont.systemFont(ofSize: 12, weight: .medium)
     private static let fallbackBodyFont12 = NSFont.systemFont(ofSize: 12, weight: .regular)
     private static let calcBoldFont11 = NSFont.monospacedSystemFont(ofSize: 11, weight: .bold)
     private static let calcSemiboldFont11 = NSFont.monospacedSystemFont(ofSize: 11, weight: .semibold)
     private static let selBadgeFont11Semibold = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
-    private static let qpBadgeFont12 = NSFont.systemFont(ofSize: 12, weight: .regular)
 
     private static let selRingDarkCG = NSColor(red: 0.215, green: 0.215, blue: 0.23, alpha: 1.0).cgColor
     private static let selRingLightCG = NSColor.white.cgColor
     private static let selFillDarkCG = NSColor(white: 0.92, alpha: 1.0).cgColor
     private static let selFillLightCG = NSColor(white: 0.12, alpha: 1.0).cgColor
     private static let selFgDarkColor = NSColor(red: 0.11, green: 0.11, blue: 0.118, alpha: 1.0)
-    private static let qpBgDarkCG = NSColor.black.withAlphaComponent(0.88).cgColor
-    private static let qpBgLightCG = NSColor.white.withAlphaComponent(0.96).cgColor
-    private static let qpFgDarkColor = NSColor.white.withAlphaComponent(0.72)
-    private static let qpFgLightColor = NSColor.black.withAlphaComponent(0.42)
 
     private static var scaledFontCache: [ScaledFontKey: NSFont] = [:]
 
@@ -345,17 +340,34 @@ extension HorizontalHistoryCardView {
             appearance: effectiveAppearance,
             opaqueBackground: bodyBgCG
         ) { ctx in
-            if item.isMissingFile {
-                let iconSz: CGFloat = 26
-                let textH: CGFloat = 32
-                let topY = floor((contentH - (iconSz + Const.space8 + textH)) * 0.5)
-                let msg = (item.itemType == .image || item.isFileURLImage) ? Self.missingImageLabel : Self.missingFileLabel
-                CardTextSurfacePool.drawWrappedPlain(
-                    msg,
-                    font: Self.missingFont11Semibold,
-                    color: secondaryColor,
-                    in: CGRect(x: padH, y: topY + iconSz + Const.space8, width: max(1, size - padH * 2), height: textH),
-                    alignment: .center
+            if showsFileRows(item) {
+                let rowH: CGFloat = 24
+                let rowFontSize = 11 + fontInc
+                let textH = ceil(rowFontSize * 1.25)
+                let paths = item.normalizedFilePaths
+                for (idx, path) in paths.prefix(3).enumerated() {
+                    CardTextSurfacePool.drawSingleLine(
+                        URL(fileURLWithPath: path).lastPathComponent,
+                        font: Self.cachedScaledFont(kind: 0, size: rowFontSize),
+                        color: item.isMissingFile ? secondaryColor : primaryColor,
+                        in: CGRect(
+                            x: padH + rowH + Const.space8,
+                            y: Const.space12 + CGFloat(idx) * (rowH + Const.space8) + floor((rowH - textH) * 0.5),
+                            width: max(1, size - padH * 2 - rowH - Const.space8),
+                            height: textH
+                        ),
+                        alignment: .left
+                    )
+                }
+                let note = item.isMissingFile
+                    ? (item.itemType == .image ? Self.missingImageLabel : Self.missingFileLabel)
+                    : paths.count > 3 ? "还有 \(paths.count - 3) 个文件" : ""
+                CardTextSurfacePool.drawSingleLine(
+                    note,
+                    font: Self.dateFont10,
+                    color: item.isMissingFile ? .systemOrange : secondaryColor,
+                    in: CGRect(x: padH, y: contentH - Const.space12 - 14, width: max(1, size - padH * 2), height: 14),
+                    alignment: item.isMissingFile ? .left : .center
                 )
                 return
             }
@@ -373,52 +385,13 @@ extension HorizontalHistoryCardView {
 
             switch item.itemType {
             case .color:
-                let swatchSz: CGFloat = 80
-                let hexFontSz = 14 + fontInc
-                let hexH = ceil(hexFontSz * 1.25)
-                let totalH = swatchSz + Const.space12 + hexH
-                let topY = floor((contentH - totalH) * 0.5)
                 CardTextSurfacePool.drawSingleLine(
                     item.searchText,
-                    font: Self.cachedScaledFont(kind: 3, size: hexFontSz),
+                    font: Self.cachedScaledFont(kind: 3, size: 14 + fontInc),
                     color: primaryColor,
-                    in: CGRect(x: padH, y: topY + swatchSz + Const.space12, width: max(1, size - padH * 2), height: hexH),
+                    in: colorNameFrame.insetBy(dx: padH, dy: 0),
                     alignment: .center
                 )
-
-            case .file where !item.isMarkdownFile:
-                if let paths = item.filePaths {
-                    let rowH: CGFloat = 24
-                    let rowFontSize = 11 + fontInc
-                    let rowFont = Self.cachedScaledFont(kind: 0, size: rowFontSize)
-                    let textH = ceil(rowFontSize * 1.25)
-                    var y = Const.space12
-                    for path in paths.prefix(3) {
-                        let name = URL(fileURLWithPath: path).lastPathComponent
-                        CardTextSurfacePool.drawSingleLine(
-                            name,
-                            font: rowFont,
-                            color: primaryColor,
-                            in: CGRect(
-                                x: padH + rowH + Const.space8,
-                                y: y + floor((rowH - textH) * 0.5),
-                                width: max(1, size - padH * 2 - rowH - Const.space8),
-                                height: textH
-                            ),
-                            alignment: .left
-                        )
-                        y += rowH + Const.space8
-                    }
-                    if paths.count > 3 {
-                        CardTextSurfacePool.drawSingleLine(
-                            "还有 \(paths.count - 3) 个文件",
-                            font: Self.dateFont10,
-                            color: secondaryColor,
-                            in: CGRect(x: padH, y: contentH - Const.space12 - 14, width: max(1, size - padH * 2), height: 14),
-                            alignment: .center
-                        )
-                    }
-                }
 
             case .url:
                 CardTextSurfacePool.drawWrappedPlain(
@@ -429,8 +402,7 @@ extension HorizontalHistoryCardView {
                 )
 
             default:
-                let footerH: CGFloat = 13
-                let footerY = contentH - Const.space12 - footerH
+                let footerY = Self.footerY(in: contentH)
                 let textW = max(1, size - padH * 2)
 
                 if calcStr.isEmpty {
@@ -517,7 +489,7 @@ extension HorizontalHistoryCardView {
                     item.displayDescription(),
                     font: Self.dateFont10,
                     color: secondaryColor,
-                    in: CGRect(x: footerX, y: footerY, width: footerW, height: footerH + 1),
+                    in: CGRect(x: footerX, y: footerY, width: footerW, height: Self.footerHeight + 1),
                     alignment: .left
                 )
             }
@@ -595,13 +567,14 @@ extension HorizontalHistoryCardView {
         }
 
         if let qp = quickPasteNumber {
-            let textStr = "\(qp)"
-            let w: CGFloat = 3 + 13 + 1.5 + CGFloat(textStr.count) * 7.5 + 3
-            let h: CGFloat = 18
+            let badge = CGRect(origin: .zero, size: QuickPasteBadge.size)
             badgeSurfaceLayer.isHidden = false
-            badgeSurfaceLayer.frame = CGRect(x: cardBox.maxX - 4 - w, y: cardBox.maxY - 7 - h, width: w, height: h)
+            badgeSurfaceLayer.frame = badge.offsetBy(
+                dx: cardBox.maxX - QuickPasteBadge.inset - badge.width, dy: cardBox.maxY - QuickPasteBadge.inset - badge.height
+            )
 
-            let cacheKey = "hqp|\(qp)|\(dark ? 1 : 0)@\(Int(scale.rounded()))"
+            let key = DeckUserDefaults.quickPasteNumberModifier.rawValue
+            let cacheKey = "hqp|\(key)|\(qp)|\(dark ? 1 : 0)@\(Int(scale.rounded()))"
             if cacheKey == lastBadgeCacheKey && badgeSurfaceLayer.contents != nil {
                 needsBadgeRender = false
                 return
@@ -624,40 +597,19 @@ extension HorizontalHistoryCardView {
             }
             let surface = pool.acquireOrRenderSharedImmutable(
                 cacheKey: cacheKey,
-                pointSize: CGSize(width: w, height: h),
+                pointSize: badge.size,
                 scale: scale,
                 appearance: effectiveAppearance
             ) { ctx in
-                let fg = dark ? Self.qpFgDarkColor : Self.qpFgLightColor
-
-                ctx.saveGState()
-                ctx.setFillColor(dark ? Self.qpBgDarkCG : Self.qpBgLightCG)
-                ctx.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: w, height: h), cornerWidth: 2.5, cornerHeight: 2.5, transform: nil))
+                ctx.setFillColor(QuickPasteBadge.fill(dark: dark).cgColor)
+                ctx.addPath(RoundedRectangle(cornerRadius: QuickPasteBadge.cornerRadius, style: .continuous).path(in: badge).cgPath)
                 ctx.fillPath()
-                ctx.restoreGState()
 
-                if let symCG = Self.cachedSymbolCGImage(name: "list.number", pointSize: 11, color: fg, colorKey: dark ? 41 : 40) {
-                    let symW = CGFloat(symCG.width) / 2.0
-                    let symH = CGFloat(symCG.height) / 2.0
-                    let drawRect = CGRect(
-                        x: 3 + (13 - symW) * 0.5,
-                        y: 2 + (14 - symH) * 0.5,
-                        width: symW,
-                        height: symH
-                    )
-                    ctx.saveGState()
-                    ctx.translateBy(x: 0, y: drawRect.minY + drawRect.maxY)
-                    ctx.scaleBy(x: 1, y: -1)
-                    ctx.draw(symCG, in: drawRect)
-                    ctx.restoreGState()
-                }
-
-                CardTextSurfacePool.drawSingleLine(
-                    textStr,
-                    font: Self.qpBadgeFont12,
-                    color: fg,
-                    in: CGRect(x: 17.5, y: 1.5, width: max(1, w - 20.5), height: 15),
-                    alignment: .left
+                let (primary, secondary, _) = resolvedLabelColors()
+                let text = QuickPasteBadge.text(qp, primary: primary, secondary: secondary)
+                let height = ceil(text.size().height)
+                CardTextSurfacePool.drawSingleLineAttributed(
+                    text, in: CGRect(x: 0, y: (badge.height - height) / 2, width: badge.width, height: height), alignment: .center
                 )
             }
             badgeSurfaceLayer.contentsScale = scale

@@ -35,6 +35,7 @@ struct HistoryListView: View {
     let previewUpdateInterval: TimeInterval = 0.12
     @State var pasteQueue = PasteQueueService.shared
     @State var isQuickPasteModifierHeld = false
+    @AppStorage(PrefKey.showAmbientBar.rawValue, store: DeckUserDefaults.storage) private var showAmbientBar = DeckUserDefaults.showAmbientBar
     @State var feedbackSurveyCard = FeedbackSurveyCardController.shared
     
     // MARK: - Enhanced Vim Mode (dd delete)
@@ -141,20 +142,25 @@ struct HistoryListView: View {
                         verticalBottomOverlay
                     }
             } else {
-                VStack(spacing: 0) {
-                    contentSection
-
-                    if pasteQueue.isQueueMode {
-                        queueStatusBar
-                    } else if !vm.markedItemIDs.isEmpty {
-                        selectionStatusBar
-                            .transition(.opacity)
-                    } else if !dataStore.items.isEmpty && DeckUserDefaults.showAmbientBar {
-                        AmbientBarView()
-                            .transition(.opacity)
+                contentSection
+                    .padding(.bottom, max(0, vm.roomBelowCards - Const.space4))
+                    .overlay(alignment: .bottom) {
+                        Group {
+                            if pasteQueue.isQueueMode {
+                                queueStatusBar
+                            } else if !vm.markedItemIDs.isEmpty {
+                                selectionStatusBar
+                            } else if !dataStore.items.isEmpty && showAmbientBar {
+                                AmbientBarView(selectedID: selectedId)
+                            }
+                        }
+                        .transition(.opacity)
+                        .animation(.easeOut(duration: 0.16), value: pasteQueue.isQueueMode)
+                        .animation(.easeOut(duration: 0.16), value: vm.markedItemIDs.isEmpty)
                     }
-                }
-                .animation(.easeOut(duration: 0.16), value: vm.markedItemIDs.isEmpty)
+                    .onChange(of: pasteQueue.isQueueMode || !vm.markedItemIDs.isEmpty || showAmbientBar, initial: true) { _, isNeeded in
+                        vm.barBelowCards.set(isNeeded: isNeeded, on: dataStore.isPanelActive ? interaction.historyStrip?.window?.screen : nil)
+                    }
             }
         }
         .onChange(of: SecurityService.shared.needsAccess) { _, needsAccess in

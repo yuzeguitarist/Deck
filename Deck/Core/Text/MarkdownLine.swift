@@ -74,6 +74,14 @@ nonisolated enum MarkdownLine {
         return content
     }
 
+    /// Whether a line right after an item, or after a line that continues it, still belongs to its text.
+    static func continues(_ item: Item, _ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        return !trimmed.isEmpty && column(of: line) > item.column && self.item(line) == nil && heading(trimmed) == nil && !isRule(trimmed)
+            && quote(line) == nil && MarkdownCodeFence(opening: trimmed) == nil && !trimmed.hasPrefix("|") && !trimmed.hasPrefix("$$")
+            && !trimmed.hasPrefix("\\[")
+    }
+
     static func item(_ line: String) -> Item? {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         guard let first = trimmed.first else { return nil }

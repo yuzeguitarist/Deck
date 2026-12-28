@@ -4,42 +4,47 @@ import SwiftUI
 import AppKit
 
 struct ClipboardImagePreviewView: View {
-    let item: ClipboardItem
+    let picture: PreviewPicture
 
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var loadedImage: (itemID: String, image: CGImage, pixelBounds: CGSize?)?
     @State private var unavailableItemID: String?
     @State private var zoom: (itemID: String, scale: CGFloat)?
     @GestureState private var gestureMagnification: CGFloat = 1
+    @State private var pictureFrame = CGRect.zero
+    @State private var controlFrame = CGRect.zero
+    @State private var isControlDark: Bool?
 
     private static let zoomRange: ClosedRange<CGFloat> = 1...6
     private static let maximumDecodePixelSize = 4096
     /// The squares show around a picture that is not enlarged.
     private static let margin: CGFloat = 16
+    private nonisolated static let space = "picture preview"
 
     private var zoomScale: CGFloat {
-        zoom.flatMap { $0.itemID == item.uniqueId ? $0.scale : nil } ?? 1
+        zoom.flatMap { $0.itemID == picture.id ? $0.scale : nil } ?? 1
     }
 
     private func setZoom(_ scale: CGFloat) {
-        zoom = (item.uniqueId, clampedZoom(scale))
+        zoom = (picture.id, clampedZoom(scale))
     }
 
     /// The picture to show now: the sharp one, else the one that the card shows, which is there at once.
     /// Until a picture that no card shows is read, the one before it stays, so switching never blinks.
     private func currentImage(request: String) -> (image: CGImage, isOfItem: Bool)? {
-        if let loadedImage, loadedImage.itemID == item.uniqueId { return (loadedImage.image, true) }
-        if let ready = ClipboardImagePreviewCache.image(forKey: request as NSString) ?? ClipboardImagePreviewCache.cardImage(of: item.uniqueId) {
+        if let loadedImage, loadedImage.itemID == picture.id { return (loadedImage.image, true) }
+        if let ready = ClipboardImagePreviewCache.image(forKey: request as NSString) ?? picture.onCard {
             return (ready, true)
         }
-        return unavailableItemID == item.uniqueId ? nil : loadedImage.map { ($0.image, false) }
+        return unavailableItemID == picture.id ? nil : loadedImage.map { ($0.image, false) }
     }
 
     var body: some View {
         GeometryReader { geo in
             let decodeBounds = pixelBounds(for: geo.size)
-            let taskKey = "\(item.uniqueId)|\(Int(decodeBounds.width))x\(Int(decodeBounds.height))"
+            let taskKey = "\(picture.id)|\(Int(decodeBounds.width))x\(Int(decodeBounds.height))"
             let current = currentImage(request: taskKey)
             let size = current.map { displayedSize(of: $0.image, isOfItem: $0.isOfItem, in: geo.size) } ?? geo.size
 
@@ -58,11 +63,12 @@ struct ClipboardImagePreviewView: View {
                                 .interpolation(.high)
                                 .antialiased(true)
                                 .overlay {
-                                    if current.isOfItem { ImageTextSelection(itemID: item.uniqueId, image: current.image) }
+                                    if current.isOfItem { ImageTextSelection(itemID: picture.id, image: current.image) }
                                 }
                                 .clipShape(RoundedRectangle(cornerRadius: displayedZoomScale > 1.01 ? 0 : Const.smallRadius, style: .continuous))
                                 .frame(width: size.width, height: size.height)
-                        } else if unavailableItemID == item.uniqueId {
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { pictureFrame = $0 }
+                        } else if unavailableItemID == picture.id {
                             Image(systemName: "photo")
                                 .font(.system(size: 28))
                                 .foregroundStyle(.secondary)
@@ -77,15 +83,31 @@ struct ClipboardImagePreviewView: View {
                     setZoom(zoomScale > 1.01 ? 1 : 2)
                 }
 
+                let isDark = isBackgroundDark(under: current?.image)
                 PreviewZoomControl(scale: displayedZoomScale, range: Self.zoomRange, onChange: setZoom)
+                    .environment(\.colorScheme, isDark ? .dark : .light)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { controlFrame = $0 }
+                    .onChange(of: isDark, initial: true) { isControlDark = isDark }
                     .padding(12)
             }
+            .coordinateSpace(name: Self.space)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .transaction { $0.animation = nil }
             .task(id: taskKey, priority: .userInitiated) {
                 await loadImage(request: taskKey, pixelBounds: decodeBounds)
             }
         }
+    }
+
+    /// Whether the glass control lies on something dark: on the picture, the squares around it, or both.
+    private func isBackgroundDark(under image: CGImage?) -> Bool {
+        let brightness = PictureBrightness.average(
+            in: controlFrame, of: image.map { [($0, pictureFrame)] } ?? [],
+            over: CheckerboardBackground.brightness(isDark: colorScheme == .dark)
+        )
+        return BackdropAppearanceClassifier.resolveDark(
+            mode: .system, currentDark: isControlDark, systemDark: colorScheme == .dark, luma: brightness
+        )
     }
 
     private var quantizedZoomScale: CGFloat {
@@ -113,7 +135,7 @@ struct ClipboardImagePreviewView: View {
         var shape = CGSize(width: CGFloat(image.width), height: CGFloat(image.height))
         // The small picture of a card is rounded to whole pixels; the original's shape keeps the sharp one
         // from moving when it takes its place. A turned original has another shape than its picture.
-        if isOfItem, let original = item.cachedHistoryImageDimensions, original.width > 0, original.height > 0,
+        if isOfItem, let original = picture.originalSize, original.width > 0, original.height > 0,
            abs(original.width / original.height * shape.height / shape.width - 1) < 0.03 {
             shape = original
         }
@@ -136,7 +158,7 @@ struct ClipboardImagePreviewView: View {
     @MainActor
     private func loadImage(request: String, pixelBounds: CGSize) async {
         guard !Task.isCancelled else { return }
-        let itemID = item.uniqueId
+        let itemID = picture.id
         let cacheKey = request as NSString
         if let cached = ClipboardImagePreviewCache.image(forKey: cacheKey) {
             loadedImage = (itemID, cached, pixelBounds)
@@ -149,12 +171,12 @@ struct ClipboardImagePreviewView: View {
         }
 
         if loadedImage?.itemID != itemID {
-            if let ready = ClipboardImagePreviewCache.cardImage(of: itemID) {
+            if let ready = picture.onCard {
                 // Kept, so that the next picture follows this one and not the one before it.
                 loadedImage = (itemID, ready, nil)
             } else {
                 // The rows of the vertical list keep no picture that the preview could show at once.
-                let saved = await item.loadSavedHistoryImageThumbnail(maxPixelSize: Int(min(512, max(pixelBounds.width, pixelBounds.height))))
+                let saved = await picture.stored(maxPixelSize: Int(min(512, max(pixelBounds.width, pixelBounds.height))))
                 guard !Task.isCancelled else { return }
                 if let saved { loadedImage = (itemID, saved, nil) }
             }
@@ -165,7 +187,7 @@ struct ClipboardImagePreviewView: View {
         defer { gate.release() }
         guard !Task.isCancelled else { return }
 
-        let result = await item.loadHistoryImageThumbnail(fitting: pixelBounds, prefersOriginal: true)
+        let result = await picture.original(fitting: pixelBounds)
         guard !Task.isCancelled else { return }
         guard let result else {
             unavailableItemID = itemID

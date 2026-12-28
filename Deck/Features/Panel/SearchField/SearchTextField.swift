@@ -6,6 +6,8 @@ import SwiftUI
 struct SearchTextField: NSViewRepresentable {
     @Binding var text: String
     @Binding var shouldFocus: Bool
+    /// The keyboard belongs to the cards, so the insertion point must not stay here.
+    let hasLeft: Bool
     var focusRefreshToken: Int
     var selectAllToken: Int
     @Binding var pendingRuleInsertKind: SearchRuleKind?
@@ -91,14 +93,21 @@ struct SearchTextField: NSViewRepresentable {
         if shouldFocus {
             if !context.coordinator.isEditing {
                 nsView.shouldMoveCursorToEnd = true
-                DispatchQueue.main.async { [weak nsView] in
-                    guard let nsView else { return }
+                DispatchQueue.main.async { [weak nsView, weak coordinator = context.coordinator] in
+                    guard let nsView, coordinator?.parent.shouldFocus == true else { return }
                     nsView.window?.makeFirstResponder(nsView)
                 }
             }
         } else {
             nsView.shouldMoveCursorToEnd = false
-            // Do not blur asynchronously here: when switching from search to tag editing, a delayed makeFirstResponder(nil) would steal focus from the new tag field.
+            if hasLeft, nsView.currentEditor() != nil {
+                DispatchQueue.main.async { [weak nsView, weak coordinator = context.coordinator] in
+                    // Only what this field still has: another one may have taken the keyboard since.
+                    guard let nsView, coordinator?.parent.hasLeft == true, let editor = nsView.currentEditor(),
+                          nsView.window?.firstResponder === editor else { return }
+                    nsView.window?.makeFirstResponder(nil)
+                }
+            }
         }
 
         if shouldSelectAll {

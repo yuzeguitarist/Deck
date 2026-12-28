@@ -5,6 +5,7 @@ import SwiftUI
 /// The wave below the cards. It rests when nothing has happened for a while, so an open but untouched
 /// panel keeps neither the main thread nor the compositor busy.
 struct AmbientBarView: View {
+    let selectedID: ClipboardItem.ID?
     @State private var vm = DeckViewModel.shared
     @State private var dataStore = DeckDataStore.shared
     @State private var isShowingCopy = false
@@ -16,7 +17,7 @@ struct AmbientBarView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private static let restAfterInactivity: Duration = .seconds(8)
+    private static let restAfterInactivity: Duration = .seconds(60)
 
     private var scene: AmbientScene {
         if isShowingCopy { return .newCopy }
@@ -45,6 +46,7 @@ struct AmbientBarView: View {
         }
         .onChange(of: vm.query) { _, _ in noteActivity() }
         .onChange(of: vm.selectedTagId) { _, _ in noteActivity() }
+        .onChange(of: selectedID) { _, _ in noteActivity() }
         .onChange(of: dataStore.isPanelActive) { _, isActive in
             if isActive { noteActivity() } else { restTask?.cancel() }
         }

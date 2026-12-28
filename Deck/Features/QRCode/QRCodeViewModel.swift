@@ -40,9 +40,10 @@ final class QRCodeViewModel {
         loadMetadata(for: url)
     }
 
-    static func generateQRCode(from string: String) -> NSImage? {
+    /// `hasIcon` puts the artwork of Deck's icon in the middle, in a code that can be read without it.
+    static func generateQRCode(from string: String, hasIcon: Bool = false) -> NSImage? {
         let data = Data(string.utf8)
-        let correctionLevels = ["M", "L"]
+        let correctionLevels = hasIcon ? ["Q"] : ["M", "L"]
         // Software renderer avoids allocating an in-process Metal/AGX TBDR tiler buffer (+60–100 MB).
         let softwareContext = CIContext(options: [
             .useSoftwareRenderer: true,
@@ -54,8 +55,10 @@ final class QRCodeViewModel {
             filter.setValue(level, forKey: "inputCorrectionLevel")
 
             guard let output = filter.outputImage else { continue }
-            let scaled = output.transformed(by: CGAffineTransform(scaleX: 10, y: 10))
-            guard let cgImage = softwareContext.createCGImage(scaled, from: scaled.extent) else { continue }
+            let moduleSize = 10
+            let scaled = output.transformed(by: CGAffineTransform(scaleX: CGFloat(moduleSize), y: CGFloat(moduleSize)))
+            guard let plain = softwareContext.createCGImage(scaled, from: scaled.extent),
+                  let cgImage = hasIcon ? addingIcon(to: plain, moduleSize: moduleSize) : plain else { continue }
 
             return NSImage(
                 cgImage: cgImage,

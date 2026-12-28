@@ -141,7 +141,7 @@ struct TagChipsView: View {
             .backgroundPreferenceValue(TagSelectionBoundsKey.self) { anchor in
                 GeometryReader { geometry in
                     if let anchor {
-                        SlidingTagSelection(frame: geometry[anchor], width: geometry.size.width, isStill: reduceMotion || draggingTagId != nil)
+                        SlidingSelection(frame: geometry[anchor], isStill: reduceMotion || draggingTagId != nil)
                             .opacity(isOverlappingWithDragged(tagId: vm.selectedTagId) ? 0.35 : 1.0)
                     }
                 }

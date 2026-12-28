@@ -9,6 +9,7 @@
 
 import AppKit
 import ScreenCaptureKit
+import SwiftUI
 
 @available(macOS 26.0, *)
 @MainActor
@@ -54,12 +55,14 @@ enum PanelPicture {
         var delete: Int?
         var film: [Double]?
         /// "newTag" opens the field of a new tag, "image" or "text" chooses that tag, "menu" opens the menu of
-        /// `card`, "submenu" also the first submenu in it, "preview" the preview of `card`, and "flip" goes
+        /// `card`, "submenu" also a submenu in it, the first or that of number `place`, "preview" the preview of `card`, and "flip" goes
         /// quickly through the previews of all pictures. "refuseKey" opens the panel of an encrypted history without
-        /// access to its key. The pictures
+        /// access to its key. "numbers" holds the key that shows the numbers of the cards, "queue" starts the queue, "file" clicks at
+        /// `place` in the row of files of the preview, "update" shows the update window, "code" a QR code and "phone" the one for the iPhone app. The pictures
         /// are then taken at the moments in `film`, in seconds after it.
         var action: String?
         var card: Int?
+        var place: CGFloat?
         /// Films the window from half a second before the action until this many seconds after it began, instead
         /// of the moments in `film`. Menus and previews have windows of their own and are not in it; "flip"
         /// films the preview instead. The names of the frames have their milliseconds, counted from the first.
@@ -260,6 +263,21 @@ enum PanelPicture {
             let viewModel = DeckViewModel.shared
             switch action {
             case "refuseKey": break
+            case "numbers": try holdQuickPasteKey(in: window)
+            case "queue": PasteQueueService.shared.toggleQueueMode()
+            case "file":
+                PreviewWindowController.shared.show(item: store.items[scene.card ?? 0], relativeTo: window)
+                PreviewWindowController.shared.syncAppearance(window.appearance)
+                try await Task.sleep(for: .milliseconds(800))
+                guard let preview = NSApp.windows.first(where: { $0.isVisible && $0 is ClearGlassPanel }) else { throw Failure(description: "no preview") }
+                // Beside the letters of the third name: the whole capsule has to take the click.
+                try await click(at: NSPoint(x: scene.place ?? 480, y: preview.frame.height - 40), in: preview)
+            case "update": show(UpdatePromptView(updateService: .shared, update: sampleUpdate, onDismiss: {}), in: window)
+            case "phone": show(PhoneAppCodeView(onClose: {}).background(SettingsColors.background), in: window)
+            case "code":
+                let model = QRCodeViewModel()
+                model.update(url: URL(string: "https://deckclip.app/plugins")!)
+                show(QRCodeOverlayContent(viewModel: model, onDismiss: {}), in: window)
             case "newTag": viewModel.startCreatingTag()
             case "saveTag":
                 viewModel.startCreatingTag()
@@ -280,7 +298,7 @@ enum PanelPicture {
                 )
                 if action == "submenu", let menu = AIChatMenu.last?.levels.first?.model {
                     try await Task.sleep(for: .milliseconds(200))
-                    menu.entries.firstIndex { $0.submenu != nil }.map(menu.choose)
+                    menu.entries.indices.filter { menu.entries[$0].submenu != nil }[safe: Int(scene.place ?? 0)].map(menu.choose)
                 }
             case "flip":
                 // Faster than the keyboard repeats.
@@ -343,6 +361,71 @@ enum PanelPicture {
             ) else { throw Failure(description: "no key event") }
             NSApp.postEvent(event, atStart: false)
         }
+    }
+
+    private static func show(_ view: some View, in window: NSWindow) {
+        let host = NSHostingView(rootView: view)
+        host.frame = NSRect(origin: .zero, size: window.frame.size)
+        window.contentView?.addSubview(host)
+    }
+
+    private static var sampleUpdate: UpdateInfo {
+        let notes = """
+        # Cōnfluēns
+
+        ### 新增
+
+        - **iCloud 同步与附近设备同步** \u{20}
+          在“设置 › 同步”中，可通过端到端加密的 iCloud 或不联网的局域网在多台设备间同步剪贴板历史和标签。
+        - **面板多选、原地编辑与固定面板**（#130 #190） \u{20}
+          支持用 `⌘/⇧` 点击、⇧+方向键或 ⌘A 多选条目，回车批量粘贴。
+
+        ---
+
+        ### 改进
+
+        - **更低内存占用** \u{20}
+          横版历史条按可见区域复用卡片视图，大图缩略图加密缓存到磁盘。
+        - **安全加固** \u{20}
+          自动更新安装前新增发布签名与代码签名校验，详见 [更新日志](https://deckclip.app)。
+
+        ### 修复
+
+        - 修复连续快速复制时偶尔漏记的问题。
+        - 修复打开旧版本的加密历史时丢失条目的问题。
+        - 修复深色模式下 PDF 滚动条看不见的问题。
+        """
+        let page = URL(string: "https://deckclip.app")!
+        return UpdateInfo(
+            version: SemVer(1, 5, 0), tag: "v1.5.0", releasePageURL: page, downloadURL: page, releaseNotes: notes, publishedAt: nil,
+            assetName: "Deck.dmg", assetSHA256: String(repeating: "a", count: 64), assetSize: 1024, assetVersionTag: "1.5.0"
+        )
+    }
+
+    private static func click(at location: NSPoint, in window: NSWindow) async throws {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(
+                with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0
+            ) else { throw Failure(description: "no mouse event") }
+            NSApp.postEvent(event, atStart: false)
+            try await Task.sleep(for: .milliseconds(60))
+        }
+    }
+
+    /// Holds the key for quick paste in the panel, as the keyboard would.
+    private static func holdQuickPasteKey(in window: NSWindow) throws {
+        let (flags, keyCode): (NSEvent.ModifierFlags, UInt16) = switch DeckUserDefaults.quickPasteNumberModifier {
+        case .command: (.command, 55)
+        case .option: (.option, 58)
+        case .control: (.control, 59)
+        }
+        guard let event = NSEvent.keyEvent(
+            with: .flagsChanged, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "",
+            isARepeat: false, keyCode: keyCode
+        ) else { throw Failure(description: "no key event") }
+        NSApp.postEvent(event, atStart: false)
     }
 
     /// Clicks the middle of a card through the window, as the pointer would, and waits until a second click

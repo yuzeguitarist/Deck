@@ -4,8 +4,7 @@ import AppKit
 import SwiftUI
 
 extension PreviewWindowContent {
-    @ViewBuilder
-    func infoBarContent(background: Bool) -> some View {
+    var infoBar: some View {
         HStack(spacing: Const.space8) {
             if !item.appPath.isEmpty {
                 Image(nsImage: IconCache.shared.icon(forFile: item.appPath))
@@ -17,7 +16,9 @@ extension PreviewWindowContent {
                 .font(.system(size: 11, weight: .medium))
                 .lineLimit(1)
 
-            Spacer()
+            // What was recognized takes the end of the bar.
+            let values = soleValue == nil ? recognizedValues : []
+            if values.isEmpty { Spacer() } else { date }
 
             if let anchor = item.sourceAnchor, anchor.canOpen {
                 Button {
@@ -33,7 +34,7 @@ extension PreviewWindowContent {
                 .deckPanelTooltip(anchor.locationDescription, placement: .top)
             }
 
-            if isEdgeToEdgeMarkdownPreview {
+            if isMarkdownPreview {
                 Button {
                     copyMarkdownPlainText()
                 } label: {
@@ -102,27 +103,28 @@ extension PreviewWindowContent {
                     .lineLimit(1)
             }
 
-            if usesPDFFooterOverlayLayout {
+            if isPDFPreview {
                 PreviewZoomControl(scale: pdfScaleMultiplier, range: 0.5...3, height: PreviewChromeMetrics.actionHeight) {
                     pdfScaleMultiplier = $0
                 }
             }
 
-            Text(item.timestamp.formattedDate())
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            if values.isEmpty {
+                date
+                    .padding(.trailing, Const.space12)
+            } else {
+                RecognizedValueRow(values: values, copy: copyText)
+            }
         }
-        .padding(.horizontal, Const.space12)
+        .padding(.leading, Const.space12)
         .frame(height: PreviewChromeMetrics.infoBarHeight)
-        .background(background ? AnyShapeStyle(Color(nsColor: .windowBackgroundColor)) : AnyShapeStyle(Color.clear))
     }
 
-    var regularInfoBar: some View {
-        infoBarContent(background: true)
-    }
-
-    var overlayInfoBar: some View {
-        infoBarContent(background: false)
+    private var date: some View {
+        Text(item.timestamp.formattedDate())
+            .font(.system(size: 10))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .fixedSize()
     }
 }

@@ -14,10 +14,7 @@ final class BackdropBlurView: NSView {
         self.cornerRadius = cornerRadius
         super.init(frame: .zero)
         wantsLayer = true
-        // The system has this layer for its own materials only. Without it nothing is blurred.
-        guard let type = NSClassFromString("CABackdropLayer") as? CALayer.Type, let blur = Self.filter(radius: radius) else { return }
-        let backdrop = type.init()
-        backdrop.filters = [blur]
+        guard let backdrop = BackdropLayer.make(.gaussianBlur, radius: radius) else { return }
         backdrop.cornerCurve = .continuous
         backdrop.masksToBounds = true
         layer?.addSublayer(backdrop)
@@ -27,15 +24,6 @@ final class BackdropBlurView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         return nil
-    }
-
-    private static func filter(radius: CGFloat) -> NSObject? {
-        let make = NSSelectorFromString("filterWithType:")
-        guard let type = NSClassFromString("CAFilter") as? NSObject.Type, type.responds(to: make),
-              let filter = type.perform(make, with: "gaussianBlur")?.takeUnretainedValue() as? NSObject else { return nil }
-        filter.setValue(radius, forKey: "inputRadius")
-        filter.setValue(true, forKey: "inputNormalizeEdges")
-        return filter
     }
 
     override func layout() {

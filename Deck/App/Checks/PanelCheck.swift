@@ -68,6 +68,8 @@ enum PanelCheck {
         try await recognition(of: image, manager)
         try await open(.horizontal, animated: true)
         try checkHistoryActions()
+        try await oneFocus()
+        try await tooltipFollows()
         try await severalItems(folder)
         try await imageText(folder)
         try await pinning(folder)
@@ -88,6 +90,44 @@ enum PanelCheck {
 
     static func settle(_ milliseconds: Int = 350) async throws {
         try await Task.sleep(for: .milliseconds(milliseconds))
+    }
+
+    // MARK: - Focus and tooltips
+
+    /// The insertion point and the selected card never show at the same time.
+    private static func oneFocus() async throws {
+        guard let window = panel.window else { throw Failure(description: "no panel") }
+        func isWriting() -> Bool { (window.firstResponder as? NSTextView)?.isFieldEditor == true }
+        for round in 1...2 {
+            viewModel.focusArea = .search
+            viewModel.refreshSearchFocus()
+            try await settle()
+            expect(isWriting() && !viewModel.areCardsFocused, "round \(round): the search field has no insertion point, or a card looks selected beside it")
+            viewModel.focusArea = .history
+            try await settle()
+            expect(!isWriting() && viewModel.areCardsFocused, "round \(round): the insertion point stays in the search field")
+        }
+    }
+
+    /// A tooltip stays centered on a control that changes its width.
+    private static func tooltipFollows() async throws {
+        guard let window = panel.window, let content = window.contentView else { throw Failure(description: "no panel") }
+        let anchor = DeckTooltipAnchorView.AnchorView(frame: NSRect(x: 200, y: 120, width: 28, height: 28))
+        content.addSubview(anchor)
+        let owner = UUID()
+        defer {
+            DeckPanelTooltipController.hideIfInitialized(ownerID: owner)
+            anchor.removeFromSuperview()
+        }
+        let show = { DeckPanelTooltipController.shared.show(text: "Resume", placement: .top, ownerID: owner, relativeTo: anchor) }
+        show()
+        anchor.onMove = show
+        for width in [90, 28] as [CGFloat] {
+            anchor.frame = NSRect(x: 228 - width, y: 120, width: width, height: 28)
+            let middle = window.convertToScreen(anchor.convert(anchor.bounds, to: nil)).midX
+            let tooltip = DeckPanelTooltipController.shared.debugFrame?.midX ?? 0
+            expect(abs(tooltip - middle) < 1, "the tooltip is \(Int(tooltip - middle)) points beside its control")
+        }
     }
 
     // MARK: - History

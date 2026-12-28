@@ -7,7 +7,7 @@ import SwiftUI
 enum AmbientScene {
     /// A calm wave.
     case idle
-    /// Two strands wound around each other.
+    /// The quickest and flattest wave.
     case searching
     /// A quicker, flatter wave.
     case tagSelected
@@ -37,19 +37,16 @@ final class AmbientWaveView: NSView {
     private struct Shape {
         var amplitude: Double
         var speed: Double
-        /// How strong the second strand is.
-        var second: Double
 
         mutating func move(to other: Shape, by share: Double) {
             amplitude += (other.amplitude - amplitude) * share
             speed += (other.speed - speed) * share
-            second += (other.second - second) * share
         }
     }
 
     private static let rows = 6
     private static let pitch: CGFloat = 3.5
-    private static let frameInterval: TimeInterval = 1.0 / 15
+    private static let frameInterval: TimeInterval = 1.0 / 24
 
     private var scene = AmbientScene.idle
     private var shape = AmbientWaveView.shape(of: .idle)
@@ -121,9 +118,9 @@ final class AmbientWaveView: NSView {
 
     private static func shape(of scene: AmbientScene) -> Shape {
         switch scene {
-        case .idle, .newCopy: Shape(amplitude: 0.86, speed: 1, second: 0)
-        case .searching: Shape(amplitude: 0.95, speed: 2.1, second: 0.75)
-        case .tagSelected: Shape(amplitude: 0.62, speed: 1.35, second: 0)
+        case .idle, .newCopy: Shape(amplitude: 0.86, speed: 1.9)
+        case .searching: Shape(amplitude: 0.48, speed: 3)
+        case .tagSelected: Shape(amplitude: 0.62, speed: 2.4)
         }
     }
 
@@ -172,7 +169,7 @@ final class AmbientWaveView: NSView {
 
         AmbientWaveField.fill(
             pixels, columns: columns, rows: Self.rows, pitch: pitch, dot: dot, scale: Double(scale), isDark: isDark, phase: phase,
-            amplitude: shape.amplitude, second: shape.second, light: lightPosition(width: Double(bounds.width))
+            amplitude: shape.amplitude, light: lightPosition(width: Double(bounds.width))
         )
         guard let image = context.makeImage() else { return }
         layer?.contentsScale = scale

@@ -12,10 +12,10 @@ nonisolated enum AmbientWaveField {
     private static let water: [Double] = (0..<160).map { 0.42 * exp(-Double($0) / 32 / 1.5) }
 
     /// Fills `pixels`, which are clear and `columns * pitch` wide, premultiplied and with alpha in the top byte.
-    /// `second` is the strength of a second strand that mirrors the first, `light` the place of a passing light.
+    /// `light` is the place of a passing light.
     static func fill(
         _ pixels: UnsafeMutablePointer<UInt32>, columns: Int, rows: Int, pitch: Int, dot: Int, scale: Double, isDark: Bool, phase: Double,
-        amplitude: Double, second: Double, light: Double?
+        amplitude: Double, light: Double?
     ) {
         let width = columns * pitch
         let end = Double(width) / scale
@@ -33,14 +33,12 @@ nonisolated enum AmbientWaveField {
                     let swell = 0.74 + 0.26 * sin(x * 0.0058 - phase * 0.38)
                     let wave = 0.62 * sin(x * 0.047 - phase * 1.25) + 0.38 * sin(x * 0.0193 + phase * 0.62)
                     let top = middle - 0.35 + wave * swell * amplitude * middle
-                    let mirrored = 2 * middle - 0.7 - top
                     let glow = light.map { abs(x - $0) < 180 ? 0.7 * exp(-pow((x - $0) / 58, 2)) : 0 } ?? 0
                     for row in 0..<rows {
                         let depth = Double(row) - top
                         let step = min(159, Int(abs(depth) * 32))
                         var strength = crest[step]
-                        if depth > 0 { strength = max(strength, water[step] * (1 - second)) }
-                        if second > 0.01 { strength = max(strength, second * crest[min(159, Int(abs(Double(row) - mirrored) * 32))]) }
+                        if depth > 0 { strength = max(strength, water[step]) }
                         strength = min(1.3, strength * (0.8 + 0.2 * swell) + glow)
                         let alpha = min(255, 255 * (faintest + (strongest - faintest) * strength) * presence)
                         stamp(UInt32(alpha) * ink, corner: UInt32(alpha / 2) * ink, at: pixels + row * pitch * width + column * pitch, size: dot, width: width)

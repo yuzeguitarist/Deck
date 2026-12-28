@@ -7,7 +7,8 @@ import os
 struct CodeTextView: View {
     let text: String
     let language: SmartTextService.CodeLanguage
-    var topInset: CGFloat = 10
+    let topInset: CGFloat
+    let bottomInset: CGFloat
 
     @State private var isHighlighting = false
 
@@ -17,6 +18,7 @@ struct CodeTextView: View {
                 text: text,
                 language: language,
                 topInset: topInset,
+                bottomInset: bottomInset,
                 isHighlighting: $isHighlighting
             )
 
@@ -42,6 +44,7 @@ private struct CodeTextKitView: NSViewRepresentable {
     let text: String
     let language: SmartTextService.CodeLanguage
     let topInset: CGFloat
+    let bottomInset: CGFloat
     @Binding var isHighlighting: Bool
 
     /// Below this size the checkpoint pass is fast enough to run inline.
@@ -84,6 +87,8 @@ private struct CodeTextKitView: NSViewRepresentable {
         scrollView.autohidesScrollers = true
         scrollView.scrollerStyle = .overlay
         scrollView.borderType = .noBorder
+        scrollView.automaticallyAdjustsContentInsets = false
+        scrollView.contentInsets.bottom = bottomInset
 
         let textView = HighlightingTextView()
         textView.drawsBackground = false
@@ -170,7 +175,8 @@ private struct CodeTextKitView: NSViewRepresentable {
             .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
             .foregroundColor: NSColor.labelColor
         ]))
-        textView.scrollToBeginningOfDocument(nil)
+        // Not to the first character, which is below what lies over the upper end.
+        textView.scroll(.zero)
 
         let length = textView.textStorage?.length ?? 0
         if length <= Self.synchronousPassLimit {

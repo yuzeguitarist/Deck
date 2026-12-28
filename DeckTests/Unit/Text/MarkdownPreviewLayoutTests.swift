@@ -75,3 +75,21 @@ struct MarkdownPreviewLayoutTests {
         #expect(layout.usedRect(for: container).height > 5_000)
     }
 }
+
+@Suite("Further lines of a Markdown list item")
+struct MarkdownItemContinuationTests {
+    @Test("An indented line belongs to the item above it")
+    func continues() throws {
+        let item = try #require(MarkdownLine.item("- **Name**  "))
+        #expect(MarkdownLine.continues(item, "  What it does"))
+        for other in ["", "What follows", "  - an item", "  > a quote", "  ```", "  ---", "  # Heading"] {
+            #expect(!MarkdownLine.continues(item, other), "\(other)")
+        }
+    }
+
+    @Test("It is in the paragraph of the item, so it stands under the text")
+    func oneParagraph() {
+        let text = MarkdownPreviewRenderer.render("- Name  \n  What it does\n- Next").attributedContent.string
+        #expect(text.contains("Name\u{2028}What it does\n"))
+    }
+}

@@ -81,6 +81,7 @@ final class HorizontalHistoryCardView: NSView, NSTextFieldDelegate, DeferredText
     var cardSize: CGFloat = Const.cardSize
     var isSelected: Bool = false
     var quickPasteNumber: Int?
+    private var drawnAsMissing = false
     var selectionNumber: Int?
     var queuePosition: Int?
     var isBlurred: Bool = false
@@ -282,6 +283,7 @@ final class HorizontalHistoryCardView: NSView, NSTextFieldDelegate, DeferredText
         let dwellChanged = self.dwellGeneration != dwellGeneration
         let appearanceDark = isDarkAppearance
         let appearanceChanged = lastAppearanceDark != appearanceDark
+        let missingChanged = drawnAsMissing != item.isMissingFile
 
         self.onTap = onTap
         self.onTogglePreview = onTogglePreview
@@ -298,6 +300,7 @@ final class HorizontalHistoryCardView: NSView, NSTextFieldDelegate, DeferredText
         self.isPreviewActive = isPreviewActive
         self.dwellGeneration = dwellGeneration
         self.lastAppearanceDark = appearanceDark
+        self.drawnAsMissing = item.isMissingFile
 
         let wasActive = isSlotActive
         self.isSlotActive = true
@@ -366,7 +369,7 @@ final class HorizontalHistoryCardView: NSView, NSTextFieldDelegate, DeferredText
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         applyRemovalVisualState()
-        if itemChanged || sizeChanged || appearanceChanged || queueChanged || !wasActive {
+        if itemChanged || sizeChanged || appearanceChanged || queueChanged || missingChanged || !wasActive {
             applyColorsAndTypography(for: item)
             updateContentPresentation(for: item)
         } else {
@@ -552,30 +555,39 @@ final class HorizontalHistoryCardView: NSView, NSTextFieldDelegate, DeferredText
             if item.isMarkdownFile, markdownItemID != targetID {
                 loadMarkdownPreviewIfNeeded(for: item, targetID: targetID)
             }
+            assetTask?.cancel()
+            assetTask = Task(priority: .userInitiated) { [weak self] in
+                guard await item.isMissingOnDisk(), !Task.isCancelled else { return }
+                self?.showMissing(item, targetID: targetID)
+            }
         default:
             break
         }
+    }
+
+    /// The card tells of files that are gone as soon as it is in sight, not first when it is opened.
+    private func showMissing(_ item: ClipboardItem, targetID: String) {
+        guard isSlotActive, currentItemID == targetID else { return }
+        item.isMissingFile = true
+        drawnAsMissing = true
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        updateContentPresentation(for: item)
+        layoutCardLayers(for: item)
+        CATransaction.commit()
     }
 
     private func loadImageAssets(for item: ClipboardItem, targetID: String, bindingGeneration: UInt64, pixelBounds: CGSize) async {
         guard !Task.isCancelled, isSlotActive, currentItemID == targetID, imageBindingGeneration == bindingGeneration else { return }
 
         // Check missing file off-main if fileURL
-        if item.pasteboardType == .fileURL && !item.isMissingFile {
-            let paths = item.normalizedFilePaths
-            if !paths.isEmpty {
-                let missing = await Task.detached(priority: .userInitiated) {
-                    !paths.contains { FileManager.default.fileExists(atPath: $0) }
-                }.value
-                guard !Task.isCancelled, isSlotActive, currentItemID == targetID, imageBindingGeneration == bindingGeneration else { return }
-                if missing {
-                    DeckDataStore.shared.markMissingFileItem(item)
-                    updateContentPresentation(for: item)
-                    layoutCardLayers(for: item)
-                    return
-                }
-            }
+        if await item.isMissingOnDisk() {
+            guard !Task.isCancelled, imageBindingGeneration == bindingGeneration else { return }
+            DeckDataStore.shared.markMissingFileItem(item)
+            showMissing(item, targetID: targetID)
+            return
         }
+        guard !Task.isCancelled, isSlotActive, currentItemID == targetID, imageBindingGeneration == bindingGeneration else { return }
 
         // Decode image into CardSurfacePool (O(1) warm hit or single-concurrency decode gate)
         let cardID = surfaceCardID

@@ -198,26 +198,11 @@ struct PairingCodeView: View {
     @State private var copied = false
     @State private var resetTask: Task<Void, Never>?
 
-    private static let side: CGFloat = 240
-    /// A camera needs a white edge of four modules.
-    private static let edge: CGFloat = 18
+    private static let side: CGFloat = 264
 
     var body: some View {
         VStack(spacing: 12) {
-            Group {
-                if let image = code.flatMap({ QRCodeViewModel.generateQRCode(from: $0.text) }) {
-                    Image(nsImage: image)
-                        .interpolation(.none)
-                        .resizable()
-                        .padding(Self.edge)
-                        .accessibilityLabel(NSLocalizedString("二维码", comment: "QR code"))
-                } else {
-                    ProgressView()
-                        .controlSize(.small)
-                }
-            }
-            .frame(width: Self.side, height: Self.side)
-            .background(.white, in: RoundedRectangle(cornerRadius: SettingsMetrics.groupRadius, style: .continuous))
+            QRCodeTile(image: code.flatMap { QRCodeViewModel.generateQRCode(from: $0.text, hasIcon: true) }, side: Self.side)
 
             Text(NSLocalizedString("此二维码和配对链接只能使用一次，并在 5 分钟后更新。请勿分享。", comment: "Nearby sync: about the code"))
                 .font(.system(size: SettingsMetrics.subtitleFontSize))
@@ -247,7 +232,7 @@ struct PairingCodeView: View {
                 }
             }
         }
-        .frame(width: Self.side + 32)
+        .frame(width: Self.side + 48)
         .padding(20)
         .onChange(of: code?.text) { _, _ in
             copied = false

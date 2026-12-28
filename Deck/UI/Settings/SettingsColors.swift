@@ -69,7 +69,7 @@ struct SettingsColors {
     /// Laid on the glass of a menu, so its text can be read over any other
     static var menuSheet: Color {
         Color(nsColor: NSColor(name: nil) { appearance in
-            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.16, alpha: 0.88) : NSColor(white: 1, alpha: 0.88)
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.16, alpha: 0.5) : NSColor(white: 1, alpha: 0.88)
         })
     }
 

@@ -7,11 +7,9 @@ import AppKit
 struct LargeTextPreviewView: View {
     let text: String
     let totalLength: Int
-    var edgeToEdge: Bool = false
-    var textHorizontalInset: CGFloat = 12
-    var textVerticalInset: CGFloat = 10
     var scrollContentInsets: NSEdgeInsets = NSEdgeInsets()
-    var truncationNoticeBottomPadding: CGFloat = 0
+
+    private static let textInset = NSSize(width: 18, height: 16)
 
     @State private var vm = DeckViewModel.shared
     @Environment(\.colorScheme) private var colorScheme
@@ -48,13 +46,13 @@ struct LargeTextPreviewView: View {
     var body: some View {
         let payload = displayPayload
 
-        VStack(alignment: .leading, spacing: edgeToEdge ? Const.space6 : Const.space8) {
+        VStack(alignment: .leading, spacing: Const.space6) {
             HighlightableScrollTextView(
                 text: payload.text,
                 highlightPattern: regexPattern,
                 highlightColor: highlightColor,
                 font: NSFont.systemFont(ofSize: 13),
-                textInset: NSSize(width: textHorizontalInset, height: textVerticalInset),
+                textInset: Self.textInset,
                 scrollContentInsets: scrollContentInsets
             )
             .frame(minHeight: 80)
@@ -68,8 +66,8 @@ struct LargeTextPreviewView: View {
                 }
                 .font(.system(size: 10))
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, edgeToEdge ? textHorizontalInset : 0)
-                .padding(.bottom, truncationNoticeBottomPadding)
+                .padding(.horizontal, Self.textInset.width)
+                .padding(.bottom, scrollContentInsets.bottom)
             }
         }
     }

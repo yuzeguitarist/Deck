@@ -2,7 +2,8 @@
 
 import SwiftUI
 
-struct TagSelectionCapsule: View {
+/// The glass behind the selected item of a row.
+struct SelectionCapsule: View {
     var body: some View {
         Group {
             if #available(macOS 26.0, *) {
@@ -20,12 +21,10 @@ struct TagSelectionCapsule: View {
     }
 }
 
-/// The selection on its way to another tag. The edge in front leaves first and the one behind follows, so
-/// the glass stretches toward the tag that was clicked and settles on it.
-struct SlidingTagSelection: View {
+/// The selection on its way to another item of a row. The edge in front leaves first and the one behind follows,
+/// so the glass stretches toward the item that was clicked and settles on it.
+struct SlidingSelection: View {
     let frame: CGRect
-    /// The width of the row of tags.
-    let width: CGFloat
     let isStill: Bool
 
     /// Which way the glass goes has to be known in the same update that moves it.
@@ -47,14 +46,15 @@ struct SlidingTagSelection: View {
 
     var body: some View {
         let isForward = direction.isForward(to: frame.minX)
-        TagSelectionCapsule()
+        // Both edges count from the start of the row, whose length may change.
+        SelectionCapsule()
             .frame(height: frame.height)
-            .modifier(EdgeSpace(edge: .trailing, length: max(0, width - frame.maxX)))
-            .animation(isStill ? nil : isForward ? Self.front : Self.back, value: width - frame.maxX)
-            .modifier(EdgeSpace(edge: .leading, length: max(0, frame.minX)))
+            .modifier(EdgeSpace(edge: .leading, length: frame.minX))
             .animation(isStill ? nil : isForward ? Self.back : Self.front, value: frame.minX)
-            .frame(width: width)
-            .position(x: width / 2, y: frame.midY)
+            .modifier(EdgeSpace(edge: .trailing, length: -frame.maxX))
+            .animation(isStill ? nil : isForward ? Self.front : Self.back, value: frame.maxX)
+            .frame(width: 0)
+            .position(x: 0, y: frame.midY)
     }
 }
 
@@ -69,26 +69,6 @@ private struct EdgeSpace: ViewModifier, Animatable {
     }
 
     func body(content: Content) -> some View {
-        content.padding(edge, max(0, length))
-    }
-}
-
-/// Behind the name of a tag that is being written. It is always there, so it can grow out of the add button.
-struct TagEditingCapsule: View {
-    var isShown = true
-
-    var body: some View {
-        TagSelectionCapsule()
-            .frame(height: TagChipMetrics.chipHeight)
-            .opacity(isShown ? 1 : 0)
-    }
-}
-
-/// Gives way a little under the pointer.
-struct TagPressStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.95 : 1)
-            .animation(.spring(response: 0.22, dampingFraction: 0.7), value: configuration.isPressed)
+        content.padding(edge, length)
     }
 }

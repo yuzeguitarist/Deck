@@ -219,14 +219,14 @@ final class HistoryStripView: NSView {
     func minX(of place: Int) -> CGFloat {
         let collapsing = activeCollapsing
         let folded = collapsing.isEmpty ? 0 : collapsing.filter { $0 < place }.count
-        return Const.cardSpace + CGFloat(place - folded) * pitch
+        return Const.horizontalCardInset + CGFloat(place - folded) * pitch
     }
 
     private var contentWidth: CGFloat {
         let count = activeIDs.count
         guard count > 0 else { return 0 }
         let shown = count - activeCollapsing.count
-        return max(0, Const.cardSpace * 2 + CGFloat(shown) * pitch - Const.cardSpace)
+        return max(0, Const.horizontalCardInset * 2 + CGFloat(shown) * pitch - Const.cardSpace)
     }
 
     private func slotWidth(of place: Int) -> CGFloat {
@@ -617,7 +617,7 @@ final class HistoryStripView: NSView {
     }
 
     private func place(at x: CGFloat) -> Int {
-        var slot = Int(floor((x - Const.cardSpace) / pitch))
+        var slot = Int(floor((x - Const.horizontalCardInset) / pitch))
         let collapsing = activeCollapsing
         if !collapsing.isEmpty {
             for folded in collapsing.sorted() where folded <= slot {
