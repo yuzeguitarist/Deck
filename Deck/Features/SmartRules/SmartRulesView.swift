@@ -48,16 +48,6 @@ struct SmartRulesView: View {
                     showImportPicker = true
                 }
             }
-
-            SettingsSection {
-                SettingsLinkRow(
-                    title: NSLocalizedString("使用指南", comment: "Smart rules: usage guide title"),
-                    opensExternally: true,
-                    showDivider: false
-                ) {
-                    NSWorkspace.shared.open(DeckSupportLinks.docs("automation/smart-rules"))
-                }
-            }
         }
         .fileImporter(
             isPresented: $showImportPicker,

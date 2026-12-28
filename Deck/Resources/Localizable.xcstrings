@@ -25539,7 +25539,7 @@
       }
     },
     "使用指南" : {
-      "comment" : "Smart rules: usage guide title",
+      "comment" : "Settings: link to the guide of this page",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -69793,6 +69793,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "登入已取消。"
+          }
+        }
+      }
+    },
+    "疑难解答" : {
+      "comment" : "Settings: link to the troubleshooting guide, below the permissions",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fehlerbehebung"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Troubleshooting"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dépannage"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "トラブルシューティング"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "문제 해결"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "疑难解答"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "疑難排解"
           }
         }
       }
