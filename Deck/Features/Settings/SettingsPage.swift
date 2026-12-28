@@ -24,6 +24,7 @@ struct SettingsPage<Header: View, Content: View>: View {
                 VStack(alignment: .leading, spacing: SettingsMetrics.sectionSpacing) {
                     header
                     content
+                    SettingsGuideSection()
                 }
                 .environment(\.settingsFlashAnchor, flashAnchor)
                 .frame(maxWidth: SettingsMetrics.contentMaxWidth)

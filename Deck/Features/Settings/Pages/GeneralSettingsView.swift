@@ -230,7 +230,6 @@ struct GeneralSettingsView: View {
                 SettingsRow(
                     title: AccessibilityPermission.listName,
                     subtitle: permissionSubtitle,
-                    showDivider: isInputMonitoringMissing
                 ) {
                     if pastePermission == .granted {
                         SettingsStatusLabel(state: .on, text: NSLocalizedString("已开启", comment: "Settings: permission granted state"))
@@ -248,8 +247,7 @@ struct GeneralSettingsView: View {
                         subtitle: NSLocalizedString(
                             "若要使用队列粘贴、粘贴栈、以键入方式粘贴和光标助手，请允许 Deck",
                             comment: "Input Monitoring not granted, and macOS refuses the keys without it"
-                        ),
-                        showDivider: false
+                        )
                     ) {
                         Button(NSLocalizedString("启用", comment: "Input Monitoring permission: button that turns it on")) {
                             Task {
@@ -259,6 +257,14 @@ struct GeneralSettingsView: View {
                         }
                         .buttonStyle(SettingsButtonStyle())
                     }
+                }
+
+                SettingsLinkRow(
+                    title: NSLocalizedString("疑难解答", comment: "Settings: link to the troubleshooting guide, below the permissions"),
+                    opensExternally: true,
+                    showDivider: false
+                ) {
+                    NSWorkspace.shared.open(DeckSupportLinks.docs("reference/troubleshooting"))
                 }
             }
 

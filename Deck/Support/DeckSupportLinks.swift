@@ -17,9 +17,12 @@ enum DeckSupportLinks {
     }
 
     /// A page of the user guide, e.g. "automation/cli".
-    static func docs(_ path: String) -> URL {
-        let base = prefersChineseLocalization() ? "https://deckclip.app/zh-cn/docs/" : "https://deckclip.app/docs/"
-        return URL(string: base + path)!
+    /// `section` names a heading of the page, whose anchor differs between the languages.
+    static func docs(_ path: String, section: (en: String, zh: String)? = nil) -> URL {
+        let isChinese = prefersChineseLocalization()
+        let base = isChinese ? "https://deckclip.app/zh-cn/docs/" : "https://deckclip.app/docs/"
+        let fragment = section.map { "#" + (isChinese ? $0.zh : $0.en) } ?? ""
+        return URL(string: base + path + fragment)!
     }
 
     /// A legal document on the website, e.g. "eula".
