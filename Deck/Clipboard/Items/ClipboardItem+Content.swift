@@ -142,12 +142,6 @@ extension ClipboardItem {
 
     private static let pdfExtensions: Set<String> = ["pdf"]
     private static let markdownExtensions: Set<String> = ["md", "markdown", "mdown", "mkd"]
-    private static let officeExtensions: Set<String> = [
-        "doc", "docx", "docm", "dot", "dotx",
-        "xls", "xlsx", "xlsm", "xlt", "xltx",
-        "ppt", "pptx", "pptm", "pot", "potx", "pps", "ppsx"
-    ]
-
     var isPDF: Bool {
         guard itemType == .file, let rawPath = filePaths?.first else { return false }
         let firstPath = Self.normalizeFilePath(rawPath)
@@ -185,18 +179,6 @@ extension ClipboardItem {
         return Self.normalizeFilePath(rawPath)
     }
 
-    /// Checks if the item is a single Office document that can use QuickLook.
-    var officePreviewPath: String? {
-        guard itemType == .file, let paths = filePaths, paths.count == 1, let rawPath = paths.first else {
-            return nil
-        }
-        let firstPath = Self.normalizeFilePath(rawPath)
-        let ext = (firstPath as NSString).pathExtension.lowercased()
-        guard Self.officeExtensions.contains(ext) else { return nil }
-        guard FileManager.default.fileExists(atPath: firstPath) else { return nil }
-        return firstPath
-    }
-    
     func detectItemType() -> ClipItemType {
         Self.detectItemType(
             pasteboardType: pasteboardType,

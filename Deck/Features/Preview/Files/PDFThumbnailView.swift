@@ -9,6 +9,10 @@ struct PDFThumbnailView: View {
     @State private var thumbnail: NSImage?
     @State private var isLoading = true
     @State private var requestedThumbnailSize: CGSize = .zero
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// The name, the space below it, and the way that the blur needs to begin unseen.
+    private static let footerHeight: CGFloat = 40
 
     var body: some View {
         Group {
@@ -27,10 +31,8 @@ struct PDFThumbnailView: View {
             ZStack(alignment: .bottom) {
                 horizontalPageVisual(in: containerSize)
 
-                PDFCardFooterOverlay()
-                    .frame(maxWidth: .infinity)
-                    .frame(height: footerOverlayHeight(for: containerSize))
-                    .allowsHitTesting(false)
+                ProgressiveBlur(edge: .bottom)
+                    .frame(height: Self.footerHeight)
 
                 Text(fileName)
                     .font(.system(size: 12, weight: .medium))
@@ -41,6 +43,7 @@ struct PDFThumbnailView: View {
                     .padding(.horizontal, Const.space12)
                     .padding(.bottom, Const.space8)
                     .frame(maxWidth: .infinity, alignment: .center)
+                    .environment(\.colorScheme, isFooterDark(in: containerSize) ? .dark : .light)
             }
             .frame(width: containerSize.width, height: containerSize.height)
             .background(Color(nsColor: .windowBackgroundColor))
@@ -133,8 +136,18 @@ struct PDFThumbnailView: View {
         }
     }
 
-    private func footerOverlayHeight(for size: CGSize) -> CGFloat {
-        min(57, max(55, size.height * 0.17))
+    /// Whether the name lies on something dark. Pages are most often white, whatever the look of the app.
+    private func isFooterDark(in size: CGSize) -> Bool {
+        let page = thumbnail?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        let brightness = page.flatMap { page in
+            let scale = max(size.width / CGFloat(page.width), size.height / CGFloat(page.height))
+            let shown = CGSize(width: CGFloat(page.width) * scale, height: CGFloat(page.height) * scale)
+            return PictureBrightness.average(
+                in: CGRect(x: 0, y: size.height - Self.footerHeight / 2, width: size.width, height: Self.footerHeight / 2),
+                of: [(page, CGRect(x: (size.width - shown.width) / 2, y: 0, width: shown.width, height: shown.height))], over: 1
+            )
+        }
+        return BackdropAppearanceClassifier.resolveDark(mode: .system, currentDark: nil, systemDark: colorScheme == .dark, luma: brightness)
     }
 
     private func horizontalThumbnailRequestSize(for size: CGSize) -> CGSize {
@@ -168,28 +181,6 @@ struct PDFThumbnailView: View {
         CGSize(
             width: max(1, ceil(size.width)),
             height: max(1, ceil(size.height))
-        )
-    }
-}
-
-private struct PDFCardFooterOverlay: View {
-    @Environment(\.colorScheme) private var colorScheme
-
-    private var tint: Color {
-        colorScheme == .dark ? Color.black : Color(nsColor: .windowBackgroundColor)
-    }
-
-    var body: some View {
-        // Pure gradient scrim avoids creating one NSVisualEffectView blur surface per scrolling PDF card.
-        LinearGradient(
-            stops: [
-                .init(color: .clear, location: 0.0),
-                .init(color: tint.opacity(colorScheme == .dark ? 0.14 : 0.12), location: 0.28),
-                .init(color: tint.opacity(colorScheme == .dark ? 0.56 : 0.52), location: 0.58),
-                .init(color: tint.opacity(colorScheme == .dark ? 0.88 : 0.92), location: 1.0)
-            ],
-            startPoint: .top,
-            endPoint: .bottom
         )
     }
 }

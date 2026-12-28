@@ -91,8 +91,12 @@ final class SettingsMenuHostState: ObservableObject {
         return true
     }
 
+    /// The host whose menu or card is open and takes the keys.
+    private(set) static weak var open: SettingsMenuHostState?
+
     private func present(_ newPresentation: Presentation) {
         presentation = newPresentation
+        Self.open = self
         window = NSApp.keyWindow
         installMonitors()
     }
@@ -101,6 +105,7 @@ final class SettingsMenuHostState: ObservableObject {
         guard presentation != nil else { return }
         removeMonitors()
         presentation = nil
+        Self.open = nil
         isPointerInside = false
         #if DEBUG
         placedFrame = nil

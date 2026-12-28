@@ -32,6 +32,8 @@ extension Const {
     static let horizontalToolbarHeight: CGFloat = (panelCornerRadius - horizontalToolbarInset) * 2
     static let horizontalToolbarListSpacing: CGFloat = space6
     static let horizontalQueueBarHeight: CGFloat = 33.0
+    /// From the edges of the panel to the cards, whose corners share the centers of the panel's corners.
+    static let horizontalCardInset: CGFloat = panelCornerRadius - radius
     static let verticalFloatingTopBarHeight: CGFloat = 40.0
     static let verticalFloatingTopBarTopPadding: CGFloat = 5.0
     static let verticalFloatingTopBarReservedHeight: CGFloat = verticalFloatingTopBarHeight + verticalFloatingTopBarTopPadding

@@ -30,7 +30,7 @@ struct MarkdownCodeFenceTests {
         let marks = String(repeating: marker, count: 4)
         let short = String(marks.dropLast())
         let input = "\(marks) swift\n# inside\n\(short)\n\(marks) not a close\n\(marks)\n# outside"
-        let expected = "# inside\n\(short)\n\(marks) not a close\noutside\n"
-        #expect(MarkdownPreviewRenderer.plainText(input) == expected)
+        let expected = "# inside\n\(short)\n\(marks) not a close\n\noutside"
+        #expect(MarkdownExport.plainText(input) == expected)
     }
 }

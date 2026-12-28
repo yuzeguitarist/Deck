@@ -28,6 +28,14 @@ final class DeckViewModel {
     var isVimInsertModeActive: Bool = false
     
     var focusArea: FocusArea = .history
+    /// Whether the keyboard belongs to the cards. While a text is being written the insertion point shows where
+    /// the keyboard is, and no card may look selected as well.
+    var areCardsFocused: Bool {
+        switch focusArea {
+        case .history, .tags: true
+        case .search, .newTag, .editTag: false
+        }
+    }
     var isShowingDeleteConfirm: Bool = false
     /// The items of a selection of two or more, in the order they were selected.
     var markedItemIDs: [Int64] = [] {
@@ -89,11 +97,19 @@ final class DeckViewModel {
 
     /// Dynamic card size for horizontal mode, grows with panel height.
     var horizontalCardSize: CGFloat {
-        // Reserve room for the taller queue bar so toggling it keeps card sizes stable.
-        let overhead = Const.horizontalToolbarInset + Const.horizontalToolbarHeight
-            + Const.horizontalToolbarListSpacing + Const.space4 * 2 + Const.horizontalQueueBarHeight
-        return max(horizontalPanelHeight - overhead, Const.cardSize).rounded()
+        let above = Const.horizontalToolbarInset + Const.horizontalToolbarHeight + Const.horizontalToolbarListSpacing + Const.space4
+        return max(horizontalPanelHeight - above - roomBelowCards, Const.cardSize).rounded()
     }
+
+    /// From the cards to the lower edge of the panel: the bar, or without one as much as makes the corners of
+    /// cards and panel share their centers.
+    var roomBelowCards: CGFloat {
+        let bar = Const.space4 + Const.horizontalQueueBarHeight, bare = Const.horizontalCardInset
+        return bare + (bar - bare) * barBelowCards.share
+    }
+
+    /// The bar for the queue, the selection or the wave.
+    let barBelowCards = PanelBarSpace()
 
     var selectedTag: DeckTag? {
         tags.first { $0.id == selectedTagId }

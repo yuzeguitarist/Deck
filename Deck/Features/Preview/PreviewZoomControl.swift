@@ -13,7 +13,7 @@ struct PreviewZoomControl: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            PreviewZoomButton(symbol: "minus", label: String(localized: "缩小"), height: height, isEnabled: scale > range.lowerBound) {
+            PreviewGlassButton(symbol: "minus", label: String(localized: "缩小"), height: height, isEnabled: scale > range.lowerBound) {
                 onChange(max(range.lowerBound, scale - Self.step))
             }
             Button {
@@ -30,7 +30,7 @@ struct PreviewZoomControl: View {
             .buttonStyle(.plain)
             .accessibilityLabel(String(localized: "缩放至窗口大小"))
             .accessibilityValue(Text(verbatim: "\(Int((scale * 100).rounded()))%"))
-            PreviewZoomButton(symbol: "plus", label: String(localized: "放大"), height: height, isEnabled: scale < range.upperBound) {
+            PreviewGlassButton(symbol: "plus", label: String(localized: "放大"), height: height, isEnabled: scale < range.upperBound) {
                 onChange(min(range.upperBound, scale + Self.step))
             }
         }
@@ -40,7 +40,8 @@ struct PreviewZoomControl: View {
     }
 }
 
-private struct PreviewZoomButton: View {
+/// A round button on the glass of a preview.
+struct PreviewGlassButton: View {
     let symbol: String
     let label: String
     let height: CGFloat
@@ -73,12 +74,17 @@ private struct PreviewZoomButton: View {
 /// The glass under the controls of a preview.
 struct PreviewGlassCapsule: ViewModifier {
     var isInteractive = false
+    var tint: Color?
 
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
-            content.glassEffect(isInteractive ? .regular.interactive() : .regular, in: .capsule)
+            content
+                .glassEffect(.regular.tint(tint).interactive(isInteractive), in: .capsule)
+                // Glass this small hardly blurs, so the content could be read through it.
+                .background(BackdropBlur(radius: 10, cornerRadius: .infinity))
         } else {
             content
+                .background(tint ?? .clear, in: Capsule())
                 .background(.regularMaterial, in: Capsule())
                 .overlay { Capsule().strokeBorder(.primary.opacity(0.1), lineWidth: 0.5) }
         }

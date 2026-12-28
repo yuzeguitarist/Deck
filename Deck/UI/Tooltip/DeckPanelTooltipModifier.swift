@@ -5,16 +5,33 @@ import SwiftUI
 
 struct DeckTooltipAnchorView: NSViewRepresentable {
     @Binding var anchorView: NSView?
+    /// The control has moved or has another size, also in the middle of an animation.
+    var onMove: () -> Void = {}
 
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
+    final class AnchorView: NSView {
+        var onMove: () -> Void = {}
+
+        override func setFrameOrigin(_ origin: NSPoint) {
+            super.setFrameOrigin(origin)
+            onMove()
+        }
+
+        override func setFrameSize(_ size: NSSize) {
+            super.setFrameSize(size)
+            onMove()
+        }
+    }
+
+    func makeNSView(context: Context) -> AnchorView {
+        let view = AnchorView()
         DispatchQueue.main.async {
             anchorView = view
         }
         return view
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {
+    func updateNSView(_ nsView: AnchorView, context: Context) {
+        nsView.onMove = onMove
         if anchorView !== nsView {
             DispatchQueue.main.async {
                 anchorView = nsView
@@ -37,7 +54,7 @@ struct DeckPanelTooltipModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let baseContent = content
-            .background(DeckTooltipAnchorView(anchorView: $anchorView))
+            .background(DeckTooltipAnchorView(anchorView: $anchorView, onMove: refreshTooltipIfNeeded))
             .onDisappear {
                 resetTooltipState()
             }

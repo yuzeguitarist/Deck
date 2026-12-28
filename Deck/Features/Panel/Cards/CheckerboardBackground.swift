@@ -43,6 +43,17 @@ struct CheckerboardBackground: View {
         }
     }
 
+    /// How light the two kinds of squares are.
+    private static func squares(isDark: Bool) -> (first: CGFloat, second: CGFloat) {
+        isDark ? (0.2, 0.15) : (0.96, 0.92)
+    }
+
+    /// How light the pattern is from a distance.
+    static func brightness(isDark: Bool) -> CGFloat {
+        let squares = squares(isDark: isDark)
+        return (squares.first + squares.second) / 2
+    }
+
     private static func drawTile(scale: CGFloat, isDark: Bool) -> CGImage? {
         let side = Int((squareSize * scale).rounded())
         guard side > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
@@ -51,7 +62,7 @@ struct CheckerboardBackground: View {
                   bytesPerRow: 0, space: space,
                   bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
               ) else { return nil }
-        let (first, second): (CGFloat, CGFloat) = isDark ? (0.2, 0.15) : (0.96, 0.92)
+        let (first, second) = squares(isDark: isDark)
         context.setFillColor(CGColor(srgbRed: first, green: first, blue: first, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: side * 2, height: side * 2))
         context.setFillColor(CGColor(srgbRed: second, green: second, blue: second, alpha: 1))

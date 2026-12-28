@@ -150,6 +150,31 @@ final class SettingsNavigationState: ObservableObject {
         traverse(to: target)
     }
 
+    /// Tab, and the arrow keys as in any sidebar, go through the pages. While something is searched for the
+    /// arrow keys go through what was found, and in any other field they belong to its text.
+    func handleKey(_ event: NSEvent, in window: NSWindow) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option])
+        guard modifiers.isEmpty, SettingsMenuHostState.open == nil else { return false }
+        if event.keyCode == KeyCode.tab {
+            cycleTab(forward: !event.modifierFlags.contains(.shift))
+            return true
+        }
+        let editor = window.firstResponder as? NSTextView
+        let isFound = editor?.delegate is NSSearchField && isSearching
+        guard editor == nil || isFound, !event.modifierFlags.contains(.shift) else { return false }
+        switch event.keyCode {
+        case KeyCode.downArrow, KeyCode.upArrow:
+            let isDown = event.keyCode == KeyCode.downArrow
+            if isFound { moveSearchHighlight(by: isDown ? 1 : -1) } else { cycleTab(forward: isDown) }
+            return true
+        case KeyCode.return, KeyCode.keypadEnter:
+            if isFound { activateHighlightedResult() }
+            return isFound
+        default:
+            return false
+        }
+    }
+
     func cycleTab(forward: Bool) {
         let tabs = SettingsTab.allCases
         guard let index = tabs.firstIndex(of: selectedTab) else { return }

@@ -310,8 +310,7 @@ struct ClipItemCardView: View {
         .overlay(alignment: .bottomTrailing) {
             if selectionNumber == nil, let quickPasteNumber {
                 QuickPasteBadgeView(number: quickPasteNumber)
-                    .padding(.trailing, 4)
-                    .padding(.bottom, 7)
+                    .padding(QuickPasteBadge.inset)
             }
         }
         .zIndex(quickPasteNumber == nil && selectionNumber == nil ? 0 : 1)

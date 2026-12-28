@@ -62,6 +62,14 @@ struct MarkdownExportTests {
         #expect(MarkdownExport.plainText("```sql\nselect 1;\n```") == "select 1;")
     }
 
+    @Test("Rules and tables bring no lines of their own", arguments: ["---", "***", "___", "- - -", "----------"])
+    func plainTextDrawsNothing(rule: String) {
+        #expect(MarkdownExport.plainText("a\n\n\(rule)\n\nb") == "a\n\n---\n\nb")
+        let cell = String(repeating: "long ", count: 20) + "end"
+        let table = "| k | v | w |\n|---|---|---|\n| x | \(cell) | 1 |"
+        #expect(MarkdownExport.plainText("\(table)\n\n\(rule)\n\nb") == "k\tv\tw\nx\t\(cell)\t1\n\n---\n\nb")
+    }
+
     @Test("A link to something on this Mac is only its text")
     func localLinks() {
         #expect(MarkdownExport.html("[a](file:///etc/hosts) [b](https://example.com)") == "<p>a <a href=\"https://example.com\">b</a></p>")

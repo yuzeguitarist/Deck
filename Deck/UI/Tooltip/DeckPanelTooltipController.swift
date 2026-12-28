@@ -49,6 +49,7 @@ final class DeckPanelTooltipController {
 
     #if DEBUG
     var debugPanelSharingType: NSWindow.SharingType? { panel?.sharingType }
+    var debugFrame: NSRect? { panel?.frame }
     var debugCurrentBubbleText: String? { hostingView?.rootView.text }
     #endif
 

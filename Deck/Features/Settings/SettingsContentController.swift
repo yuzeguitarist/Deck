@@ -288,31 +288,7 @@ private final class SettingsContentCanvasController: NSViewController, NSToolbar
             return event
         }
 
-        let modifiers = event.modifierFlags.intersection([.command, .control, .option])
-        if event.keyCode == KeyCode.tab, modifiers.isEmpty {
-            navigation.cycleTab(forward: !event.modifierFlags.contains(.shift))
-            return nil
-        }
-
-        let editor = window.firstResponder as? NSTextView
-        let isEditingSearch = editor?.delegate === searchField
-        guard isEditingSearch, navigation.isSearching, modifiers.isEmpty else {
-            return event
-        }
-
-        switch event.keyCode {
-        case KeyCode.downArrow:
-            navigation.moveSearchHighlight(by: 1)
-            return nil
-        case KeyCode.upArrow:
-            navigation.moveSearchHighlight(by: -1)
-            return nil
-        case KeyCode.return, KeyCode.keypadEnter:
-            navigation.activateHighlightedResult()
-            return nil
-        default:
-            return event
-        }
+        return navigation.handleKey(event, in: window) ? nil : event
     }
 
     private func resignSearchIfEditing() {

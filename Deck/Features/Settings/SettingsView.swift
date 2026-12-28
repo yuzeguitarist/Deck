@@ -72,33 +72,7 @@ struct SettingsView: View {
             return event
         }
 
-        let modifiers = event.modifierFlags.intersection([.command, .control, .option])
-        if event.keyCode == KeyCode.tab, modifiers.isEmpty {
-            navigation.cycleTab(forward: !event.modifierFlags.contains(.shift))
-            return nil
-        }
-
-        let editor = window.firstResponder as? NSTextView
-        let isEditingSearch = editor.map { $0.delegate is NSSearchField } ?? false
-
-        // While the search field is focused: up/down moves through results, return opens
-        if isEditingSearch, navigation.isSearching, modifiers.isEmpty {
-            switch event.keyCode {
-            case KeyCode.downArrow:
-                navigation.moveSearchHighlight(by: 1)
-                return nil
-            case KeyCode.upArrow:
-                navigation.moveSearchHighlight(by: -1)
-                return nil
-            case KeyCode.return, KeyCode.keypadEnter:
-                navigation.activateHighlightedResult()
-                return nil
-            default:
-                break
-            }
-        }
-
-        return event
+        return navigation.handleKey(event, in: window) ? nil : event
     }
 }
 

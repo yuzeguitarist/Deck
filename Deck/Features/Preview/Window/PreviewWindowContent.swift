@@ -10,6 +10,9 @@ struct PreviewWindowContent: View {
     @State var didCopyMarkdownPlainText: Bool = false
     @State var markdownCopyResetTask: Task<Void, Never>?
     @State var pdfScaleMultiplier: CGFloat = 1.0
+    @State var shownFile: (itemID: String, index: Int)?
+    @State var barLook = PreviewBarLook()
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage(PrefKey.instantCalculation.rawValue, store: DeckUserDefaults.storage) var instantCalculationEnabled = DeckUserDefaults.instantCalculation
 
     /// Known before the first frame, so a preview never shows the plain text first and another view of it
@@ -35,135 +38,71 @@ struct PreviewWindowContent: View {
         }
     }
 
-    var standaloneCodeViewportHeight: CGFloat {
-        heightMode.contentHeight + PreviewChromeMetrics.infoBarHeight
-    }
-
-    var standaloneCodeFooterOverlayHeight: CGFloat {
-        PreviewChromeMetrics.infoBarHeight + PreviewChromeMetrics.footerFade
-    }
-
-    var edgeToEdgeTextViewportHeight: CGFloat {
-        heightMode.contentHeight + PreviewChromeMetrics.infoBarHeight
-    }
-
-    var edgeToEdgeTextFooterOverlayHeight: CGFloat {
-        PreviewChromeMetrics.infoBarHeight + PreviewChromeMetrics.footerFade
-    }
-
-    var edgeToEdgeMarkdownViewportHeight: CGFloat {
-        heightMode.contentHeight + PreviewChromeMetrics.infoBarHeight
-    }
-
-    var edgeToEdgeMarkdownFooterOverlayHeight: CGFloat {
-        PreviewChromeMetrics.infoBarHeight + PreviewChromeMetrics.footerFade
-    }
-
-    var linkFooterOverlayHeight: CGFloat {
-        PreviewChromeMetrics.infoBarHeight + PreviewChromeMetrics.footerFade
-    }
-
-    var pdfFooterOverlayHeight: CGFloat {
-        PreviewChromeMetrics.infoBarHeight + PreviewChromeMetrics.footerFade
-    }
-
-    var isEdgeToEdgeTextPreview: Bool {
-        (isPlainTextPreview || isLaTeXTextPreview) && smartState.calculationResult == nil
-    }
-
-    var isEdgeToEdgeMarkdownPreview: Bool {
-        !item.isMissingFile && (item.isMarkdownFile || isMarkdownText)
-    }
-
-    var usesOverlayFooterLayout: Bool {
-        isStandaloneCodePreview || isEdgeToEdgeTextPreview || isEdgeToEdgeMarkdownPreview
-    }
-
-    var overlayFooterHeight: CGFloat {
-        if isStandaloneCodePreview {
-            return standaloneCodeFooterOverlayHeight
-        }
-        if isEdgeToEdgeMarkdownPreview {
-            return edgeToEdgeMarkdownFooterOverlayHeight
-        }
-        return edgeToEdgeTextFooterOverlayHeight
-    }
-
+    /// The content reaches below the bar.
     var overlayViewportHeight: CGFloat {
-        if isStandaloneCodePreview {
-            return standaloneCodeViewportHeight
-        }
-        if isEdgeToEdgeMarkdownPreview {
-            return edgeToEdgeMarkdownViewportHeight
-        }
-        return edgeToEdgeTextViewportHeight
+        heightMode.contentHeight + PreviewChromeMetrics.infoBarHeight
     }
 
-    var usesMediaFooterOverlayLayout: Bool {
-        !item.isMissingFile && (item.itemType == .image || item.isFileURLImage)
+    /// The files to choose from. The picture of a single one is that of the clip, which the card has at once.
+    var files: [String] {
+        guard !item.isMissingFile, item.pasteboardType == .fileURL else { return [] }
+        let paths = item.normalizedFilePaths.filter { !$0.isEmpty }
+        return item.itemType == .file || paths.count > 1 ? paths : []
     }
 
-    var usesPDFFooterOverlayLayout: Bool {
-        !item.isMissingFile && item.isPDF
+    var shownFileIndex: Int {
+        shownFile.flatMap { $0.itemID == item.uniqueId ? $0.index : nil } ?? 0
     }
 
-    var usesLinkFooterOverlayLayout: Bool {
-        !item.isMissingFile && item.itemType == .url
+    var shownPath: String? {
+        files[safe: shownFileIndex]
+    }
+
+    var isMarkdownPreview: Bool {
+        shownPath.map(FilePreviewRules.isMarkdown) ?? smartState.isMarkdown
+    }
+
+    /// What was recognized in the text. Markdown shows it in its place.
+    var recognizedValues: [RecognizedValue] {
+        guard canUseSmartAnalysis, !smartState.isMarkdown else { return [] }
+        return RecognizedValue.all(in: smartState.analysis, result: smartState.calculationResult?.formattedResult)
+    }
+
+    /// The value that the text consists of.
+    var soleValue: RecognizedValue? {
+        recognizedValues.first { $0.isAll(of: item.searchText) }
+    }
+
+    var isPDFPreview: Bool {
+        shownPath.map(FilePreviewRules.isPDF) ?? false
+    }
+
+    /// Whether the content goes on below the bar at the bottom, blurred.
+    var scrollsBelowBar: Bool {
+        if item.isMissingFile { return false }
+        return isMarkdownPreview || isPDFPreview || item.itemType == .url || (canUseSmartAnalysis && !item.isFigmaClipboard && soleValue == nil)
     }
 
     var body: some View {
-        Group {
-            if usesOverlayFooterLayout {
-                ZStack(alignment: .bottom) {
-                    contentBodyView()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-
-                    CodeFooterBlurOverlay()
-                        .frame(maxWidth: .infinity)
-                        .frame(height: overlayFooterHeight)
-                        .allowsHitTesting(false)
-
-                    overlayInfoBar
+        ZStack(alignment: .bottom) {
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .overlay(alignment: .bottom) {
+                    if scrollsBelowBar {
+                        ProgressiveBlur(edge: .bottom)
+                            .frame(height: PreviewChromeMetrics.footerHeight)
+                    }
                 }
-                .frame(height: overlayViewportHeight)
-            } else if usesPDFFooterOverlayLayout {
-                ZStack(alignment: .bottom) {
-                    contentBodyView()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
-                    CodeFooterBlurOverlay()
-                        .frame(maxWidth: .infinity)
-                        .frame(height: pdfFooterOverlayHeight)
-                        .allowsHitTesting(false)
-
-                    overlayInfoBar
-                }
-                .frame(height: heightMode.contentHeight + PreviewChromeMetrics.infoBarHeight)
-            } else if usesMediaFooterOverlayLayout {
-                VStack(spacing: 0) {
-                    contentBodyView()
-
-                    regularInfoBar
-                }
-            } else if usesLinkFooterOverlayLayout {
-                ZStack(alignment: .bottom) {
-                    contentBodyView()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-
-                    CodeFooterBlurOverlay()
-                        .frame(maxWidth: .infinity)
-                        .frame(height: linkFooterOverlayHeight)
-                        .allowsHitTesting(false)
-
-                    overlayInfoBar
-                }
-                .frame(height: heightMode.contentHeight + PreviewChromeMetrics.infoBarHeight)
-            } else {
-                VStack(spacing: 0) {
-                    contentBodyView()
-
-                    regularInfoBar
-                }
+            infoBar
+                .environment(\.colorScheme, barLook.bottom.map { $0 ? .dark : .light } ?? colorScheme)
+        }
+        .frame(height: overlayViewportHeight)
+        .overlay(alignment: .top) {
+            if files.count > 1 {
+                FileSwitcher(paths: files, index: shownFileIndex) { shownFile = (item.uniqueId, $0) }
+                    .id(item.uniqueId)
+                    .environment(\.colorScheme, barLook.top.map { $0 ? .dark : .light } ?? colorScheme)
             }
         }
         .frame(width: heightMode.contentWidth)
@@ -184,13 +123,9 @@ struct PreviewWindowContent: View {
             markdownCopyResetTask = nil
         }
         .task(id: item.uniqueId) {
-            guard !item.isMissingFile, item.pasteboardType == .fileURL else { return }
-            let paths = item.normalizedFilePaths
-            guard !paths.isEmpty else { return }
-            let missing = await Task.detached(priority: .utility) {
-                !paths.contains { FileManager.default.fileExists(atPath: $0) }
-            }.value
-            guard !Task.isCancelled, missing else { return }
+            var isMissing = item.isMissingFile
+            if !isMissing { isMissing = await item.isMissingOnDisk() }
+            guard isMissing, !Task.isCancelled else { return }
             DeckDataStore.shared.markMissingFileItem(item)
         }
     }

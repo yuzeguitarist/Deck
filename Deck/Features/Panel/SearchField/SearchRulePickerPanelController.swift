@@ -56,14 +56,20 @@ final class SearchRulePickerPanelController {
         scheduledWork?.cancel()
         scheduledWork = nil
         removeWindowObservers()
-        if let panel {
-            panel.orderOut(nil)
-            panel.parent?.removeChildWindow(panel)
-            panel.contentView = nil
-            panel.close()
-        }
         hostingView = nil
-        panel = nil
+        guard let panel else { return }
+        self.panel = nil
+        // As long as the panel below takes to leave, so both go together.
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : Const.hideDuration
+            panel.animator().alphaValue = 0
+        } completionHandler: {
+            MainActor.assumeIsolated {
+                panel.parent?.removeChildWindow(panel)
+                panel.contentView = nil
+                panel.close()
+            }
+        }
     }
 
     private func ensurePanel() {

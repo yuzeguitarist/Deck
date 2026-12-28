@@ -440,8 +440,8 @@ extension DeckDataStore {
     }
 
     func markMissingFileItem(_ item: ClipboardItem) {
-        guard !item.isMissingFile else { return }
-        item.isMissingFile = true
+        // The card may have told of it before.
+        if !item.isMissingFile { item.isMissingFile = true }
         pendingMissingFileUniqueIds.insert(item.uniqueId)
     }
 

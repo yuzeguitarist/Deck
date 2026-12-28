@@ -53,32 +53,22 @@ class SettingsWindow: NSWindow {
 
     override func sendEvent(_ event: NSEvent) {
         let isMouseDown = event.type == .leftMouseDown || event.type == .rightMouseDown
-        let blurSearch = isMouseDown && isEditingSearch(outside: event)
+        let left = isMouseDown ? editedView.flatMap { $0.bounds.contains($0.convert(event.locationInWindow, from: nil)) ? nil : $0 } : nil
         let navigation = SettingsNavigationState.shared
         let leaveSearch = isMouseDown && event.locationInWindow.x > SettingsMetrics.sidebarWidth && navigation.isSearching
         super.sendEvent(event)
 
-        // Clicking outside the search field drops its focus; clicking the content area also exits search and restores the sidebar list.
-        if leaveSearch {
-            navigation.searchQuery = ""
-        }
-        if blurSearch || leaveSearch {
-            navigation.requestSearchBlur()
-            // macOS 14 has no searchFocused; fall back to AppKit.
-            if #unavailable(macOS 15.0) {
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.isEditingSearch(outside: nil) else { return }
-                    _ = self.makeFirstResponder(nil)
-                }
-            }
-        }
+        // A click beside a field ends its editing, unless the click has already given the keyboard to something else.
+        if let left, editedView === left { _ = makeFirstResponder(nil) }
+        // A click on the page also leaves the search and brings back the list of pages.
+        if leaveSearch { navigation.searchQuery = "" }
+        if leaveSearch || left is NSSearchField { navigation.requestSearchBlur() }
     }
 
-    private func isEditingSearch(outside event: NSEvent?) -> Bool {
-        guard let editor = firstResponder as? NSTextView,
-              let searchField = editor.delegate as? NSSearchField else { return false }
-        guard let event else { return true }
-        return !searchField.bounds.contains(searchField.convert(event.locationInWindow, from: nil))
+    /// The field or text that has the insertion point.
+    private var editedView: NSView? {
+        guard let editor = firstResponder as? NSTextView, editor.isEditable else { return nil }
+        return editor.delegate as? NSTextField ?? editor.enclosingScrollView ?? editor
     }
 
     private lazy var settingsFieldEditor = InkFieldEditor.make()

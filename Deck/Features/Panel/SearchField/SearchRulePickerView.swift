@@ -11,7 +11,7 @@ struct SearchRulePickerView: View {
 
     var body: some View {
         sizedContent
-            .modifier(PopupGlass(cornerRadius: 18))
+            .modifier(PopupGlass(cornerRadius: 18, sheet: nil))
     }
 
     @ViewBuilder

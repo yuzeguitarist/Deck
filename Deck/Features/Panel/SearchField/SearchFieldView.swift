@@ -124,6 +124,7 @@ struct SearchFieldView: View {
         SearchTextField(
             text: $vm.query,
             shouldFocus: $shouldFocus,
+            hasLeft: vm.focusArea == .history,
             focusRefreshToken: vm.focusRefreshToken,
             selectAllToken: vm.searchSelectAllToken,
             pendingRuleInsertKind: $vm.pendingRuleInsertKind,

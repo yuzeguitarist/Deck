@@ -35,32 +35,51 @@ struct PhoneAppSettingsSection: View {
     }
 }
 
-/// A code for the camera of the device that the app is for, as large as the one that pairs two devices.
+/// A code for the camera of the device that the app is for, and its link for one that is not at hand.
 struct PhoneAppCodeView: View {
     let onClose: () -> Void
+    @State private var copies = 0
+    @State private var isCopied = false
 
-    private static let side: CGFloat = 240
-    /// A camera needs a white edge of four modules.
-    private static let edge: CGFloat = 24
-    private static let image = QRCodeViewModel.generateQRCode(from: DeckSupportLinks.phoneAppURL.absoluteString)
+    private static let side: CGFloat = 264
+    private static let image = QRCodeViewModel.generateQRCode(from: DeckSupportLinks.phoneAppURL.absoluteString, hasIcon: true)
 
     var body: some View {
         VStack(spacing: 12) {
-            if let image = Self.image {
-                Image(nsImage: image)
-                    .interpolation(.none)
-                    .resizable()
-                    .padding(Self.edge)
-                    .frame(width: Self.side, height: Self.side)
-                    .background(.white, in: RoundedRectangle(cornerRadius: SettingsMetrics.groupRadius, style: .continuous))
-                    .accessibilityLabel(NSLocalizedString("二维码", comment: "QR code"))
-            }
+            QRCodeTile(image: Self.image, side: Self.side)
 
             Text(NSLocalizedString("使用相机扫描二维码，在 App Store 下载", comment: "Deck for iPhone and iPad: how to get it"))
                 .font(.system(size: SettingsMetrics.subtitleFontSize))
                 .foregroundStyle(SettingsColors.textSecondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(DeckSupportLinks.phoneAppURL.absoluteString, forType: .string)
+                    copies += 1
+                } label: {
+                    Label(
+                        isCopied ? NSLocalizedString("已拷贝", comment: "Copied") : NSLocalizedString("拷贝链接", comment: "Copy a link"),
+                        systemImage: isCopied ? "checkmark" : "link"
+                    )
+                }
+                .buttonStyle(SettingsButtonStyle())
+
+                SettingsMenuTrigger(entries: { SystemSharingService.menuEntries(for: DeckSupportLinks.phoneAppURL) }) { isOpen in
+                    Label(NSLocalizedString("共享", comment: "Share a link"), systemImage: "square.and.arrow.up")
+                        .font(.system(size: SettingsMetrics.titleFontSize, weight: .medium))
+                        .foregroundStyle(SettingsColors.textPrimary)
+                        .padding(.horizontal, 12)
+                        .frame(height: SettingsMetrics.controlHeight)
+                        .background(
+                            isOpen ? SettingsColors.controlPressed : SettingsColors.surfaceVariant,
+                            in: RoundedRectangle(cornerRadius: SettingsMetrics.controlRadius, style: .continuous)
+                        )
+                }
+                .fixedSize()
+            }
 
             HStack(spacing: 8) {
                 Button(NSLocalizedString("在 App Store 中查看", comment: "Deck for iPhone and iPad: button that opens its page")) {
@@ -73,7 +92,14 @@ struct PhoneAppCodeView: View {
                     .keyboardShortcut(.cancelAction)
             }
         }
-        .frame(width: Self.side + 32)
+        .task(id: copies) {
+            guard copies > 0 else { return }
+            isCopied = true
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled { isCopied = false }
+        }
+        .frame(width: Self.side + 48)
         .padding(20)
+        .settingsMenuHost()
     }
 }

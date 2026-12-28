@@ -57,7 +57,7 @@ struct TagChipView: View {
         .modifier(TagScrollEdgeLabelBlur(edges: scrollEdges))
         .background {
             if isSelected && isDragging {
-                TagSelectionCapsule()
+                SelectionCapsule()
             }
         }
         .contentShape(Capsule())

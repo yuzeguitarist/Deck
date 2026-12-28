@@ -471,7 +471,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
                 }
                 self.viewController.releasePanelContentForMemory()
                 ClipItemCardView.clearPanelVisualCaches()
-                PreviewOverlayView.clearPanelVisualCaches()
+                ClipboardImagePreviewCache.removeAll()
                 LinkMetadataService.clearArtworkCachesIfInitialized()
                 self.dataStore.clearTransientVisualCachesForPanelDismiss()
                 PreviewWindowController.releaseResourcesIfInitialized()
@@ -693,6 +693,8 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
                 PreviewWindowController.shared.hide()
             }
             PanelMenu.shared.close()
+            vm.dismissRulePicker()
+            SearchRulePickerPanelController.hideIfInitialized()
             vm.resetTitleEditing()
 
             let pendingRestore = vm.consumePendingRestore(maxAge: 5.0)

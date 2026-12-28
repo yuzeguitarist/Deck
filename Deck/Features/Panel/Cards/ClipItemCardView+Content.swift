@@ -390,24 +390,20 @@ extension ClipItemCardView {
     }
     
     var colorContent: some View {
-        VStack(spacing: Const.space12) {
+        VStack(spacing: Const.space6) {
             if let color = item.colorValue {
-                RoundedRectangle(cornerRadius: Const.smallRadius)
+                RoundedRectangle(cornerRadius: Const.radius - Const.space8, style: .continuous)
                     .fill(Color(nsColor: color))
-                    .frame(width: 80, height: 80)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: Const.smallRadius)
-                            .strokeBorder(.white.opacity(0.2), lineWidth: 1)
-                    }
             }
-            
+
             Text(item.searchText)
                 .font(.system(size: 14 + contentFontIncrease, weight: .medium, design: .monospaced))
                 .foregroundStyle(.primary)
         }
+        .padding(Const.space8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-    
+
     var urlContent: some View {
         VStack(alignment: .leading, spacing: Const.space8) {
             Image(systemName: "globe")

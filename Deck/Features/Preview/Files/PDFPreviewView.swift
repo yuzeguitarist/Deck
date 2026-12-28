@@ -7,9 +7,12 @@ import PDFKit
 struct PDFPreviewView: View {
     let pdfPath: String
     @Binding var scaleMultiplier: CGFloat
-    /// What lies over the lower end of the pages.
+    /// What lies over the ends of the pages.
+    var topInset: CGFloat = 0
     var bottomInset: CGFloat = 0
+    var onLook: (PreviewBarLook) -> Void = { _ in }
 
+    @State private var firstPage: CGImage?
     @State private var pdfDocument: PDFDocument?
     @State private var loadedPDFPath: String?
     @State private var unreadablePath: String?
@@ -21,7 +24,10 @@ struct PDFPreviewView: View {
                     document: document,
                     documentID: pdfPath,
                     scaleMultiplier: $scaleMultiplier,
-                    bottomInset: bottomInset
+                    topInset: topInset,
+                    bottomInset: bottomInset,
+                    firstPage: firstPage,
+                    onLook: onLook
                 )
                 .id(pdfPath)
                 .frame(minWidth: 100, minHeight: 150)
@@ -57,11 +63,13 @@ struct PDFPreviewView: View {
         }
 
         let box = await Task.detached(priority: .userInitiated) {
-            UncheckedSendable(PDFDocument(url: URL(fileURLWithPath: path)))
+            let document = PDFDocument(url: URL(fileURLWithPath: path))
+            return UncheckedSendable((document: document, firstPage: document?.page(at: 0).flatMap(PDFPageLook.picture)))
         }.value
 
         guard !Task.isCancelled, pdfPath == path else { return }
-        if let document = box.value {
+        if let document = box.value.document {
+            firstPage = box.value.firstPage
             pdfDocument = document
             loadedPDFPath = path
         } else {
@@ -78,7 +86,10 @@ struct PDFKitRepresentable: NSViewRepresentable {
     let document: PDFDocument
     let documentID: String
     @Binding var scaleMultiplier: CGFloat
+    var topInset: CGFloat = 0
     var bottomInset: CGFloat = 0
+    var firstPage: CGImage?
+    var onLook: (PreviewBarLook) -> Void = { _ in }
     var onInitialScale: ((CGFloat) -> Void)?
 
     func makeCoordinator() -> Coordinator {
@@ -100,9 +111,9 @@ struct PDFKitRepresentable: NSViewRepresentable {
         if let scrollView = pdfView.documentView?.enclosingScrollView {
             scrollView.scrollerStyle = .overlay
             scrollView.automaticallyAdjustsContentInsets = false
-            scrollView.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: bottomInset, right: 0)
+            scrollView.contentInsets = NSEdgeInsets(top: topInset, left: 0, bottom: bottomInset, right: 0)
             // The bar would be cut off by the corner of the window.
-            scrollView.scrollerInsets = NSEdgeInsets(top: PreviewChromeMetrics.cornerRadius / 2, left: 0, bottom: 0, right: 0)
+            scrollView.scrollerInsets = NSEdgeInsets(top: max(topInset, PreviewChromeMetrics.cornerRadius / 2), left: 0, bottom: 0, right: 0)
         }
         context.coordinator.documentID = documentID
 
@@ -133,6 +144,7 @@ struct PDFKitRepresentable: NSViewRepresentable {
     static func dismantleNSView(_ pdfView: PDFView, coordinator: Coordinator) {
         coordinator.documentID = nil
         coordinator.initialScaleFactor = nil
+        coordinator.look.stop()
         pdfView.document = nil
     }
 
@@ -146,6 +158,7 @@ struct PDFKitRepresentable: NSViewRepresentable {
             let initialScale = pdfView.scaleFactor
             context.coordinator.initialScaleFactor = initialScale
             pdfView.autoScales = false
+            context.coordinator.look.start(pdfView, firstPage: firstPage, onChange: onLook)
             onInitialScale?(initialScale)
         }
     }
@@ -153,6 +166,7 @@ struct PDFKitRepresentable: NSViewRepresentable {
     class Coordinator {
         var documentID: String?
         var initialScaleFactor: CGFloat?
+        let look = PDFPageLook()
     }
 }
 
