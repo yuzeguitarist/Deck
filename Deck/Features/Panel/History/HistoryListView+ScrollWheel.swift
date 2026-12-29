@@ -38,22 +38,22 @@ extension HistoryListView {
             interaction.resetRoutedScroll()
             return event
         }
-        if pagingReadyPublication != dataStore.searchPublicationSerial,
-           event.momentumPhase.isEmpty, event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 {
+        let horizontalDelta = vm.layoutMode == .horizontal ? Self.horizontalScrollDelta(for: event) : nil
+        let hasMotion = horizontalDelta.map { $0 != 0 } ?? (event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0)
+        if pagingReadyPublication != dataStore.searchPublicationSerial, event.momentumPhase.isEmpty, hasMotion {
             allowPagingForCurrentPublication()
         }
 
         // Vertical mode: let the ScrollView handle vertical scrolling naturally; do not intercept.
-        if vm.layoutMode == .vertical {
+        guard let horizontalDelta else {
             interaction.resetRoutedScroll()
-            loadNewerPageIfNeededPreservingVerticalScroll(scrollView: scrollView)
+            loadNewerPageIfNeededPreservingScroll(in: scrollView)
             return event
         }
 
         // 3) Horizontal mode: route the vertical wheel delta to the horizontal axis, but let NSScrollView
         // handle edges and elasticity itself. Do not setBoundsOrigin + clamp manually, or AppKit's
         // horizontalScrollElasticity never takes effect and the edges feel stuck.
-        let horizontalDelta = Self.horizontalScrollDelta(for: event)
         if shouldUseDeterministicNewerPaging(for: horizontalDelta) {
             interaction.resetRoutedScroll()
             scrollHistoryTailWindow(by: horizontalDelta, in: scrollView)
@@ -66,7 +66,7 @@ extension HistoryListView {
     static func horizontalScrollDelta(for event: NSEvent) -> CGFloat {
         HistoryWheelDelta.points(
             x: event.scrollingDeltaX, y: event.scrollingDeltaY,
-            precise: event.hasPreciseScrollingDeltas, inverted: event.isDirectionInvertedFromDevice
+            precise: event.hasPreciseScrollingDeltas
         )
     }
 
@@ -91,7 +91,7 @@ extension HistoryListView {
         clipView.setBoundsOrigin(origin)
         scrollView.reflectScrolledClipView(clipView)
 
-        loadNewerPageIfNeededPreservingHorizontalScroll(scrollView: scrollView)
+        loadNewerPageIfNeededPreservingScroll(in: scrollView)
     }
 
     static func routeHorizontalWheelEvent(
@@ -107,11 +107,18 @@ extension HistoryListView {
         let timestamp = event.timestamp
         let continuesBurst = interaction.lastRoutedScrollTimestamp.map { (0...0.25).contains(timestamp - $0) } ?? false
         let keepRemainder = isPrecise && !startsGesture && continuesBurst
-        if horizontalDelta == 0 || (isPrecise && horizontalDelta == -event.scrollingDeltaX) {
+        // Only a strictly horizontal-dominant gesture is unambiguous to the receiving scroll view.
+        // For equal axes, deliver the chosen X alone so the receiver cannot choose Y instead.
+        let nativeHorizontal = isPrecise && abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
+        if horizontalDelta == 0 || nativeHorizontal {
             if !keepRemainder || endsGesture {
                 interaction.resetRoutedScroll()
             } else if horizontalDelta != 0 {
                 interaction.lastRoutedScrollTimestamp = timestamp
+            }
+            // A filtered delta must not send its original motion to AppKit. Keep phase markers.
+            if horizontalDelta == 0 && (event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0) {
+                return horizontalEvent(from: event, points: 0)
             }
             return event
         }
@@ -125,7 +132,11 @@ extension HistoryListView {
         } else {
             interaction.resetRoutedScroll()
         }
-        guard routedDelta != 0 || !phase.isEmpty || !momentumPhase.isEmpty else { return nil }
+        return horizontalEvent(from: event, points: routedDelta)
+    }
+
+    private static func horizontalEvent(from event: NSEvent, points routedDelta: Int64) -> NSEvent? {
+        guard routedDelta != 0 || !event.phase.isEmpty || !event.momentumPhase.isEmpty else { return nil }
         guard let cgEvent = event.cgEvent?.copy() else { return event }
 
         // Match a native pixel event: the fixed delta is in lines, and the point delta
@@ -154,84 +165,40 @@ extension HistoryListView {
         return clipBounds.origin.x >= -0.5 && clipBounds.origin.x <= maxX + 0.5
     }
 
-    func loadNewerPageIfNeededPreservingHorizontalScroll(scrollView: NSScrollView) {
-        guard dataStore.hasNewerDataBeforeCurrentWindow else { return }
-        guard interaction.previousPageLoadTask == nil else { return }
-        guard let documentView = scrollView.documentView else { return }
-        guard isHorizontalScrollPositionSettled(in: scrollView) else { return }
+    func loadNewerPageIfNeededPreservingScroll(in scrollView: NSScrollView) {
+        guard dataStore.hasNewerDataBeforeCurrentWindow, interaction.previousPageLoadTask == nil,
+              let document = scrollView.documentView else { return }
 
-        let prefetchThreshold = max(vm.horizontalCardSize + Const.cardSpace * 2, 320)
-        let currentOriginX = scrollView.contentView.bounds.origin.x
-        guard currentOriginX <= prefetchThreshold else { return }
+        let layout = vm.layoutMode
+        let horizontal = layout == .horizontal
+        let position = horizontal ? \CGPoint.x : \CGPoint.y
+        let extent = horizontal ? \CGSize.width : \CGSize.height
+        let minimumPrefetch: CGFloat = 320
+        let threshold = horizontal ? max(vm.horizontalCardSize + Const.cardSpace * 2, minimumPrefetch) : minimumPrefetch
+        guard scrollView.contentView.bounds.origin[keyPath: position] <= threshold,
+              !horizontal || isHorizontalScrollPositionSettled(in: scrollView) else { return }
 
-        let oldDocumentWidth = documentView.bounds.width
+        let oldExtent = document.bounds.size[keyPath: extent]
         let searchSerial = dataStore.searchSerial
         interaction.previousPageLoadTask = Task { @MainActor in
             defer { interaction.previousPageLoadTask = nil }
-            let didLoad = await dataStore.loadNewerPageBeforeCurrentWindow()
-            guard didLoad, !Task.isCancelled else { return }
+            guard !Task.isCancelled, await dataStore.loadNewerPageBeforeCurrentWindow() else { return }
 
-            await Task.yield()
-            try? await Task.sleep(nanoseconds: 16_000_000)
+            // Keep motion during the fetch. SwiftUI can move the clip itself during layout,
+            // so derive the target from its pre-layout position and apply the growth once.
+            let oldPosition = scrollView.contentView.bounds.origin[keyPath: position]
+            scrollView.window?.contentView?.layoutSubtreeIfNeeded()
+            guard !Task.isCancelled, dataStore.searchSerial == searchSerial, vm.layoutMode == layout,
+                  interaction.historyScrollView === scrollView, scrollView.documentView === document else { return }
 
-            guard !Task.isCancelled, dataStore.searchSerial == searchSerial,
-                  let activeScrollView = interaction.historyScrollView,
-                  activeScrollView === scrollView,
-                  let activeDocumentView = activeScrollView.documentView else {
-                return
-            }
-
-            let widthDelta = max(0, activeDocumentView.bounds.width - oldDocumentWidth)
-            guard widthDelta > 0 else { return }
-
-            let clipView = activeScrollView.contentView
-            guard isHorizontalScrollPositionSettled(in: activeScrollView) else { return }
-            var adjustedOrigin = clipView.bounds.origin
-            adjustedOrigin.x += widthDelta
-
-            let maxX = max(0, activeDocumentView.bounds.width - clipView.bounds.width)
-            adjustedOrigin.x = min(max(adjustedOrigin.x, 0), maxX)
-            clipView.setBoundsOrigin(adjustedOrigin)
-            activeScrollView.reflectScrolledClipView(clipView)
-        }
-    }
-
-    func loadNewerPageIfNeededPreservingVerticalScroll(scrollView: NSScrollView) {
-        guard dataStore.hasNewerDataBeforeCurrentWindow else { return }
-        guard interaction.previousPageLoadTask == nil else { return }
-        guard let documentView = scrollView.documentView else { return }
-
-        let prefetchThreshold: CGFloat = 320
-        guard scrollView.contentView.bounds.origin.y <= prefetchThreshold else { return }
-
-        let oldDocumentHeight = documentView.bounds.height
-        let searchSerial = dataStore.searchSerial
-        interaction.previousPageLoadTask = Task { @MainActor in
-            defer { interaction.previousPageLoadTask = nil }
-            let didLoad = await dataStore.loadNewerPageBeforeCurrentWindow()
-            guard didLoad, !Task.isCancelled else { return }
-
-            await Task.yield()
-            try? await Task.sleep(nanoseconds: 16_000_000)
-
-            guard !Task.isCancelled, dataStore.searchSerial == searchSerial,
-                  let activeScrollView = interaction.historyScrollView,
-                  activeScrollView === scrollView,
-                  let activeDocumentView = activeScrollView.documentView else {
-                return
-            }
-
-            let heightDelta = max(0, activeDocumentView.bounds.height - oldDocumentHeight)
-            guard heightDelta > 0 else { return }
-
-            let clipView = activeScrollView.contentView
-            var adjustedOrigin = clipView.bounds.origin
-            adjustedOrigin.y += heightDelta
-
-            let maxY = max(0, activeDocumentView.bounds.height - clipView.bounds.height)
-            adjustedOrigin.y = min(max(adjustedOrigin.y, 0), maxY)
-            clipView.setBoundsOrigin(adjustedOrigin)
-            activeScrollView.reflectScrolledClipView(clipView)
+            let newExtent = document.bounds.size[keyPath: extent]
+            guard newExtent > oldExtent, !horizontal || isHorizontalScrollPositionSettled(in: scrollView) else { return }
+            let clipView = scrollView.contentView
+            var origin = clipView.bounds.origin
+            let limit = max(0, newExtent - clipView.bounds.size[keyPath: extent])
+            origin[keyPath: position] = min(max(0, oldPosition + (newExtent - oldExtent)), limit)
+            clipView.setBoundsOrigin(origin)
+            scrollView.reflectScrolledClipView(clipView)
         }
     }
 }
