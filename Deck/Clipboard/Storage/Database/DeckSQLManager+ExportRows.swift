@@ -54,6 +54,7 @@ extension DeckSQLManager {
         beforeTimestamp: Int64? = nil,
         beforeId: Int64? = nil
     ) async throws -> ExportBatch {
+        let read = Diagnostics.begin(.historyExportRead)
         let fetched: [Row]? = await withReadDBAsync { db, table in
             var query = table.select(
                 Col.id,
@@ -84,6 +85,7 @@ extension DeckSQLManager {
             return Array(try db.prepare(query))
         }
         guard let rows = fetched else {
+            read?.finish(.databaseFailed)
             throw ExportReadError.databaseReadFailed
         }
 
@@ -93,9 +95,15 @@ extension DeckSQLManager {
         let key = isEncrypted ? await SecurityService.loadKey() : nil
         var exportRows: [ExportRow] = []
         exportRows.reserveCapacity(rows.count)
-        for row in rows {
-            exportRows.append(try exportRow(from: row, generatedUniqueIds: resolvedGeneratedUniqueIds, key: key))
+        do {
+            for row in rows {
+                exportRows.append(try exportRow(from: row, generatedUniqueIds: resolvedGeneratedUniqueIds, key: key))
+            }
+        } catch {
+            read?.finish(isEncrypted && key == nil ? .keyUnavailable : .unreadable)
+            throw error
         }
+        read?.finish(rows.isEmpty ? .empty : .success)
         return ExportBatch(rows: exportRows, rawRowCount: rows.count)
     }
 

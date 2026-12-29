@@ -4,7 +4,7 @@ import ApplicationServices
 import Foundation
 
 /// Direct paste posts a keyboard shortcut. Access to selected apps can allow AX queries without allowing that shortcut.
-nonisolated enum PastePermission {
+nonisolated enum PastePermission: String, Codable {
     case missing, limited, granted
 
     enum Pane {

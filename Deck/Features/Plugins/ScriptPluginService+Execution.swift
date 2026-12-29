@@ -111,11 +111,14 @@ nonisolated extension ScriptPluginService {
                 error: NSLocalizedString("脚本执行应使用异步 API", comment: "Script execution should use async API")
             )
         }
-        return executeTransformInternal(
+        let execution = Diagnostics.begin(.plugin)
+        let result = executeTransformInternal(
             pluginId: pluginId,
             input: input,
             ephemeralApprovedHash: ephemeralApprovedHash
         )
+        execution?.finish(result.success ? .success : .failed)
+        return result
     }
 
     /// Runs a script transform asynchronously with Swift task cancellation forwarding (CLI-15).
@@ -127,7 +130,8 @@ nonisolated extension ScriptPluginService {
         let executionId = UUID().uuidString
         let executionState = markTaskRunning(executionId)
 
-        return await withTaskCancellationHandler {
+        let execution = Diagnostics.begin(.plugin)
+        let result: ScriptResult = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 executeTransformInternalAsync(
                     pluginId: pluginId,
@@ -143,6 +147,14 @@ nonisolated extension ScriptPluginService {
             executionState.markInterrupted(reason: .cancelled)
             self?.finishTask(executionId)
         }
+        if result.success {
+            execution?.finish()
+        } else if executionState.interruptedByTimeout() {
+            execution?.finish(.timeout)
+        } else {
+            execution?.finish(executionState.isInterrupted() ? .cancelled : .failed)
+        }
+        return result
     }
 
     private func pluginNotFoundResult() -> ScriptResult {

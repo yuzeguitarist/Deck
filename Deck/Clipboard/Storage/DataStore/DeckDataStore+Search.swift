@@ -202,6 +202,14 @@ extension DeckDataStore {
 
             // Check if explicitly using regex syntax (pattern: /regex/)
             let isExplicitRegex = keyword.hasPrefix("/") && keyword.hasSuffix("/") && keyword.count > 2
+            let operation: DiagnosticsReport.Operation = switch isExplicitRegex ? .regex : mode {
+            case .exact: .searchExact
+            case .fuzzy: .searchFuzzy
+            case .mixed: .searchMixed
+            case .regex: .searchRegex
+            case .semantic: .searchSemantic
+            }
+            let search = isKeywordSearch ? Diagnostics.begin(operation) : nil
 
             var results: [ClipboardItem]
             var orderedSearchIDs: [Int64]?
@@ -228,6 +236,7 @@ extension DeckDataStore {
                     guard isPanelActive, self.searchSerial == searchSerial,
                           sqlManager.currentStorageGeneration == storageGeneration,
                           sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return }
+                    search?.finish(.failed)
                     published = true
                     isLoading = false
                     lastSearchContext = nil
@@ -323,6 +332,7 @@ extension DeckDataStore {
             guard isPanelActive, self.searchSerial == searchSerial,
                   sqlManager.currentStorageGeneration == storageGeneration,
                   sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return }
+            search?.finish(finalResults.isEmpty ? .empty : .success)
             published = true
             isLoading = false
             items = finalResults

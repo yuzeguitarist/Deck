@@ -182,6 +182,7 @@ final class UpdateService {
         }
 
         _clearError()
+        let check = Diagnostics.begin(.updateCheck)
         isChecking = true
         defer { isChecking = false }
 
@@ -224,7 +225,9 @@ final class UpdateService {
                         : nil
                 )
             }
+            check?.finish()
         } catch {
+            check?.finish(Task.isCancelled ? .cancelled : .failed)
             _fail(error)
             _setStatus(nil)
         }

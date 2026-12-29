@@ -33,6 +33,8 @@ enum DeckApp {
         let shouldPreloadSQLite = !isRenewalSuccessor
         #endif
         if shouldPreloadSQLite {
+            // Opening an older history can repair it before AppKit finishes launching.
+            if DeckUserDefaults.diagnosticsUploadEnabled { DiagnosticsUploadService.shared.prepareRecorder() }
             DispatchQueue.global(qos: .userInteractive).async {
                 DeckSQLManager.shared.setup()
             }

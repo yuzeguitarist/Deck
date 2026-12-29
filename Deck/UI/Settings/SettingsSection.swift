@@ -6,7 +6,7 @@ import SwiftUI
 /// and an optional accessory (an add button, a count) at the right of the title.
 struct SettingsSection<Content: View, Accessory: View>: View {
     let title: String?
-    let footer: String?
+    let footer: AttributedString?
     let content: Content
     let accessory: Accessory
 
@@ -16,8 +16,17 @@ struct SettingsSection<Content: View, Accessory: View>: View {
         @ViewBuilder content: () -> Content,
         @ViewBuilder accessory: () -> Accessory
     ) {
+        self.init(title, attributedFooter: footer.map { AttributedString($0) }, content: content, accessory: accessory)
+    }
+
+    init(
+        _ title: String?,
+        attributedFooter: AttributedString?,
+        @ViewBuilder content: () -> Content,
+        @ViewBuilder accessory: () -> Accessory
+    ) {
         self.title = title
-        self.footer = footer
+        self.footer = attributedFooter
         self.content = content()
         self.accessory = accessory()
     }
@@ -35,7 +44,7 @@ struct SettingsSection<Content: View, Accessory: View>: View {
                 content
             }
 
-            if let footer, !footer.isEmpty {
+            if let footer, !footer.characters.isEmpty {
                 SettingsFooterText(footer)
                     .padding(.top, SettingsMetrics.footerSpacing)
             }
@@ -78,9 +87,13 @@ struct SettingsSectionTitle<Trailing: View>: View {
 
 /// A note under a section card.
 struct SettingsFooterText: View {
-    let text: String
+    let text: AttributedString
 
     init(_ text: String) {
+        self.text = AttributedString(text)
+    }
+
+    init(_ text: AttributedString) {
         self.text = text
     }
 

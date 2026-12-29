@@ -203,6 +203,7 @@ final class CloudSyncService {
 
     private func open(isAskedFor: Bool = false) async {
         guard isOn, connection == nil else { return }
+        let opening = Diagnostics.begin(.syncOpen)
         do {
             if Self.usesICloud {
                 if isCloudOn { NSApp.registerForRemoteNotifications() } else { NSApp.unregisterForRemoteNotifications() }
@@ -255,7 +256,9 @@ final class CloudSyncService {
             runHistory()
             await loadDevices()
             refresh(isAskedFor: isAskedFor)
+            opening?.finish()
         } catch {
+            opening?.finish(error is KeychainKeyFailure ? .keyUnavailable : .failed)
             await log.error("Sync could not start: \(error)")
             status = .problem(.unavailable)
             guard error is KeychainKeyFailure else { return }

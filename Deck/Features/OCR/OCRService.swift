@@ -127,18 +127,24 @@ final class OCRService: @unchecked Sendable {
     /// before.
     private nonisolated func recognize(_ source: OCRRecognizer.Source, completion: OCRCompletionBox) {
         lock.withLock { activeRecognitions += 1 }
-        let finish: @Sendable (String?) -> Void = { [weak self] result in
+        let recognition = Diagnostics.begin(.textRecognition)
+        let finish: @Sendable (OCRRecognizer.Outcome?) -> Void = { [weak self] outcome in
+            if let outcome {
+                if let problem = outcome.problem { log.warn("OCR: \(problem)") }
+                recognition?.finish(outcome.problem != nil ? .failed : outcome.text == nil ? .empty : .success)
+            } else {
+                recognition?.finish(.workerFailed)
+            }
             if let self {
                 self.lock.withLock { self.activeRecognitions = max(0, self.activeRecognitions - 1) }
             }
-            Self.dispatchCompletion(completion, result: result)
+            Self.dispatchCompletion(completion, result: outcome?.text)
         }
         let settings = OCRRecognizer.Settings.current()
         OCRWorkerConnection.shared.recognize(source, settings: settings) { [weak self] answer in
             switch answer {
             case .recognized(let outcome):
-                if let problem = outcome.problem { log.warn("OCR: \(problem)") }
-                finish(outcome.text)
+                finish(outcome)
             case .failed:
                 log.warn("OCR: the worker crashed on a picture or did not answer in time")
                 finish(nil)
@@ -148,9 +154,7 @@ final class OCRService: @unchecked Sendable {
                     return
                 }
                 self.ocrQueue.async {
-                    let outcome = OCRRecognizer.recognize(source, settings: settings)
-                    if let problem = outcome.problem { log.warn("OCR: \(problem)") }
-                    finish(outcome.text)
+                    finish(OCRRecognizer.recognize(source, settings: settings))
                 }
             }
         }

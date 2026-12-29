@@ -750,6 +750,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     }
     
     private func showPanel(win: NSWindow, animated: Bool, completionHandler: (() -> Void)?) {
+        let presentation = Diagnostics.begin(.panelOpen)
         cancelDeferredCleanup()
         ClipItemThumbnailDecodeGate.shared.reopenPanel()
         CardSurfacePool.shared.reopen()
@@ -800,6 +801,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         isAnimating = true
         viewController.setPresented(true, animated: animated) { [weak self] in
             guard let self = self else { return }
+            presentation?.finish()
             self.isAnimating = false
             self.scheduleDockSuppression(true, delay: self.dockHideDelay)
 

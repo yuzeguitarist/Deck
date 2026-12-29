@@ -3,27 +3,25 @@
 import Foundation
 
 extension DeckUserDefaults {
-    @UserDefault(key: PrefKey.diagnosticsUploadEnabled.rawValue, defaultValue: false)
-    nonisolated(unsafe) static var diagnosticsUploadEnabled: Bool
-
-    static var diagnosticsLastUploadAt: Date? {
-        get {
-            guard let timestamp = storage.object(forKey: PrefKey.diagnosticsLastUploadAt.rawValue) as? Double else {
-                return nil
-            }
-            return Date(timeIntervalSince1970: timestamp)
-        }
+    /// The sharing choice persists independently of the report format and installation identifier.
+    static var diagnosticsUploadEnabled: Bool {
+        get { storage.object(forKey: PrefKey.diagnosticsUploadEnabled.rawValue) as? Bool ?? false }
         set {
-            if let date = newValue {
-                storage.set(date.timeIntervalSince1970, forKey: PrefKey.diagnosticsLastUploadAt.rawValue)
-            } else {
-                storage.removeObject(forKey: PrefKey.diagnosticsLastUploadAt.rawValue)
+            guard newValue != diagnosticsUploadEnabled else { return }
+            // Keep the last identifier available for deletion requests until sharing is enabled again.
+            if newValue {
+                storage.removeObject(forKey: PrefKey.diagnosticsClientId.rawValue)
             }
+            storage.set(newValue, forKey: PrefKey.diagnosticsUploadEnabled.rawValue)
         }
     }
 
-    static var diagnosticsClientId: String {
-        get { storage.string(forKey: PrefKey.diagnosticsClientId.rawValue) ?? "" }
-        set { storage.set(newValue, forKey: PrefKey.diagnosticsClientId.rawValue) }
+    static var diagnosticsClientId: UUID? {
+        guard diagnosticsUploadEnabled else { return nil }
+        let key = PrefKey.diagnosticsClientId.rawValue
+        if let stored = storage.string(forKey: key), let id = UUID(uuidString: stored) { return id }
+        let id = UUID()
+        storage.set(id.uuidString, forKey: key)
+        return id
     }
 }

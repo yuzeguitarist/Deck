@@ -101,6 +101,7 @@ actor HistoryLink {
     func run() async {
         isWanted = true
         guard !isRunning else { return }
+        let sync = Diagnostics.begin(.syncHistory)
         isRunning = true
         defer { isRunning = false }
         while isWanted, !isStopped {
@@ -108,11 +109,13 @@ actor HistoryLink {
             do {
                 isWanted = try await step() || isWanted
             } catch {
+                sync?.finish(error is CancellationError ? .cancelled : .failed)
                 // What was not done is still in the outbox and after the place in the replica.
                 await log.warn("Sync of the history stopped: \(error)")
                 return
             }
         }
+        sync?.finish(isStopped ? .cancelled : .success)
     }
 
     /// Returns whether there is more to do.

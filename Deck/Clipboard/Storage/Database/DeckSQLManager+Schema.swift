@@ -315,8 +315,10 @@ extension DeckSQLManager {
 
     /// - Returns: Whether the main table was created and the `table` reference assigned.
     nonisolated func createTable() -> Bool {
+        let schema = Diagnostics.begin(.historySchema)
+        var marksUpdated = false
         do {
-            return try syncOnDBQueue {
+            let ready = try syncOnDBQueue {
                 guard let db = db else { return false }
                 let tab = Table("ClipboardHistory")
                 if fastVerifyWarmSchema(in: db, tab: tab) {
@@ -351,6 +353,7 @@ extension DeckSQLManager {
                         // Every clip of a protected history is marked. Its search index is made anew below.
                         try Self.dropFTSTriggers(in: db)
                         try db.run("UPDATE ClipboardHistory SET is_encrypted = 1 WHERE is_encrypted = 0")
+                        marksUpdated = db.changes > 0
                     }
                 }
 
@@ -473,7 +476,10 @@ extension DeckSQLManager {
                 log.info("Database table created successfully")
                 return true
             }
+            schema?.finish(ready ? (marksUpdated ? .marksUpdated : .success) : .databaseFailed)
+            return ready
         } catch {
+            schema?.finish(.databaseFailed)
             log.error("DB queue failed during table creation: \(error.localizedDescription)")
             return false
         }

@@ -18,7 +18,12 @@ extension DeckSQLManager {
         beforePublish: (@MainActor (SymmetricKey) async -> Bool)? = nil
     ) async -> Bool {
         guard beginEncryptionMigration() else { return false }
-        defer { encryptionMigrationInProgress = false }
+        let migration = Diagnostics.begin(encrypt ? .historyEncrypt : .historyDecrypt)
+        var encryptionMigrated = false
+        defer {
+            encryptionMigrationInProgress = false
+            migration?.finish(encryptionMigrated ? .success : Task.isCancelled ? .cancelled : .failed)
+        }
         // Drain any writes already enqueued on the writer queue before locking and migrating (S05).
         _ = await withDBAsync { true }
         guard syncOnDBQueue({ db != nil && table != nil }) else {
@@ -35,7 +40,6 @@ extension DeckSQLManager {
             vecReadsSuspendedForEncryption = true
             return previous
         }
-        var encryptionMigrated = false
         defer {
             dbPathLock.withLock {
                 vecReadsSuspendedForEncryption = encryptionMigrated ? encrypt : vecReadsWereSuspended
@@ -538,6 +542,9 @@ extension DeckSQLManager {
         liveBlobs: URL,
         using key: SymmetricKey
     ) throws {
+        let recovery = Diagnostics.begin(.historyRecovery)
+        var outcome = DiagnosticsReport.Outcome.failed
+        defer { recovery?.finish(outcome) }
         let db = try Connection(databaseURL.path)
         guard try db.scalar("PRAGMA journal_mode = DELETE") as? String == "delete" else {
             throw CocoaError(.fileWriteUnknown)
@@ -560,7 +567,9 @@ extension DeckSQLManager {
         while true {
             let rows = Array(try db.prepare(rowQuery.filter(Col.id > lastId).order(Col.id.asc).limit(100)))
             guard let lastRow = rows.last else { break }
+            outcome = .unreadable
             for row in rows { try checkRecoveredRow(row, using: key) }
+            outcome = .failed
             guard let changed = migrateEncryptionBatch(rows, encrypt: true, using: key, db: db) else { throw CocoaError(.fileWriteUnknown) }
             rewrittenPayloads = rewrittenPayloads || !changed.isEmpty
             lastId = try lastRow.get(Col.id)
@@ -588,6 +597,7 @@ extension DeckSQLManager {
         if rewrittenPayloads {
             try db.run("VACUUM")
         }
+        outcome = .success
     }
 
     /// A backup that was sealed with another key, or is damaged, does not take the place of the history.
