@@ -124,27 +124,6 @@ nonisolated extension ScriptPluginService {
     // Network sandbox for scripts: avoid leaking cookies/cache and enforce streaming 2 MiB cap (CLI-05).
     static let maxFetchResponseBytes = 2 * 1024 * 1024
 
-    func reloadNetworkAuthorizationCache() {
-        let hashes = DeckUserDefaults.authorizedNetworkPluginHashes
-        networkAuthCacheLock.lock()
-        authorizedNetworkPluginHashesCache = hashes
-        networkAuthCacheLock.unlock()
-    }
-
-    /// Strict hash-bound network authorization (D03 / CLI-04).
-    /// Returns `false` if the script changed after authorization; never rebinds silently.
-    func isNetworkAuthorized(pluginId: String, scriptHash: String?, ephemeralApprovedHash: String? = nil) -> Bool {
-        networkAuthCacheLock.lock()
-        let hashes = authorizedNetworkPluginHashesCache
-        networkAuthCacheLock.unlock()
-        return PluginPermissionPolicy.isNetworkAllowed(
-            pluginId: pluginId,
-            scriptHash: scriptHash,
-            authorizedHashes: hashes,
-            ephemeralApprovedHash: ephemeralApprovedHash
-        )
-    }
-
     func performSandboxedPluginFetch(
         urlString: String,
         method: String?,
@@ -206,24 +185,5 @@ nonisolated extension ScriptPluginService {
             log.error("[JS \(pluginId)] Fetch failed: \(error)")
         }
         return result
-    }
-
-    // MARK: - Network Permission Management
-
-    func authorizeNetworkPermission(for pluginId: String) {
-        let scriptHash: String? = {
-            pluginsLock.lock()
-            defer { pluginsLock.unlock() }
-            return pluginsById[pluginId]?.scriptHash
-        }()
-        DeckUserDefaults.authorizeNetworkPlugin(pluginId: pluginId, scriptHash: scriptHash)
-        reloadNetworkAuthorizationCache()
-        log.info("Authorized network permission for plugin: \(pluginId)")
-    }
-
-    func revokeNetworkPermission(for pluginId: String) {
-        DeckUserDefaults.revokeNetworkPlugin(pluginId: pluginId)
-        reloadNetworkAuthorizationCache()
-        log.info("Revoked network permission for plugin: \(pluginId)")
     }
 }

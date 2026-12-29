@@ -1,38 +1,37 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
+import Foundation
+
 // MARK: - Script Plugin Model
 
-nonisolated struct ScriptPlugin: Identifiable, Codable, Sendable {
+nonisolated struct ScriptPlugin: Identifiable, Sendable {
+    enum Permission: CaseIterable, Sendable {
+        case network, clipboardWrite
+    }
+
     let id: String
     let name: String
     let description: String?
     let author: String?
     let version: String?
     let scriptPath: String
+    let script: String
     let scriptHash: String?
     let icon: String?
-    let requiresNetwork: Bool
+    let permissions: Set<Permission>
 
-    init(
-        id: String,
-        name: String,
-        description: String?,
-        author: String?,
-        version: String?,
-        scriptPath: String,
-        scriptHash: String? = nil,
-        icon: String?,
-        requiresNetwork: Bool
-    ) {
+    init(id: String, manifest: ScriptManifest, scriptPath: String, script: String) {
         self.id = id
-        self.name = name
-        self.description = description
-        self.author = author
-        self.version = version
+        name = manifest.name
+        description = manifest.description
+        author = manifest.author
+        version = manifest.version
+        icon = manifest.icon
+        permissions = manifest.permissions?.requested ?? []
         self.scriptPath = scriptPath
-        self.scriptHash = scriptHash
-        self.icon = icon
-        self.requiresNetwork = requiresNetwork
+        // The grant and the runner always see the same immutable script, including during reloads.
+        self.script = script
+        scriptHash = permissions.isEmpty ? nil : Data(script.utf8).sha256Hex
     }
 
     var displayName: String {
@@ -43,21 +42,22 @@ nonisolated struct ScriptPlugin: Identifiable, Codable, Sendable {
         icon ?? "scroll"
     }
 
-    var isNetworkAuthorized: Bool {
-        guard requiresNetwork else { return false }
-        return DeckUserDefaults.isNetworkPluginAuthorized(pluginId: id, scriptHash: scriptHash)
+    var requiresNetwork: Bool { permissions.contains(.network) }
+    var isNetworkAuthorized: Bool { isAuthorized(.network) }
+
+    var clipboardWriteStatus: String? {
+        guard permissions.contains(.clipboardWrite) else { return nil }
+        return isAuthorized(.clipboardWrite)
+            ? NSLocalizedString("已允许写入剪贴板", comment: "Script plugins: clipboard write authorized")
+            : NSLocalizedString("未允许写入剪贴板", comment: "Script plugins: clipboard write not authorized")
     }
 
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-        case description
-        case author
-        case version
-        case scriptPath
-        case scriptHash
-        case icon
-        case requiresNetwork
+    func isAuthorized(_ permission: Permission) -> Bool {
+        permissions.contains(permission) && PluginPermissionPolicy.isPersistedHashAuthorized(
+            pluginId: id,
+            scriptHash: scriptHash,
+            authorizedHashes: ScriptPluginService.shared.authorizedHashes(for: permission)
+        )
     }
 }
 
@@ -73,6 +73,14 @@ nonisolated struct ScriptManifest: Codable, Sendable {
 
     struct ScriptPermissions: Codable, Sendable {
         let network: Bool?
+        let clipboardWrite: Bool?
+
+        var requested: Set<ScriptPlugin.Permission> {
+            var permissions: Set<ScriptPlugin.Permission> = []
+            if network == true { permissions.insert(.network) }
+            if clipboardWrite == true { permissions.insert(.clipboardWrite) }
+            return permissions
+        }
     }
 }
 
@@ -82,4 +90,14 @@ struct ScriptResult: Sendable {
     let success: Bool
     let output: String?
     let error: String?
+    var clipboardWrite: (pluginId: String, scriptHash: String, text: String)?
+
+    /// Permissions can be revoked while the plugin is running.
+    var authorizedClipboardText: String? {
+        guard let clipboardWrite,
+              let plugin = ScriptPluginService.shared.plugin(by: clipboardWrite.pluginId),
+              plugin.scriptHash == clipboardWrite.scriptHash,
+              plugin.isAuthorized(.clipboardWrite) else { return nil }
+        return clipboardWrite.text
+    }
 }

@@ -33,7 +33,7 @@ extension AIToolService {
 
     func risk(of rule: SmartRule) -> AIToolRisk {
         let preview = smartRuleService.makeApprovalPreview(for: rule)
-        if preview.containsAIAutomation || preview.containsNetworkPlugin { return .destroys }
+        if !preview.warnings.isEmpty { return .destroys }
         let losesClips = rule.actions.contains { action in
             switch action {
             case .autoDelete, .ignore: return true

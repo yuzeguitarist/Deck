@@ -13,10 +13,10 @@ nonisolated final class ScriptPluginService: @unchecked Sendable {
     var plugins: [ScriptPlugin] = []
     let pluginsLock = NSLock()
     var pluginsById: [String: ScriptPlugin] = [:]
-    let scriptCacheLock = NSLock()
-    var scriptContentCache: [String: String] = [:]
-    let networkAuthCacheLock = NSLock()
-    var authorizedNetworkPluginHashesCache: [String: String] = [:]
+    private let permissionLock = NSLock()
+    private var grants = Dictionary(uniqueKeysWithValues: ScriptPlugin.Permission.allCases.map {
+        ($0, DeckUserDefaults.pluginGrants(for: $0))
+    })
     let maxManifestBytes = 64 * 1024
     let maxScriptBytes = 1 * 1024 * 1024
     let reloadQueue = DispatchQueue(label: "deck.script.reload", qos: .utility)
@@ -152,8 +152,33 @@ nonisolated final class ScriptPluginService: @unchecked Sendable {
     private init() {
         ensureScriptsDirectory()
         startWatchingScriptsDirectory()
-        reloadNetworkAuthorizationCache()
         loadPlugins()
+    }
+
+    func authorizedHashes(for permission: ScriptPlugin.Permission) -> [String: String] {
+        permissionLock.withLock { grants[permission] ?? [:] }
+    }
+
+    /// Bind the grant to the script shown in Settings, even if a reload races the click.
+    func setPermission(_ permission: ScriptPlugin.Permission, for plugin: ScriptPlugin, allowed: Bool) {
+        guard plugin.permissions.contains(permission) else { return }
+        setGrant(permission, pluginId: plugin.id, hash: allowed ? plugin.scriptHash : nil)
+    }
+
+    func revokePermissions(for pluginId: String) {
+        for permission in ScriptPlugin.Permission.allCases {
+            setGrant(permission, pluginId: pluginId, hash: nil)
+        }
+    }
+
+    private func setGrant(_ permission: ScriptPlugin.Permission, pluginId: String, hash: String?) {
+        permissionLock.withLock {
+            var hashes = grants[permission] ?? [:]
+            guard hashes[pluginId] != hash else { return }
+            hashes[pluginId] = hash
+            DeckUserDefaults.savePluginGrants(hashes, for: permission)
+            grants[permission] = hashes
+        }
     }
 
     /// Lightweight snapshot for high-frequency menus. This avoids making every

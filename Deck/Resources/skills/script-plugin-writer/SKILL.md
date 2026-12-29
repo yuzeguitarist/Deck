@@ -62,6 +62,7 @@ function transform(input) {
 
 - `Deck.detectURLs(text)`: Extracts URLs and returns newline-joined text
 - `Deck.detectEmails(text)`: Extracts emails and returns newline-joined text
+- `Deck.writeClipboard(text)` requests a plain text clipboard write in a Smart Rule and returns the same string. Use `return Deck.writeClipboard(result)` only when the user wants to paste the result directly.
 - `btoa(text)` / `atob(text)`: Base64 encode/decode
 - `console.log/warn/error(...)`: Logging
 - `fetch(url, options)`: Network requests (available only after declaring and authorizing network permission)
@@ -82,6 +83,8 @@ If a plugin directory with the same name exists, remind the user to choose overw
 
 4. Local file access is not available  
 Script plugins do not provide local filesystem read/write APIs, and they cannot execute system commands.
+
+5. Clipboard writes require `permissions.clipboardWrite: true` in the manifest and **Allow Clipboard Writes** in **Settings › Script Plugins** for the current script. Only a successful Smart Rule on the current copy can apply the request. The script must still return a string.
 
 ## Quality Checklist
 

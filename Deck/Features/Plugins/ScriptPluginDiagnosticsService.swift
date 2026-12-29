@@ -4,16 +4,6 @@
 import Darwin
 import Foundation
 
-private struct ScriptPluginDiagnosticsManifest: Decodable {
-    let name: String
-    let main: String
-    let permissions: Permissions?
-
-    struct Permissions: Decodable {
-        let network: Bool?
-    }
-}
-
 private struct SandboxedDiagnoseRequest: Encodable {
     let mode: String
     let script: String
@@ -149,9 +139,9 @@ final class ScriptPluginDiagnosticsService {
             return makeReport(from: diagnostics)
         }
 
-        let manifest: ScriptPluginDiagnosticsManifest
+        let manifest: ScriptManifest
         do {
-            manifest = try JSONDecoder().decode(ScriptPluginDiagnosticsManifest.self, from: manifestData)
+            manifest = try JSONDecoder().decode(ScriptManifest.self, from: manifestData)
         } catch {
             diagnostics.append(
                 makeDiagnostic(
