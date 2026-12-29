@@ -169,9 +169,7 @@ final class AIPluginGeneratorService {
             }
         }
 
-        // Unconditionally revoke any prior network grant on install/overwrite so modified code
-        // requires fresh explicit authorization (D03 / CLI-04).
-        ScriptPluginService.shared.revokeNetworkPermission(for: draft.pluginId)
+        ScriptPluginService.shared.revokePermissions(for: draft.pluginId)
         ScriptPluginService.shared.reloadPlugins()
 
         return AIPluginInstallResult(
@@ -391,10 +389,7 @@ final class AIPluginGeneratorService {
             throw AIPluginGeneratorError.failedToDeletePlugin(pluginDirectory.path)
         }
 
-        ScriptPluginService.shared.revokeNetworkPermission(for: draft.pluginId)
-        // Unconditionally revoke any prior network grant on install/overwrite so modified code
-        // requires fresh explicit authorization (D03 / CLI-04).
-        ScriptPluginService.shared.revokeNetworkPermission(for: draft.pluginId)
+        ScriptPluginService.shared.revokePermissions(for: draft.pluginId)
         ScriptPluginService.shared.reloadPlugins()
 
         return AIPluginDeleteResult(

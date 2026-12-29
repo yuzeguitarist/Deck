@@ -1,6 +1,5 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
-import CryptoKit
 import Darwin
 import Foundation
 
@@ -16,6 +15,7 @@ private nonisolated struct PluginRunnerMessage: Decodable {
     let done: Bool?
     let success: Bool?
     let output: String?
+    let clipboardText: String?
     let error: String?
     let logs: [String]?
     let fetch: Int?
@@ -157,12 +157,6 @@ nonisolated extension ScriptPluginService {
         return result
     }
 
-    private func pluginForExecution(pluginId: String) -> ScriptPlugin? {
-        pluginsLock.lock()
-        defer { pluginsLock.unlock() }
-        return pluginsById[pluginId]
-    }
-
     private func pluginNotFoundResult() -> ScriptResult {
         ScriptResult(
             success: false,
@@ -194,7 +188,8 @@ nonisolated extension ScriptPluginService {
     }
 
     private func validateScriptOutput(_ result: ScriptResult) -> ScriptResult {
-        if let output = result.output, output.count > Const.scriptMaxOutputLength {
+        if (result.output?.count ?? 0) > Const.scriptMaxOutputLength
+            || (result.clipboardWrite?.text.count ?? 0) > Const.scriptMaxOutputLength {
             return outputTooLongResult()
         }
         return result
@@ -232,7 +227,7 @@ nonisolated extension ScriptPluginService {
         input: String,
         ephemeralApprovedHash: String?
     ) -> ScriptResult {
-        guard let plugin = pluginForExecution(pluginId: pluginId) else {
+        guard let plugin = plugin(by: pluginId) else {
             return pluginNotFoundResult()
         }
 
@@ -264,7 +259,7 @@ nonisolated extension ScriptPluginService {
         ephemeralApprovedHash: String?,
         completion: @escaping @Sendable (ScriptResult) -> Void
     ) {
-        guard let plugin = pluginForExecution(pluginId: pluginId) else {
+        guard let plugin = plugin(by: pluginId) else {
             finishTask(executionId)
             completion(pluginNotFoundResult())
             return
@@ -341,23 +336,14 @@ nonisolated extension ScriptPluginService {
                 error: NSLocalizedString("插件沙箱运行器不可用，已拒绝执行该插件。", comment: "Sandboxed plugin runner unavailable")
             )
         }
-        guard let scriptContent = scriptContentForExecution(plugin) else {
-            return ScriptResult(
-                success: false,
-                output: nil,
-                error: NSLocalizedString("无法读取脚本内容", comment: "Cannot read script content")
-            )
-        }
 
-        // Hash the exact script bytes being handed to DeckPluginRunner to prevent TOCTOU (D03 / CLI-04).
-        let executedHash = SHA256.hash(data: Data(scriptContent.utf8))
-            .map { String(format: "%02x", $0) }
-            .joined()
-        let allowFetch = plugin.requiresNetwork && isNetworkAuthorized(
+        let allowFetch = plugin.requiresNetwork && PluginPermissionPolicy.isNetworkAllowed(
             pluginId: plugin.id,
-            scriptHash: executedHash,
+            scriptHash: plugin.scriptHash,
+            authorizedHashes: authorizedHashes(for: .network),
             ephemeralApprovedHash: ephemeralApprovedHash
         )
+        let clipboardWriteHash = plugin.isAuthorized(.clipboardWrite) ? plugin.scriptHash : nil
 
         let process = Process()
         process.executableURL = runnerURL
@@ -405,7 +391,7 @@ nonisolated extension ScriptPluginService {
         }
 
         let request = PluginRunnerRequest(
-            script: scriptContent,
+            script: plugin.script,
             input: input,
             allowFetch: allowFetch,
             timeout: max(0.5, timeout),
@@ -466,7 +452,11 @@ nonisolated extension ScriptPluginService {
                     }
                 }
                 let localizedError = msg.error.map { NSLocalizedString($0, comment: "Script runner error") }
-                return ScriptResult(success: msg.success ?? false, output: msg.output, error: localizedError)
+                var result = ScriptResult(success: msg.success ?? false, output: msg.output, error: localizedError)
+                if let clipboardWriteHash, result.success, let text = msg.clipboardText {
+                    result.clipboardWrite = (plugin.id, clipboardWriteHash, text)
+                }
+                return result
             }
         }
 
@@ -512,20 +502,5 @@ nonisolated extension ScriptPluginService {
         }
         #endif
         return nil
-    }
-
-    private func scriptContentForExecution(_ plugin: ScriptPlugin) -> String? {
-        scriptCacheLock.lock()
-        let cachedScript = scriptContentCache[plugin.id]
-        scriptCacheLock.unlock()
-        if let cachedScript {
-            return cachedScript
-        }
-
-        guard let loaded = readScriptContentFromDisk(for: plugin) else { return nil }
-        scriptCacheLock.lock()
-        scriptContentCache[plugin.id] = loaded
-        scriptCacheLock.unlock()
-        return loaded
     }
 }

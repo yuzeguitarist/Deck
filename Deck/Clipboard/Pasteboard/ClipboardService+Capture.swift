@@ -480,6 +480,16 @@ extension ClipboardService {
             workingItem.sourceAnchor = anchor
         }
 
+        // Only the text of a single, public copy made on this Mac may be replaced by a rule.
+        var writeClipboard: ((String) -> Void)?
+        if workingItem.pasteboardType == .string, snapshot.items.count == 1, let original = snapshot.firstItem,
+           !isRemoteGeneration, !hasSensitiveMarker, !pasteboardHasPrivacyMarker(in: pasteboardTypes) {
+            writeClipboard = { [revision = snapshot.changeCount] text in
+                guard captureStillActive(), self.universalClipboardFetch?.state != .underWay else { return }
+                self.writeRuleText(text, replacing: original, at: revision)
+            }
+        }
+
         let shouldAttemptStegoDecode: Bool = {
             switch workingItem.itemType {
             case .image:
@@ -509,6 +519,8 @@ extension ClipboardService {
 
             if let decodedText = await decodeTask.value {
                 await log.debug("Detected stego payload, decoded text item")
+                // A private message never inherits permission to replace its public carrier.
+                writeClipboard = nil
                 workingItem = makePlainTextItem(from: workingItem, newText: decodedText)
             }
         }
@@ -543,9 +555,27 @@ extension ClipboardService {
         }
 
         capture?.finish()
-        dataStore.addParsedItemWithRules(workingItem)
+        dataStore.addParsedItemWithRules(workingItem, writeClipboard: writeClipboard)
         acknowledgeCapture()
         adjustPollInterval(success: true)
+    }
+
+    @MainActor
+    private func writeRuleText(_ text: String, replacing original: ClipboardItem.PasteboardSnapshot.Item, at revision: Int) {
+        let replacement = NSPasteboardItem()
+        guard replacement.setString(text, forType: .string),
+              let backup = NSPasteboardItem(capturedTypes: original.types, dataByType: original.dataByType,
+                                           stringByType: original.stringByType) else { return }
+        // A successful restore is also our write and must not run the script a second time.
+        for item in [replacement, backup] {
+            guard item.setData(Data([1]), forType: deckPasteboardType) else { return }
+        }
+        guard let written = pasteboard.replaceItem(ifUnchangedSince: revision, with: replacement, backup: backup) else { return }
+        changeCount = written
+        lastPastedItem = nil
+        lastPastedAsText = false
+        lastPastedChangeCount = written
+        onGenerationAcknowledged?(written)
     }
 
     private nonisolated static func estimatedRawSnapshotBytes(_ snapshot: ClipboardItem.PasteboardSnapshot) -> Int {

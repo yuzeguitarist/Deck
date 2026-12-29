@@ -5794,6 +5794,53 @@
         }
       }
     },
+    "7. 想直接粘贴智能规则的处理结果，请将 permissions.clipboardWrite 设为 true，按下例修改 transform 并保存。再到「已安装插件」勾选「允许写入剪贴板」。每次修改脚本后都要重新授权。" : {
+      "comment" : "Script plugin guide: enable clipboard writes in Smart Rules",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "7. Um das Ergebnis einer Smart-Regel direkt einzufügen, setze permissions.clipboardWrite auf true, ändere transform wie unten gezeigt und speichere die Änderungen. Wähle dann unter „Installierte Plug-ins“ die Option „Schreiben in die Zwischenablage erlauben“. Erteile die Berechtigung nach jeder Skriptänderung erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "7. To paste a Smart Rule’s result directly, set permissions.clipboardWrite to true, update transform as shown below and save your changes. Then select “Allow Clipboard Writes” under Installed Plugins. Grant permission again after each script change."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "7. Pour coller directement le résultat d’une règle intelligente, définissez permissions.clipboardWrite sur true, modifiez transform comme ci-dessous et enregistrez les modifications. Cochez ensuite « Autoriser l’écriture dans le presse-papiers » dans « Plug-ins installés ». Renouvelez cette autorisation après chaque modification du script."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "7. スマートルールの結果を直接ペーストするには、permissions.clipboardWrite を true に設定し、次の例に従って transform を変更して保存します。その後、「インストール済みプラグイン」で「クリップボードへの書き込みを許可」を選択します。スクリプトを変更するたびに、再度許可してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "7. 스마트 규칙의 결과를 바로 붙여넣으려면 permissions.clipboardWrite를 true로 설정하고 아래 예시처럼 transform을 수정한 후 저장하세요. 그런 다음 설치된 플러그인에서 ‘클립보드에 쓰기 허용’을 선택하세요. 스크립트를 수정할 때마다 다시 허용해야 합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "7. 想直接粘贴智能规则的处理结果，请将 permissions.clipboardWrite 设为 true，按下例修改 transform 并保存。再到「已安装插件」勾选「允许写入剪贴板」。每次修改脚本后都要重新授权。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "7. 若要直接貼上智慧型規則的處理結果，請將 permissions.clipboardWrite 設為 true，依下例修改 transform 並儲存。再到「已安裝外掛」勾選「允許寫入剪貼簿」。每次修改腳本後都要重新授權。"
+          }
+        }
+      }
+    },
     "7 Days" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -27034,6 +27081,100 @@
         }
       }
     },
+    "允许写入剪贴板" : {
+      "comment" : "Script plugins: allow clipboard writes",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schreiben in die Zwischenablage erlauben"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow Clipboard Writes"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autoriser l’écriture dans le presse-papiers"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クリップボードへの書き込みを許可"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "클립보드에 쓰기 허용"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许写入剪贴板"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許寫入剪貼簿"
+          }
+        }
+      }
+    },
+    "允许后，规则匹配时插件可以替换你刚复制的文字。你可以在「脚本插件」设置中更改权限。" : {
+      "comment" : "Smart rule approval: clipboard write permission",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mit deiner Erlaubnis kann dieses Plug-in den gerade kopierten Text ersetzen, wenn die Regel zutrifft. Du kannst die Berechtigung unter „Skript-Plug-ins“ ändern."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "With your permission, this plugin can replace the text you just copied when the rule matches. You can change this permission in Script Plugins settings."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avec votre accord, ce plug-in peut remplacer le texte que vous venez de copier lorsque la règle s’applique. Vous pouvez modifier cette autorisation dans les réglages « Plug-ins de script »."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "許可すると、ルールに一致したときに、コピーしたばかりのテキストをこのプラグインが置き換えられます。権限は「スクリプトプラグイン」設定で変更できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "허용하면 규칙에 일치할 때 이 플러그인이 방금 복사한 텍스트를 바꿀 수 있습니다. 스크립트 플러그인 설정에서 권한을 변경할 수 있습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许后，规则匹配时插件可以替换你刚复制的文字。你可以在「脚本插件」设置中更改权限。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許後，規則符合時外掛可以取代你剛複製的文字。你可以在「腳本外掛」設定中更改權限。"
+          }
+        }
+      }
+    },
     "允许在屏幕共享中显示" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -41986,6 +42127,53 @@
         }
       }
     },
+    "已允许写入剪贴板" : {
+      "comment" : "Script plugins: clipboard write authorized",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schreiben in die Zwischenablage erlaubt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clipboard writes allowed"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Écriture dans le presse-papiers autorisée"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クリップボードへの書き込みを許可済み"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "클립보드에 쓰기 허용됨"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已允许写入剪贴板"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已允許寫入剪貼簿"
+          }
+        }
+      }
+    },
     "已允许访问网络" : {
       "comment" : "Network access authorized",
       "localizations" : {
@@ -55796,53 +55984,6 @@
         }
       }
     },
-    "无法读取脚本内容" : {
-      "comment" : "Cannot read script content",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Skriptinhalt konnte nicht gelesen werden"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Unable to read script content"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Impossible de lire le contenu du script"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "スクリプトの内容を読み取れません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "스크립트 내용을 읽을 수 없습니다"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法读取脚本内容"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "無法讀取指令碼內容"
-          }
-        }
-      }
-    },
     "无法读取规则文件：%@" : {
       "comment" : "Smart rule file could not be read",
       "localizations" : {
@@ -59132,6 +59273,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "服務設定"
+          }
+        }
+      }
+    },
+    "未允许写入剪贴板" : {
+      "comment" : "Script plugins: clipboard write not authorized",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schreiben in die Zwischenablage deaktiviert"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clipboard writes disabled"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Écriture dans le presse-papiers désactivée"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クリップボードへの書き込みは未許可"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "클립보드에 쓰기 허용 안 됨"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未允许写入剪贴板"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未允許寫入剪貼簿"
           }
         }
       }

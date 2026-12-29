@@ -116,6 +116,10 @@ extension MemOptBenchmark {
         }
         print("MEMOPT_PASTEBOARD_FALLBACK_OK")
         try checkNativeDragExports(text: text, png: png, file: file)
+        service.stopListening()
+        try await checkScriptClipboard(manager: manager, service: service) { output in
+            try await waitFor("Smart Rule output") { $0.searchText == output }
+        }
     }
 
     /// Copies follow each other faster than the watchdog looks, so only the events of pboard can report them all.

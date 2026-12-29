@@ -4,6 +4,23 @@ import AppKit
 import ImageIO
 import UniformTypeIdentifiers
 
+extension NSPasteboardItem {
+    /// The advertised types give the order. Rebuild only the formats captured without asking their owner again.
+    convenience init?(capturedTypes: [String], dataByType: [String: Data], stringByType: [String: String]) {
+        self.init()
+        let order = capturedTypes.isEmpty ? Set(dataByType.keys).union(stringByType.keys).sorted() : capturedTypes
+        for raw in order {
+            let type = NSPasteboard.PasteboardType(raw)
+            if let data = dataByType[raw] {
+                setData(data, forType: type)
+            } else if let string = stringByType[raw] {
+                setString(string, forType: type)
+            }
+        }
+        guard !types.isEmpty else { return nil }
+    }
+}
+
 extension ClipboardService {
     private static func isBinaryPasteboardType(_ type: NSPasteboard.PasteboardType) -> Bool {
         if type.isImage() || type == .pdf || type == .rtf || type == .rtfd || type == .flatRTFD || type == .deckUnsupported {
@@ -329,28 +346,8 @@ extension ClipboardService {
     func restoreUnsupportedPasteboard(from data: Data, beforeWrite: () -> Void) -> Bool {
         guard let payload = UnsupportedPasteboardPayload.decode(from: data) else { return false }
 
-        let restoredItems = payload.items.compactMap { payloadItem -> NSPasteboardItem? in
-            let pasteboardItem = NSPasteboardItem()
-            let typeOrder: [String]
-            if payloadItem.types.isEmpty {
-                typeOrder = Array(Set(payloadItem.dataByType.keys).union(payloadItem.stringByType.keys)).sorted()
-            } else {
-                typeOrder = payloadItem.types
-            }
-
-            var didSet = false
-            for type in typeOrder {
-                let pasteboardType = NSPasteboard.PasteboardType(type)
-                if let data = payloadItem.dataByType[type] {
-                    didSet = pasteboardItem.setData(data, forType: pasteboardType) || didSet
-                    continue
-                }
-                if let string = payloadItem.stringByType[type] {
-                    didSet = pasteboardItem.setString(string, forType: pasteboardType) || didSet
-                }
-            }
-
-            return didSet ? pasteboardItem : nil
+        let restoredItems = payload.items.compactMap {
+            NSPasteboardItem(capturedTypes: $0.types, dataByType: $0.dataByType, stringByType: $0.stringByType)
         }
 
         guard !restoredItems.isEmpty else { return false }

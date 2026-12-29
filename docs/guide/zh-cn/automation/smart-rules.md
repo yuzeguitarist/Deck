@@ -122,6 +122,7 @@ Deck 会监视这个文件夹，新增或修改插件后无需重启。
 | `main` | 脚本文件，必须在插件文件夹内。 |
 | `icon` | SF Symbols 图标名称。 |
 | `permissions.network` | 插件需要发起网络请求时设为 `true`，默认为 `false`。 |
+| `permissions.clipboardWrite` | 插件需要在智能规则中写入系统剪贴板时设为 `true`，默认为 `false`。 |
 
 ### index.js
 
@@ -143,6 +144,7 @@ function transform(input) {
 |---|---|
 | `Deck.detectURLs(text)` | 返回文本中的链接，每行一个。 |
 | `Deck.detectEmails(text)` | 返回文本中的邮箱地址，每行一个。 |
+| `Deck.writeClipboard(text)` | 请求把字符串写入系统剪贴板，并原样返回这个字符串。需要单独授权。 |
 | `Deck.shouldStop()`、`Deck.checkInterrupt()` | 返回 Deck 是否要求脚本停止，长循环里要检查它们。 |
 | `btoa(text)`、`atob(text)` | Base64 编码和解码。 |
 | `console.log`、`console.warn`、`console.error` | 输出日志。 |
@@ -162,6 +164,24 @@ function transform(input) {
   return "status: " + response.status + "\n" + response.text();
 }
 ```
+
+### 直接粘贴智能规则的处理结果
+
+默认情况下，`transform` 的返回值只保存到 Deck 历史。要让 ⌘V 也粘贴处理后的文字，以去掉首尾空白为例，可以这样写。
+
+```js
+function transform(input) {
+  return Deck.writeClipboard(input.trim());
+}
+```
+
+1. 在 `manifest.json` 的 `permissions` 中加上 `"clipboardWrite": true`。
+2. 打开 **设置 › 脚本插件**，在 **已安装插件** 中点该插件旁的更多按钮，勾选 **允许写入剪贴板**。脚本改动后需要重新授权。
+3. 把插件设为智能规则的 **脚本插件** 动作。复制一段符合条件的文字，等脚本完成后就可以直接粘贴。
+
+历史保存 `transform` 返回的字符串，剪贴板写入最后一次传给 `Deck.writeClipboard` 的纯文本。只有智能规则处理你刚在这台 Mac 上复制的单条文本时，才能写回剪贴板。
+
+脚本失败、超时、未获授权，或你在等待期间又复制了其他内容，Deck 都会跳过这次写入。规则也不会替换敏感内容或从其他设备复制的内容。即使 Deck 解出了隐藏消息，规则也不能用明文替换剪贴板中的原始文字或图片。
 
 ### 网络权限
 
