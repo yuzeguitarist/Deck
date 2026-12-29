@@ -68,6 +68,15 @@ extension MemOptBenchmark {
         }
         guard report.issues.contains(where: { $0.code == -42 && $0.count == 2 }) else { throw BenchError("warnings lost") }
         try JSONEncoder.pretty.encode(report).write(to: folder.appending(path: "report.json"))
+        // A readable database file can outlive a failed schema setup.
+        let manager = DeckSQLManager.shared
+        manager.syncOnDBQueue { manager.table = nil }
+        guard await manager.insert(item: item) == -1, manager.reinitialize(),
+              let failed = await recorder.preview(),
+              let record = try JSONDecoder().decode([DiagnosticsReport].self, from: Data(failed.utf8)).last,
+              record.metrics.contains(where: { $0.operation == .historyWrite && $0.outcome == .databaseFailed }) else {
+            throw BenchError("a missing table did not count as a failed write")
+        }
         try await checkHistoryAccessReport(recorder, folder: folder)
         DiagnosticsUploadService.shared.setEnabled(false)
         guard Diagnostics.current == nil, !FileManager.default.fileExists(atPath: file.path),

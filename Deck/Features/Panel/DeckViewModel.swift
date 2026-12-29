@@ -681,6 +681,7 @@ final class DeckViewModel {
         guard permission == .granted, groups.count > 1 else {
             // With limited access we cannot send separate pastes, and a combined write would drop private formats.
             if permission == .limited, items.contains(where: \.isUnsupported) {
+                Diagnostics.begin(.pasteTarget)?.finish(.permissionDenied)
                 NSSound.beep()
                 return
             }

@@ -1,11 +1,21 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { validIdentifier, validReport } from "./report.ts";
 
 // Make a diff between two summaries independent of upload order and JSON encoder key order.
 const compare = new Intl.Collator("en", { numeric: true }).compare;
+
+// A live preview keeps the same id as its counters grow. Compare content without retaining every report.
+function fingerprint(report) {
+  const json = JSON.stringify(report, (_, value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
+  });
+  return createHash("sha256").update(json).digest("base64");
+}
 
 function orderedCounts(counts) {
   return Object.fromEntries(Object.entries(counts).sort(([a], [b]) => compare(a, b)));
@@ -91,15 +101,19 @@ export async function summarize(reports, { byDay = false, bySystem = false, byAc
     throw new Error("Set DECK_DIAGNOSTICS_CLIENT_ID to the installation identifier provided for support");
   }
   const selected = clientId?.toLowerCase();
-  const seen = new Set();
+  const seen = new Map();
   const groups = new Map();
   for await (const report of reports) {
     if (!validReport(report)) throw new Error("Invalid v2 report");
     const installation = report.clientId.toLowerCase();
     if (selected && installation !== selected) continue;
     const id = report.reportId.toLowerCase();
-    if (seen.has(id)) continue;
-    seen.add(id);
+    const digest = fingerprint(report);
+    if (seen.has(id)) {
+      if (seen.get(id) !== digest) throw new Error("Conflicting snapshots of one report. Supply only the latest copy.");
+      continue;
+    }
+    seen.set(id, digest);
     const { appVersion, appBuild, architecture, osVersion } = report.environment;
     const dimensions = { appVersion, appBuild };
     if (byDay) dimensions.day = report.day;

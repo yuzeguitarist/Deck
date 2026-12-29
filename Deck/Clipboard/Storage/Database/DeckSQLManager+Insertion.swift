@@ -632,9 +632,12 @@ extension DeckSQLManager {
         }
 
         let result: (rowId: Int64, usedUpsert: Bool)? = await withDBAsync {
-            guard !self.encryptionMigrationInProgress, cipher.isCurrent,
-                  let db = self.db, let table = self.table,
-                  Self.database(db, matches: lease) else { return (-1, false) }
+            guard !self.encryptionMigrationInProgress, cipher.isCurrent else { return (-1, false) }
+            guard let db = self.db, let table = self.table else {
+                write?.finish(.databaseFailed)
+                return (-1, false)
+            }
+            guard Self.database(db, matches: lease) else { return (-1, false) }
             if let expectedStorageGeneration, self.currentStorageGeneration != expectedStorageGeneration { return (-1, false) }
             return try self.insertPreparedPayload(payload, using: db, table: table)
         }

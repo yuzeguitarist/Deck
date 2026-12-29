@@ -96,13 +96,20 @@ extension PasteQueueService {
         return popped?.payload
     }
 
+    private func permitsPaste(recordInHistory: @autoclosure () -> Bool) -> Bool {
+        guard Self.pastePermission == .limited else { return true }
+        if recordInHistory() { Diagnostics.begin(.queuePaste)?.finish(.permissionDenied) }
+        return false
+    }
+
     func pasteNext(
         asPlainTextOverride: Bool? = nil,
         triggeredByChordedShortcut: Bool = false,
         expectedTargetPID: pid_t? = nil,
         fromPendingDrain: Bool = false
     ) {
-        guard fromPendingDrain || !hasPendingPasteAll, Self.pastePermission != .limited else { return }
+        guard fromPendingDrain || !hasPendingPasteAll,
+              permitsPaste(recordInHistory: stackState.nextEntry?.isEphemeral == false) else { return }
         let resolvedTargetPID = expectedTargetPID ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
         if isPasteDeliveryInFlight {
             pendingPasteRequests.append(
@@ -184,7 +191,8 @@ extension PasteQueueService {
         expectedTargetPID: pid_t? = nil,
         fromPendingDrain: Bool = false
     ) {
-        guard fromPendingDrain || !hasPendingPasteAll, Self.pastePermission != .limited else { return }
+        guard fromPendingDrain || !hasPendingPasteAll,
+              permitsPaste(recordInHistory: stackState.entries.first { $0.id == id }?.isEphemeral == false) else { return }
         let resolvedTargetPID = expectedTargetPID ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
         if isPasteDeliveryInFlight {
             let alreadyInFlight = inFlightPasteCommit?.referencesEntry(id: id) == true
@@ -264,7 +272,8 @@ extension PasteQueueService {
 
     /// Joins all remaining text-compatible items with `"\n"`, pastes once, and completes the session.
     func pasteAllTextItems(expectedTargetPID: pid_t? = nil) {
-        guard canPasteAllText, Self.pastePermission != .limited else { return }
+        guard canPasteAllText,
+              permitsPaste(recordInHistory: !entriesRemainingBeforePasteAll.contains(where: \.isEphemeral)) else { return }
         let resolvedTargetPID = expectedTargetPID ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
         if isPasteDeliveryInFlight {
             if !hasPendingPasteAll {

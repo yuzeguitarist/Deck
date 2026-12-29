@@ -107,6 +107,19 @@ test("merges observations across installations, never averages percentiles or co
   assert.ok(!JSON.stringify(groups).includes(b.reportId));
 });
 
+test("a live preview and a later snapshot cannot silently replace each other", async () => {
+  const { summarize } = await import("./summary.mjs");
+  const first = report();
+  const copy = structuredClone(first);
+  copy.environment = Object.fromEntries(Object.entries(copy.environment).reverse());
+  assert.deepEqual(await summarize([first, copy]), await summarize([first]));
+  const later = structuredClone(first);
+  later.metrics.push({ operation: "historyKeyAccess", outcome: "keyUnavailable", bins: [1] });
+  for (const pair of [[first, later], [later, first]]) {
+    await assert.rejects(summarize(pair), /conflicting snapshots/i);
+  }
+});
+
 test("can isolate a date and macOS version without splitting the default build totals", async () => {
   const { summarize } = await import("./summary.mjs");
   const a = report();

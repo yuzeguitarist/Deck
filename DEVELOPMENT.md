@@ -234,7 +234,8 @@ Deploy the Worker supporting `POST /v2/report` before distributing a configured 
 requires `UPLOAD_TOKEN`. Only the operator's analysis environment needs the separate `READ_TOKEN`
 as `DECK_DIAGNOSTICS_READ_TOKEN`. Run `node workers/diagnostics-ingest/summary.mjs --remote`
 to read all retained v2 reports without saving local copies. Alternatively pass local report files or
-JSON copied from Preview. Results are grouped by version and build. Add `--by-day` or `--by-system` to split
+JSON copied from Preview. Use only the latest snapshot of a given report. Identical copies count
+once and conflicting snapshots are rejected. Results are grouped by version and build. Add `--by-day` or `--by-system` to split
 by reporting day or by macOS version and process architecture. No identifiers appear in the output.
 
 For a support request with a voluntarily provided installation ID, set `DECK_DIAGNOSTICS_CLIENT_ID`

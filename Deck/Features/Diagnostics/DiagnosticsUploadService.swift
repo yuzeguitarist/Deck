@@ -52,11 +52,15 @@ final class DiagnosticsUploadService {
         )
     }
 
-    func start() {
+    func prepareRecorder() {
         guard Diagnostics.current == nil, Self.isConfigured, let clientId = DeckUserDefaults.diagnosticsClientId,
               let environment = Self.environment else { return }
-        let recorder = Diagnostics(file: Self.file, clientId: clientId, environment: environment)
-        Diagnostics.current = recorder
+        Diagnostics.current = Diagnostics(file: Self.file, clientId: clientId, environment: environment)
+    }
+
+    func start() {
+        prepareRecorder()
+        guard upload == nil, let recorder = Diagnostics.current, let token = Self.token else { return }
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
         source.setEventHandler { [weak self] in
             MainActor.assumeIsolated {
@@ -71,8 +75,16 @@ final class DiagnosticsUploadService {
                 MainActor.assumeIsolated { recorder.observe(environment: Self.environment) }
             }
         }
-        schedule()
-        sendCompletedPeriods()
+        // Each trigger reads all due periods. Keep one wakeup if the previous upload is still in flight.
+        let (requests, trigger) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        schedule(trigger)
+        trigger.yield()
+        upload = Task {
+            for await _ in requests {
+                guard !Task.isCancelled, Diagnostics.current === recorder else { return }
+                await sendCompletedPeriods(recorder, token: token)
+            }
+        }
     }
 
     func stop(discard: Bool) {
@@ -93,39 +105,35 @@ final class DiagnosticsUploadService {
         }
     }
 
-    private func schedule() {
+    private func schedule(_ trigger: AsyncStream<Void>.Continuation) {
         let next = DiagnosticsArchive.nextUpload(after: Date())
         let timer = Timer(fire: next, interval: 0, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.schedule()
+                self.schedule(trigger)
                 Diagnostics.current?.observe(environment: Self.environment)
-                self.sendCompletedPeriods()
+                trigger.yield()
             }
         }
         dailyTimer = timer
         RunLoop.main.add(timer, forMode: .common)
     }
 
-    private func sendCompletedPeriods() {
-        guard let recorder = Diagnostics.current, let token = Self.token, upload == nil else { return }
-        upload = Task {
-            defer { if Diagnostics.current === recorder { upload = nil } }
-            for report in await recorder.ready() {
-                guard !Task.isCancelled, DeckUserDefaults.diagnosticsClientId == report.clientId else { return }
-                do {
-                    let result = try await Self.transport.send(report, token: token)
-                    guard !Task.isCancelled, Diagnostics.current === recorder else { return }
-                    switch result {
-                    case .accepted:
-                        recorder.acknowledge(report.reportId)
-                    case .rejected(let status):
-                        await log.warn("Analytics report rejected", code: status)
-                    }
-                } catch {
-                    if !Task.isCancelled { await log.warn("Analytics upload failed", code: (error as NSError).code) }
-                    return
+    private func sendCompletedPeriods(_ recorder: Diagnostics, token: String) async {
+        for report in await recorder.ready() {
+            guard !Task.isCancelled, DeckUserDefaults.diagnosticsClientId == report.clientId else { return }
+            do {
+                let result = try await Self.transport.send(report, token: token)
+                guard !Task.isCancelled, Diagnostics.current === recorder else { return }
+                switch result {
+                case .accepted:
+                    recorder.acknowledge(report.reportId)
+                case .rejected(let status):
+                    await log.warn("Analytics report rejected", code: status)
                 }
+            } catch {
+                if !Task.isCancelled { await log.warn("Analytics upload failed", code: (error as NSError).code) }
+                return
             }
         }
     }
