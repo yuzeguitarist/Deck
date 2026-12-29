@@ -15,8 +15,7 @@ struct FileSwitcher: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let height = PreviewChromeMetrics.infoBarHeight
-    /// The same distance to both edges, so the buttons share the center of the window's corner.
-    private static let inset = (height - PreviewChromeMetrics.actionHeight) / 2
+    private static let inset = PreviewChromeMetrics.actionInset
     private nonisolated static let row = "files"
 
     /// Where the first name starts.
@@ -31,7 +30,6 @@ struct FileSwitcher: View {
                 .padding(.leading, Self.inset)
         }
         .frame(height: Self.height)
-        .background(ProgressiveBlur(edge: .top))
     }
 
     private var names: some View {

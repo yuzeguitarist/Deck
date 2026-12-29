@@ -8,6 +8,7 @@
 // files are written by scripts/press-kit/render.swift.
 
 import AppKit
+import PDFKit
 import ScreenCaptureKit
 import SwiftUI
 
@@ -55,7 +56,8 @@ enum PanelPicture {
         var delete: Int?
         var film: [Double]?
         /// "newTag" opens the field of a new tag, "image" or "text" chooses that tag, "menu" opens the menu of
-        /// `card`, "submenu" also a submenu in it, the first or that of number `place`, "preview" the preview of `card`, and "flip" goes
+        /// `card`, "submenu" also a submenu in it, the first or that of number `place`, "preview" the preview of `card`, "scroll" also scrolls it
+        /// by `place` points down and to the right, a PDF at twice its size, and "flip" goes
         /// quickly through the previews of all pictures. "refuseKey" opens the panel of an encrypted history without
         /// access to its key. "numbers" holds the key that shows the numbers of the cards, "queue" starts the queue, "file" clicks at
         /// `place` in the row of files of the preview, "update" shows the update window, "code" a QR code and "phone" the one for the iPhone app. The pictures
@@ -306,9 +308,20 @@ enum PanelPicture {
                     PreviewWindowController.shared.show(item: pictures[index % pictures.count], relativeTo: window)
                     try await Task.sleep(for: .milliseconds(50))
                 }
-            case "preview":
+            case "preview", "scroll":
                 PreviewWindowController.shared.show(item: store.items[scene.card ?? 0], relativeTo: window)
                 PreviewWindowController.shared.syncAppearance(window.appearance)
+                guard action == "scroll" else { break }
+                try await Task.sleep(for: .seconds(1))
+                guard let content = NSApp.windows.first(where: { $0.isVisible && $0 is ClearGlassPanel })?.contentView,
+                      let scroll = PanelCheck.scrollView(in: content) else { throw Failure(description: "nothing to scroll in the preview") }
+                (scroll.superview as? PDFView)?.scaleFactor *= 2
+                var place = scroll.contentView.bounds.origin
+                place.x += scene.place ?? 0
+                place.y += (scroll.contentView.isFlipped ? 1 : -1) * (scene.place ?? 0)
+                scroll.contentView.scroll(to: scroll.contentView.constrainBoundsRect(NSRect(origin: place, size: scroll.contentView.bounds.size)).origin)
+                scroll.reflectScrolledClipView(scroll.contentView)
+                scroll.flashScrollers()
             default: throw Failure(description: "no action named \(action)")
             }
             let start = ContinuousClock.now

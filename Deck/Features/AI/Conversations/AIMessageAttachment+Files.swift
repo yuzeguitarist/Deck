@@ -107,15 +107,9 @@ extension AIMessageAttachment {
                   let text = try? NSAttributedString(data: data, options: [.documentType: document.format], documentAttributes: nil) else { continue }
             return text.string
         }
-        // Text has no zero bytes, except in UTF-16.
-        let isUTF16 = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
-        guard isUTF16 || !data.prefix(8_192).contains(0) else {
+        guard let text = TextFile.text(in: data) else {
             throw Unreadable(errorDescription: NSLocalizedString("不支持此文件类型", comment: "AI chat attachment: unsupported kind of file"))
         }
-        if isUTF16 { return String(data: data, encoding: .utf16) ?? "" }
-        if let text = String(data: data, encoding: .utf8) { return text }
-        var converted: NSString?
-        NSString.stringEncoding(for: data, encodingOptions: nil, convertedString: &converted, usedLossyConversion: nil)
-        return converted as String? ?? String(decoding: data, as: UTF8.self)
+        return text
     }
 }

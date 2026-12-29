@@ -9,7 +9,7 @@ extension PreviewWindowContent {
             if !item.appPath.isEmpty {
                 Image(nsImage: IconCache.shared.icon(forFile: item.appPath))
                     .resizable()
-                    .frame(width: 16, height: 16)
+                    .frame(width: PreviewChromeMetrics.iconSize, height: PreviewChromeMetrics.iconSize)
             }
 
             Text(item.appName.isEmpty ? NSLocalizedString("未知", comment: "Unknown source app") : item.appName)
@@ -111,12 +111,12 @@ extension PreviewWindowContent {
 
             if values.isEmpty {
                 date
-                    .padding(.trailing, Const.space12)
+                    .padding(.trailing, PreviewChromeMetrics.iconInset)
             } else {
                 RecognizedValueRow(values: values, copy: copyText)
             }
         }
-        .padding(.leading, Const.space12)
+        .padding(.leading, PreviewChromeMetrics.iconInset)
         .frame(height: PreviewChromeMetrics.infoBarHeight)
     }
 

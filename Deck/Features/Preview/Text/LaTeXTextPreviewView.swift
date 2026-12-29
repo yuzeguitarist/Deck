@@ -13,7 +13,7 @@ struct LaTeXTextPreviewView: View {
     var maxLength: Int = LaTeXPreviewRenderer.defaultMaxLength
     var textHorizontalInset: CGFloat = 18
     var textVerticalInset: CGFloat = 16
-    var scrollContentInsets: NSEdgeInsets = NSEdgeInsets()
+    var ends = ScrollEnds()
 
     @State private var attributedText: NSAttributedString?
     @State private var isLoading = true
@@ -34,7 +34,7 @@ struct LaTeXTextPreviewView: View {
                 MarkdownTextKitPreviewView(
                     attributedText: attributedText,
                     textInset: NSSize(width: textHorizontalInset, height: textVerticalInset),
-                    scrollContentInsets: scrollContentInsets
+                    ends: ends
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {

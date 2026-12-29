@@ -455,13 +455,11 @@ enum MarkdownPreviewRenderer {
             return nil
         }
         switch tag {
-        case "c", "cc", "cxx": return .cpp
         case "csharp": return .csharp
-        case "bash", "zsh", "fish", "shellscript": return .shell
-        case "yml": return .yaml
+        case "shellscript": return .shell
         default:
             return SmartTextService.CodeLanguage.allCases.first {
-                $0 != .unknown && ($0.rawValue.lowercased() == tag || $0.fileExtension == tag)
+                $0 != .unknown && ($0.rawValue.lowercased() == tag || $0.fileExtensions.contains(tag))
             }
         }
     }

@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 enum FilePreviewRules {
     nonisolated static let pdfExtensions: Set<String> = ["pdf"]
-    nonisolated static let markdownExtensions: Set<String> = ["md", "markdown", "mdown", "mkd"]
+    nonisolated static let markdownExtensions = Set(SmartTextService.CodeLanguage.markdown.fileExtensions)
     nonisolated static let officeExtensions: Set<String> = [
         "doc", "docx", "docm", "dot", "dotx",
         "xls", "xlsx", "xlsm", "xlt", "xltx",
@@ -62,5 +62,12 @@ enum FilePreviewRules {
 
     nonisolated static func isMovie(_ path: String) -> Bool {
         UTType(filenameExtension: fileExtension(for: path))?.conforms(to: .movie) == true
+    }
+
+    /// Whether the text in a file of this kind describes something to look at, such as a page, a table or a
+    /// solid, which Quick Look draws.
+    nonisolated static func isDrawnFromText(_ path: String) -> Bool {
+        guard let type = UTType(filenameExtension: fileExtension(for: path)) else { return false }
+        return [.html, .rtf, .delimitedText, .contact, .calendarEvent, .emailMessage, .threeDContent, .compositeContent].contains(where: type.conforms)
     }
 }

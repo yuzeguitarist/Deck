@@ -51,7 +51,7 @@ struct RecognizedValueRow: View {
                 }
             }
             .padding(.leading, Self.start)
-            .padding(.trailing, (PreviewChromeMetrics.infoBarHeight - PreviewChromeMetrics.actionHeight) / 2)
+            .padding(.trailing, PreviewChromeMetrics.actionInset)
             // As high as the bar, so the edge of the glass is not cut off.
             .frame(minWidth: width, minHeight: PreviewChromeMetrics.infoBarHeight, alignment: .trailing)
         }
