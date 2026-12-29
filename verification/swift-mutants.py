@@ -48,8 +48,14 @@ HISTORICAL_BUG_MUTANTS = [
     (
         "Deck/Core/Panel/HistoryWheelDelta.swift",
         "wheel-mixed-axis-cancellation",
-        "return horizontal ? -x : y",
-        "return abs(y) >= abs(x) * 0.8 ? x + y * 1.15 : -x",
+        "let delta = abs(x) >= abs(y) ? x : y",
+        "let delta = abs(y) >= abs(x) * 0.8 ? -(x + y * 1.15) : x",
+    ),
+    (
+        "Deck/Core/Panel/HistoryWheelDelta.swift",
+        "wheel-vertical-reverses-when-precise",
+        "let delta = abs(x) >= abs(y) ? x : y",
+        "let delta = abs(x) >= abs(y) ? x : (precise ? -y : y)",
     ),
     (
         "Deck/Core/Panel/HistoryViewportPagingPolicy.swift",

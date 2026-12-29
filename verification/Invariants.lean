@@ -4285,20 +4285,44 @@ theorem buggySingleCache_serves_light_icon_in_dark_mode :
 
 end AppearanceKeyedIconCache
 
--- HistoryWheelDelta.points on precise events, in whole points before clipping.
+-- HistoryWheelDelta.points with both input axes expressed in the same fixed-point units.
 namespace HistoryWheel
 
 def travel (x y : Int) : Int :=
-  if x.natAbs ≥ y.natAbs then -x else y
+  if x.natAbs ≥ y.natAbs then -x else -y
 
 theorem preserves_dominant_magnitude (x y : Int) :
     (travel x y).natAbs = max x.natAbs y.natAbs := by
   unfold travel
   split <;> omega
 
-theorem aligned_input_advances (x y : Int) (hx : x ≤ 0) (hy : 0 ≤ y) (moving : x ≠ 0 ∨ y ≠ 0) :
+theorem aligned_input_advances (x y : Int) (hx : x ≤ 0) (hy : y ≤ 0) (moving : x ≠ 0 ∨ y ≠ 0) :
     0 < travel x y := by
   unfold travel
+  split <;> omega
+
+theorem same_signed_axis_travel (d : Int) : travel d 0 = -d ∧ travel 0 d = -d := by
+  constructor <;> unfold travel <;> split <;> omega
+
+theorem horizontal_wins_ties (x y : Int) (h : x.natAbs = y.natAbs) : travel x y = -x := by
+  simp [travel, h]
+
+-- One point or one line is represented by scale ticks. Keep the 0.01 cutoff exact.
+def points (movement : Int) (scale : Nat) (precise : Bool) : Int :=
+  if 100 * movement.natAbs ≤ scale then 0
+  else if precise then movement
+  else if movement < 0 then -28 * max (scale : Int) (-movement)
+  else 28 * max (scale : Int) movement
+
+theorem units_preserve_direction (d : Int) (scale : Nat) (precise : Bool) :
+    (points d scale precise = 0 ↔ 100 * d.natAbs ≤ scale) ∧
+    (points d scale precise > 0 ↔ 100 * d > (scale : Int)) ∧
+    (points d scale precise < 0 ↔ 100 * d < -(scale : Int)) := by
+  unfold points
+  split
+  · omega
+  split
+  · omega
   split <;> omega
 
 end HistoryWheel

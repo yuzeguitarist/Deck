@@ -85,6 +85,7 @@ enum HistoryStripCheck {
             problems.append("the strip scroll view enables responsive scrolling, which bypasses vertical wheel routing")
         }
         try await checkWheelRouting(in: strip, window: window, problems: &problems)
+        try checkWheelJitter()
         try checkFractionalWheelRouting()
         try await checkRealIOSurfaceOwnershipAndTextFlush(window: window, problems: &problems)
 
@@ -329,11 +330,21 @@ enum HistoryStripCheck {
             return await waitForX(144)
         }
         let nativeX = try await diagonalTravel()
+        // Compare both directions away from the edges, where clipping cannot hide a reversal.
+        func roundTrip(x: Int32 = 0, y: Int32 = 0, units: CGScrollEventUnit = .pixel) async throws -> [CGFloat] {
+            strip.scrollView.contentView.setBoundsOrigin(NSPoint(x: nativeX, y: 0))
+            try await post(x: x, y: y, units: units)
+            let first = await waitForX(nativeX - 28)
+            try await post(x: -x, y: -y, units: units)
+            return [first, await waitForX(nativeX)]
+        }
+        let reference = try await roundTrip(x: 28)
         strip.scrollView.contentView.setBoundsOrigin(.zero)
 
         let interaction = HistoryListInteractionState()
         var monitorCalls = 0
         var nativeHorizontalEvents = 0
+        var projectedTies: [CGFloat] = []
         var momentumDeltas: [CGFloat] = []
         var preservedPhases = true
         let monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
@@ -342,6 +353,10 @@ enum HistoryStripCheck {
             let delta = HistoryListView.horizontalScrollDelta(for: event)
             let routed = HistoryListView.routeHorizontalWheelEvent(event, horizontalDelta: delta, interaction: interaction)
             if event.scrollingDeltaX != 0 && routed === event { nativeHorizontalEvents += 1 }
+            if event.scrollingDeltaX != 0, abs(event.scrollingDeltaX) == abs(event.scrollingDeltaY),
+               let routed, routed.scrollingDeltaY == 0 {
+                projectedTies.append(routed.scrollingDeltaX)
+            }
             if let routed, !routed.momentumPhase.isEmpty { momentumDeltas.append(routed.scrollingDeltaX) }
             if routed?.phase != event.phase || routed?.momentumPhase != event.momentumPhase {
                 preservedPhases = false
@@ -350,7 +365,7 @@ enum HistoryStripCheck {
         }
         defer { if let monitor { NSEvent.removeMonitor(monitor) } }
 
-        let gesture: [(dy: Int32, phase: Int64)] = [(20, 1)] + Array(repeating: (20, 2), count: 8) + [(0, 4)]
+        let gesture: [(dy: Int32, phase: Int64)] = [(-20, 1)] + Array(repeating: (-20, 2), count: 8) + [(0, 4)]
         for step in gesture {
             try await post(y: step.dy, phase: step.phase)
         }
@@ -358,8 +373,8 @@ enum HistoryStripCheck {
         if originX != 180 {
             problems.append("vertical gesture scrolled strip to \(originX) pt instead of 180")
         }
-        try await post(y: 15, momentum: 1)
-        try await post(y: 10, momentum: 2)
+        try await post(y: -15, momentum: 1)
+        try await post(y: -10, momentum: 2)
         try await post(y: 0, momentum: 3)
         let expectedCalls = gesture.count + 3
         _ = await MemOptBenchmark.wait(2) { monitorCalls >= expectedCalls }
@@ -367,7 +382,7 @@ enum HistoryStripCheck {
             problems.append("wheel routing saw \(monitorCalls)/\(expectedCalls) events, preserved phases: \(preservedPhases), momentum X: \(momentumDeltas)")
         }
 
-        // Both components would advance the list on their own. Combining them used to reverse it.
+        // The smaller Y component must not reverse or slow AppKit's horizontal movement.
         let diagonalX = try await diagonalTravel()
         if nativeHorizontalEvents != 6 {
             problems.append("only \(nativeHorizontalEvents) of 6 horizontal-dominant events passed through unchanged")
@@ -375,14 +390,49 @@ enum HistoryStripCheck {
         if nativeX != 144 || diagonalX != nativeX {
             problems.append("diagonal input moved Deck \(diagonalX) pt and AppKit \(nativeX) pt, expected 144")
         }
-        try await post(x: 8, y: -20)
+        try await post(x: -8, y: 20)
         let reverseX = await waitForX(diagonalX - 20)
         if reverseX != diagonalX - 20 {
             problems.append("vertical-dominant input did not move the strip back 20 pt")
         }
-        try await post(y: 1, units: .line)
+        try await post(y: -1, units: .line)
         if await waitForX(reverseX + 28) != reverseX + 28 {
             problems.append("one wheel detent did not advance the strip 28 pt")
+        }
+        let vertical = try await roundTrip(y: 28)
+        let wheel = try await roundTrip(y: 1, units: .line)
+        let horizontalWheel = try await roundTrip(x: 1, units: .line)
+        let diagonal = try await roundTrip(x: 28, y: -28)
+        if diagonal != reference || projectedTies != [28, -28] {
+            problems.append("equal axes must resolve to horizontal motion alone, got \(projectedTies)")
+        }
+        if reference != [nativeX - 28, nativeX] || vertical != reference || wheel != reference || horizontalWheel != reference {
+            problems.append("native X \(reference), precise Y \(vertical), line Y \(wheel), line X \(horizontalWheel) should agree")
+        }
+    }
+
+    private static func checkWheelJitter() throws {
+        let interaction = HistoryListInteractionState()
+        for axis: CGEventField in [.scrollWheelEventFixedPtDeltaAxis1, .scrollWheelEventFixedPtDeltaAxis2] {
+            for (phase, momentum): (Int64, Int64) in [(0, 0), (1, 0), (2, 0), (4, 0), (8, 0), (0, 1), (0, 2), (0, 3)] {
+                guard let cg = CGEvent(
+                    scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: 0, wheel2: 0, wheel3: 0
+                ) else { throw Failure(description: "could not create a scroll event") }
+                cg.flags = []
+                cg.setDoubleValueField(axis, value: -0.001)
+                cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+                cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
+                guard let event = NSEvent(cgEvent: cg), event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 else {
+                    throw Failure(description: "expected a fractional wheel event")
+                }
+                let delta = HistoryListView.horizontalScrollDelta(for: event)
+                let routed = HistoryListView.routeHorizontalWheelEvent(event, horizontalDelta: delta, interaction: interaction)
+                guard delta == 0, (routed?.scrollingDeltaX ?? 0) == 0, (routed?.scrollingDeltaY ?? 0) == 0,
+                      (routed == nil) == (event.phase.isEmpty && event.momentumPhase.isEmpty),
+                      (routed?.phase ?? []) == event.phase, (routed?.momentumPhase ?? []) == event.momentumPhase else {
+                    throw Failure(description: "filtered wheel motion reached AppKit or lost its phase")
+                }
+            }
         }
     }
 
@@ -390,13 +440,13 @@ enum HistoryStripCheck {
         let interaction = HistoryListInteractionState()
         func route(x: Int32 = 0, phase: CGScrollPhase? = nil, at milliseconds: UInt64) throws -> CGFloat {
             guard let cg = CGEvent(
-                scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 1, wheel2: x, wheel3: 0
+                scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: -1, wheel2: x, wheel3: 0
             ) else { throw Failure(description: "could not create a scroll event") }
             cg.timestamp = milliseconds * 1_000_000
             if let phase { cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue)) }
             guard let event = NSEvent(cgEvent: cg) else { throw Failure(description: "could not bridge a scroll event") }
             // Quartz stores whole points. Supply the fractional vertical travel at the routing boundary.
-            let delta = x == 0 ? 0.25 : HistoryListView.horizontalScrollDelta(for: event)
+            let delta = HistoryWheelDelta.points(x: event.scrollingDeltaX, y: -0.25, precise: true)
             let routed = HistoryListView.routeHorizontalWheelEvent(event, horizontalDelta: delta, interaction: interaction)
             return routed?.scrollingDeltaX ?? 0
         }

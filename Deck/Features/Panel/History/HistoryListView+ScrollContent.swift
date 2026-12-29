@@ -192,8 +192,7 @@ extension HistoryListView {
     /// A card of the strip: what `horizontalCard` builds, without what the strip does itself.
     func stripCard(
         for item: ClipboardItem,
-        quickPasteNumbers: [ClipboardItem.ID: Int],
-        trailingSpacing: CGFloat
+        quickPasteNumbers: [ClipboardItem.ID: Int]
     ) -> some View {
         let itemID = item.id
         let isBlurred = itemID.map { horizontallyBlurringItemIDs.contains($0) } ?? false
@@ -201,7 +200,7 @@ extension HistoryListView {
         let isWidthCollapsing = itemID.map { horizontallyCollapsingItemIDs.contains($0) } ?? false
         return HorizontalCardRemovalSlot(
             cardWidth: vm.horizontalCardSize,
-            trailingSpacing: trailingSpacing,
+            trailingSpacing: Const.cardSpace,
             isBlurred: isBlurred,
             isFading: isFading,
             isWidthCollapsing: isWidthCollapsing
@@ -252,7 +251,7 @@ extension HistoryListView {
                 if shouldShowFeedbackSurveyCard {
                     HorizontalCardRemovalSlot(
                         cardWidth: vm.horizontalCardSize,
-                        trailingSpacing: items.isEmpty ? 0 : Const.cardSpace,
+                        trailingSpacing: Const.cardSpace,
                         isBlurred: isFeedbackSurveyCardBlurring,
                         isFading: isFeedbackSurveyCardFading,
                         isWidthCollapsing: isFeedbackSurveyCardCollapsing
@@ -267,17 +266,16 @@ extension HistoryListView {
                 }
 
                 ForEach(IndexedCollection(items), id: \.element.id) { index, item in
-                    let isLast = items.index(after: index) == items.endIndex
                     horizontalCard(
                         for: item,
                         at: index,
                         publication: publication,
-                        quickPasteNumbers: quickPasteNumbers,
-                        trailingSpacing: isLast ? 0 : Const.cardSpace
+                        quickPasteNumbers: quickPasteNumbers
                     )
                 }
             }
-            .padding(.horizontal, Const.cardSpace)
+            // Equal-width slots keep LazyHStack’s estimate stable when paging from the last card.
+            .padding(.leading, Const.cardSpace)
             .padding(.vertical, Const.space4)
             .background(
                 EnclosingScrollViewFinder { scrollView in
@@ -374,13 +372,11 @@ extension HistoryListView {
         for item: ClipboardItem,
         at index: Int,
         publication: UInt64,
-        quickPasteNumbers: [ClipboardItem.ID: Int],
-        trailingSpacing: CGFloat
+        quickPasteNumbers: [ClipboardItem.ID: Int]
     ) -> some View {
         stripCard(
             for: item,
-            quickPasteNumbers: quickPasteNumbers,
-            trailingSpacing: trailingSpacing
+            quickPasteNumbers: quickPasteNumbers
         )
         .background { paginationVisibility(at: index, axis: .horizontal, publication: publication) }
         .onAppear { requestAutomaticPage(at: index, publication: publication) }
