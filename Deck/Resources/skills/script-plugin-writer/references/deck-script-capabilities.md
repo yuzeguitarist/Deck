@@ -26,6 +26,7 @@ This document describes the currently available capabilities and limits of Deck 
 
 - `Deck.detectURLs(text)`: Extract URLs
 - `Deck.detectEmails(text)`: Extract emails
+- `Deck.writeClipboard(text)` returns its string and requests a plain text clipboard write. Only a Smart Rule handling a single, current text copy on this Mac can apply the last request after the transform succeeds. Sensitive content and decoded hidden messages are excluded. Declare `"clipboardWrite": true` in `permissions`, save the script, then ask the user to allow clipboard writes in Script Plugins settings. Without permission, the return value still goes to history. Tests, CLI transforms and AI tool calls do not apply the request.
 - `btoa(text)` / `atob(text)`: Base64 encode/decode
 - `console.log/warn/error(...)`: Logging
 

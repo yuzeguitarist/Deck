@@ -12,7 +12,7 @@ struct ScriptPluginGuidePage: View {
   "author": "YourName",
   "main": "index.js",
   "icon": "link",
-  "permissions": { "network": false }
+  "permissions": { "network": false, "clipboardWrite": false }
 }
 """
     private let scriptExample = """
@@ -91,6 +91,8 @@ return 必须是可转成字符串的结果
                     guideStep(NSLocalizedString("5. 复制一段文本做实测，确认输出符合预期", comment: "5. Copy a text sample and run a real test"))
                     guideStep(NSLocalizedString("6. 需要联网时，把 permissions.network 设为 true，再到「已安装插件」里打开该插件的网络开关。", comment: "6. Network permission flow"))
                     guideNote(NSLocalizedString("小建议：先把 permissions.network 设为 false，跑通后再按需开启。", comment: "Tip: keep network permission off first"))
+                    guideStep(NSLocalizedString("7. 想直接粘贴智能规则的处理结果，请将 permissions.clipboardWrite 设为 true，按下例修改 transform 并保存。再到「已安装插件」勾选「允许写入剪贴板」。每次修改脚本后都要重新授权。", comment: "Script plugin guide: enable clipboard writes in Smart Rules"))
+                    CodeBlockView(text: "return Deck.writeClipboard(text);", language: .javascript)
                 }
                 .padding(SettingsMetrics.rowHorizontalPadding)
             }

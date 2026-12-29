@@ -122,6 +122,7 @@ Deck watches the folder, so new and edited plugins load without a restart.
 | `main` | The script file, inside the plugin folder. |
 | `icon` | The name of an SF Symbol. |
 | `permissions.network` | `true` if the plugin needs to make web requests. The default is `false`. |
+| `permissions.clipboardWrite` | `true` to request clipboard writes in Smart Rules. The default is `false`. |
 
 ### index.js
 
@@ -143,6 +144,7 @@ Available inside a plugin:
 |---|---|
 | `Deck.detectURLs(text)` | Returns the URLs found in the text, one per line. |
 | `Deck.detectEmails(text)` | Returns the email addresses found in the text, one per line. |
+| `Deck.writeClipboard(text)` | Requests a clipboard write and returns the same string. Requires separate permission. |
 | `Deck.shouldStop()` and `Deck.checkInterrupt()` | Return whether Deck wants the script to stop. Check them in long loops. |
 | `btoa(text)` and `atob(text)` | Base64 encode and decode. |
 | `console.log`, `console.warn`, `console.error` | Write log messages. |
@@ -162,6 +164,24 @@ function transform(input) {
   return "status: " + response.status + "\n" + response.text();
 }
 ```
+
+### Paste a Smart Rule’s result directly
+
+By default, the return value of `transform` goes only to Deck history. To paste the result with ⌘V, wrap it in `Deck.writeClipboard`. This example removes leading and trailing spaces.
+
+```js
+function transform(input) {
+  return Deck.writeClipboard(input.trim());
+}
+```
+
+1. Add `"clipboardWrite": true` to `permissions` in `manifest.json`.
+2. In **Settings › Script Plugins › Installed Plugins**, open the plugin’s More menu and select **Allow Clipboard Writes**. If the script changes, authorize it again.
+3. Choose the plugin as a **Script Plugins** action in a Smart Rule. Copy text that matches the rule. Once the script finishes, paste as usual.
+
+History keeps the string returned by `transform`. The clipboard gets the last string passed to `Deck.writeClipboard` as plain text. This works only for a Smart Rule processing a single text item you just copied on this Mac.
+
+Deck skips the write if the script fails, times out, lacks permission, or you copy something else while it runs. The rule also leaves sensitive items and copies from other devices unchanged. If Deck decodes a hidden message, the rule cannot replace the original text or image with the decoded message.
 
 ### Network permission
 

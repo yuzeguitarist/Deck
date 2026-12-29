@@ -102,13 +102,6 @@ struct ScriptPluginsSettingsView: View {
 private struct ScriptPluginRow: View {
     let plugin: ScriptPlugin
     let onPublishError: (String) -> Void
-    @State private var isNetworkAuthorized: Bool
-
-    init(plugin: ScriptPlugin, onPublishError: @escaping (String) -> Void) {
-        self.plugin = plugin
-        self.onPublishError = onPublishError
-        _isNetworkAuthorized = State(initialValue: plugin.isNetworkAuthorized)
-    }
 
     var body: some View {
         SettingsItemRow(
@@ -124,23 +117,24 @@ private struct ScriptPluginRow: View {
         var parts: [String] = []
         if let description = plugin.description, !description.isEmpty { parts.append(description) }
         if plugin.requiresNetwork {
-            parts.append(isNetworkAuthorized
+            parts.append(plugin.isNetworkAuthorized
                 ? NSLocalizedString("已允许访问网络", comment: "Network access authorized")
                 : NSLocalizedString("需要访问网络", comment: "Script plugins: needs network permission"))
         }
+        if let status = plugin.clipboardWriteStatus { parts.append(status) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private func menu() -> [SettingsMenuEntry] {
         var entries: [SettingsMenuEntry] = []
-        if plugin.requiresNetwork {
-            entries.append(.item(NSLocalizedString("允许访问网络", comment: "Script plugins: allow network"), icon: .symbol("network"), isChecked: isNetworkAuthorized) {
-                isNetworkAuthorized.toggle()
-                if isNetworkAuthorized {
-                    ScriptPluginService.shared.authorizeNetworkPermission(for: plugin.id)
-                } else {
-                    ScriptPluginService.shared.revokeNetworkPermission(for: plugin.id)
-                }
+        for permission in ScriptPlugin.Permission.allCases where plugin.permissions.contains(permission) {
+            let (title, icon) = switch permission {
+            case .network: (NSLocalizedString("允许访问网络", comment: "Script plugins: allow network"), "network")
+            case .clipboardWrite: (NSLocalizedString("允许写入剪贴板", comment: "Script plugins: allow clipboard writes"), "clipboard")
+            }
+            let allowed = plugin.isAuthorized(permission)
+            entries.append(.item(title, icon: .symbol(icon), isChecked: allowed) {
+                ScriptPluginService.shared.setPermission(permission, for: plugin, allowed: !allowed)
             })
         }
         entries.append(.item(NSLocalizedString("在 Finder 中显示", comment: "Show in Finder"), icon: .symbol("folder")) {

@@ -387,8 +387,8 @@ final class PluginStoreDeepLinkInstaller {
             shouldCleanupStaging: &shouldCleanupStaging
         )
 
-        // Unconditionally revoke any stale network grant for this plugin ID (even if the folder was deleted manually).
-        ScriptPluginService.shared.revokeNetworkPermission(for: pluginId)
+        // A previous installation with the same ID may have been removed manually.
+        ScriptPluginService.shared.revokePermissions(for: pluginId)
 
         await MainActor.run {
             ScriptPluginService.shared.reloadPlugins()

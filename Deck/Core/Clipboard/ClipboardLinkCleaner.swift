@@ -87,16 +87,7 @@ enum ClipboardLinkCleaner {
             }
         }
 
-        guard pasteboard.changeCount == changeCount else { return nil }
-        let writeCount = pasteboard.clearContents()
-        guard pasteboard.changeCount == writeCount else { return nil }
-        if pasteboard.writeObjects([replacement]) {
-            return pasteboard.changeCount == writeCount ? writeCount : nil
-        }
-        if pasteboard.changeCount == writeCount {
-            _ = pasteboard.writeObjects([backup])
-        }
-        return nil
+        return pasteboard.replaceItem(ifUnchangedSince: changeCount, with: replacement, backup: backup)
     }
 
     /// Checks whether `string` starts with `http://` or `https://` after leading whitespace without copying a long string.
