@@ -137,7 +137,11 @@ extension DeckDataStore {
     }
 
     /// Adds an already-parsed item and applies rules (avoids parsing twice)
-    func addParsedItemWithRules(_ item: ClipboardItem, shouldScheduleSemanticEmbedding: Bool = true) {
+    func addParsedItemWithRules(
+        _ item: ClipboardItem,
+        shouldScheduleSemanticEmbedding: Bool = true,
+        writeClipboard: ((String) -> Void)? = nil
+    ) {
         let resetSerial = historyResetSerial
         UnfinishedWork.begin()
         Task { [weak self] in
@@ -145,7 +149,8 @@ extension DeckDataStore {
             await self?.processParsedItemWithRules(
                 item,
                 resetSerial: resetSerial,
-                shouldScheduleSemanticEmbedding: shouldScheduleSemanticEmbedding
+                shouldScheduleSemanticEmbedding: shouldScheduleSemanticEmbedding,
+                writeClipboard: writeClipboard
             )
         }
     }
@@ -153,7 +158,8 @@ extension DeckDataStore {
     private func processParsedItemWithRules(
         _ item: ClipboardItem,
         resetSerial: UInt64,
-        shouldScheduleSemanticEmbedding: Bool
+        shouldScheduleSemanticEmbedding: Bool,
+        writeClipboard: ((String) -> Void)?
     ) async {
         guard historyResetSerial == resetSerial else { return }
         var workingItem = item
@@ -188,6 +194,9 @@ extension DeckDataStore {
                     )
                     if result.success, let output = result.output {
                         workingItem = makeTransformedItem(from: workingItem, newText: output)
+                        if !isMarkedSensitive, let text = result.authorizedClipboardText {
+                            writeClipboard?(text)
+                        }
                         await log.debug("Applied script plugin '\(pluginId)' before saving item")
                     } else if let error = result.error {
                         await log.warn("Script plugin '\(pluginId)' failed: \(error)")

@@ -8,7 +8,7 @@
 //   stdin  -> {"script": "...", "input": "...", "allowFetch": false, "timeout": 5.0, "maxOutputLength": 100000}
 //   stdout -> {"fetch": 1, "url": "...", "method": "...", "headers": {...}, "body": "..."} (only if allowFetch)
 //   stdin  -> {"fetch": 1, "status": 200, "statusText": "OK", "body": "...", "error": null}
-//   stdout -> {"done": true, "success": true, "output": "...", "error": null}
+//   stdout -> {"done": true, "success": true, "output": "...", "clipboardText": "...", "error": null}
 
 import Darwin
 import Foundation
@@ -67,6 +67,7 @@ private struct RunResponse: Encodable {
     let done: Bool
     let success: Bool
     let output: String?
+    let clipboardText: String?
     let error: String?
     let logs: [String]?
     let diagnosticCode: String?
@@ -79,6 +80,7 @@ private struct RunResponse: Encodable {
         done: Bool,
         success: Bool,
         output: String?,
+        clipboardText: String? = nil,
         error: String?,
         logs: [String]?,
         diagnosticCode: String? = nil,
@@ -90,6 +92,7 @@ private struct RunResponse: Encodable {
         self.done = done
         self.success = success
         self.output = output
+        self.clipboardText = clipboardText
         self.error = error
         self.logs = logs
         self.diagnosticCode = diagnosticCode
@@ -439,6 +442,11 @@ private func run() {
     }
     context.setObject(emailsBlock, forKeyedSubscript: "__deckDetectEmails" as NSString)
 
+    // Only the final successful response can carry a request. The helper never touches the pasteboard.
+    var clipboardText: String?
+    let writeClipboard: @convention(block) (String) -> Void = { clipboardText = $0 }
+    context.setObject(writeClipboard, forKeyedSubscript: "__deckWriteClipboard" as NSString)
+
     let btoaBlock: @convention(block) (String) -> String = { value in
         Data(value.utf8).base64EncodedString()
     }
@@ -460,6 +468,11 @@ private func run() {
             error: function() { __deckLog('ERROR: ' + Array.prototype.slice.call(arguments).join(' ')); }
         };
         var Deck = {
+            writeClipboard: function(text) {
+                if (typeof text !== 'string') throw new TypeError('Deck.writeClipboard expects a string');
+                __deckWriteClipboard(text);
+                return text;
+            },
             shouldStop: function() { return __deckCheckInterrupt(); },
             checkInterrupt: function() {
                 if (__deckCheckInterrupt()) {
@@ -583,17 +596,19 @@ private func run() {
         return
     }
 
-    guard let result, !result.isUndefined, !result.isNull, let output = result.toString() else {
+    // A write requires a completed string transform. Coercing a Promise to text is not completion.
+    guard let result, !result.isUndefined, !result.isNull, let output = result.toString(),
+          lastException == nil, clipboardText == nil || result.isString else {
         writeLine(RunResponse(done: true, success: false, output: nil, error: "转换结果无效", logs: capturedLogs))
         return
     }
 
-    if output.count > request.maxOutputLength {
+    if output.count > request.maxOutputLength || (clipboardText?.count ?? 0) > request.maxOutputLength {
         writeLine(RunResponse(done: true, success: false, output: nil, error: "Output exceeds maximum length", logs: capturedLogs))
         return
     }
 
-    writeLine(RunResponse(done: true, success: true, output: output, error: nil, logs: capturedLogs))
+    writeLine(RunResponse(done: true, success: true, output: output, clipboardText: clipboardText, error: nil, logs: capturedLogs))
 }
 
 run()

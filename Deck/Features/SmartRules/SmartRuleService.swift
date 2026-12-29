@@ -231,25 +231,30 @@ final class SmartRuleService {
             )
         }
 
-        let networkPluginRows = rule.actions.compactMap { action -> AISmartRuleApprovalPreview.Warning? in
+        let plugins = rule.actions.compactMap { action -> ScriptPlugin? in
             guard case .transform(let value) = action,
-                  let pluginId = RuleAction.scriptPluginId(fromTransformValue: value),
-                  let plugin = ScriptPluginService.shared.plugin(by: pluginId),
-                  plugin.requiresNetwork else {
-                return nil
-            }
-
+                  let pluginId = RuleAction.scriptPluginId(fromTransformValue: value) else { return nil }
+            return ScriptPluginService.shared.plugin(by: pluginId)
+        }
+        for plugin in plugins where plugin.requiresNetwork {
             let detail = plugin.isNetworkAuthorized
                 ? NSLocalizedString("该脚本插件已经手动获得网络权限。规则触发时，当前这条内容可能被发送到外部网络服务。", comment: "AI smart rule preview warning detail: network plugin authorized")
                 : NSLocalizedString("该脚本插件声明了网络权限，但默认不会自动放行。若你后续手动授权，它才会在规则触发时联网执行。", comment: "AI smart rule preview warning detail: network plugin declared")
 
-            return AISmartRuleApprovalPreview.Warning(
+            warnings.append(AISmartRuleApprovalPreview.Warning(
                 icon: "network",
                 title: String(format: NSLocalizedString("包含联网脚本插件：%@", comment: "AI smart rule preview warning title: network plugin"), plugin.name),
                 detail: detail
-            )
+            ))
         }
-        warnings.append(contentsOf: networkPluginRows)
+        for plugin in plugins {
+            guard let status = plugin.clipboardWriteStatus else { continue }
+            warnings.append(AISmartRuleApprovalPreview.Warning(
+                icon: "clipboard",
+                title: "\(plugin.name) · \(status)",
+                detail: NSLocalizedString("允许后，规则匹配时插件可以替换你刚复制的文字。你可以在「脚本插件」设置中更改权限。", comment: "Smart rule approval: clipboard write permission")
+            ))
+        }
 
         return AISmartRuleApprovalPreview(
             ruleName: rule.name,
@@ -261,7 +266,7 @@ final class SmartRuleService {
             actions: actionRows,
             warnings: warnings,
             containsAIAutomation: containsAIAutomation,
-            containsNetworkPlugin: !networkPluginRows.isEmpty
+            containsNetworkPlugin: plugins.contains(where: \.requiresNetwork)
         )
     }
     
@@ -524,7 +529,7 @@ final class SmartRuleService {
 
         for rule in importedRules {
             let preview = makeApprovalPreview(for: rule)
-            if preview.containsAIAutomation || preview.containsNetworkPlugin {
+            if !preview.warnings.isEmpty {
                 hasHighRisk = true
             }
             var lines: [String] = ["• \(rule.name)"]
