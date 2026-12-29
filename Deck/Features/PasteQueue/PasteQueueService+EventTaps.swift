@@ -345,7 +345,9 @@ extension PasteQueueService {
         // Permission answers can keep their old value in this process after a permission changes.
         // Trying the tap on every chord is the authoritative check and makes a manual grant work without relaunching.
         let eventMask: CGEventMask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue)
-        guard AccessibilityPermission.isGranted, let tap = CGEvent.tapCreate(
+        let input = Diagnostics.begin(.inputTap)
+        let permitted = AccessibilityPermission.isGranted
+        guard permitted, let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .tailAppendEventTap,
             options: .defaultTap,
@@ -355,6 +357,7 @@ extension PasteQueueService {
             },
             userInfo: Unmanaged.passUnretained(self).toOpaque()
         ) else {
+            input?.finish(permitted ? .failed : .permissionDenied)
             if !hasLoggedKeyDownTapCreationFailure {
                 hasLoggedKeyDownTapCreationFailure = true
                 log.warn("Failed to create temporary keyDown tap for Deck shortcuts")
@@ -371,6 +374,7 @@ extension PasteQueueService {
             CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
             CGEvent.tapEnable(tap: tap, enable: true)
             guard CGEvent.tapIsEnabled(tap: tap) else {
+                input?.finish(.failed)
                 removeKeyDownTap(force: true)
                 if !hasLoggedKeyDownTapCreationFailure {
                     hasLoggedKeyDownTapCreationFailure = true
@@ -382,8 +386,10 @@ extension PasteQueueService {
                 return
             }
             hasLoggedKeyDownTapCreationFailure = false
+            input?.finish()
             InputMonitoringPermission.tapWorks()
         } else {
+            input?.finish(.failed)
             removeKeyDownTap(force: true)
         }
     }

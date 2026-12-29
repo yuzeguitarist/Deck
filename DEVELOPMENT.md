@@ -213,6 +213,64 @@ approval. It needs `CFFIXED_USER_HOME` and `DECK_MEMOPT_PASTEBOARD`.
 desktop. It needs `CFFIXED_USER_HOME` and `DECK_MEMOPT_PASTEBOARD`, and reads what the capsule shows
 through the accessibility interface of its own process.
 
+### Diagnostics
+
+Run the Debug app with a fresh store, home and pasteboard. This exercises the consent boundary,
+capture, database, search, pasteboard write, warning aggregation and opt-out without sending a report.
+The isolated Keychain simulates unavailable interaction, cancellation, retry and a later grant.
+Use a build with its own bundle identifier if another Deck is running.
+
+```sh
+ROOT="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-diag.XXXXXXXX")"
+mkdir -p "$ROOT/store" "$ROOT/home"
+CFFIXED_USER_HOME="$ROOT/home" HOME="$ROOT/home" DECK_MEMOPT_STORAGE="$ROOT/store" \
+  DECK_MEMOPT_PASTEBOARD="deck.test.$(uuidgen)" DECK_MEMOPT_SCENARIO=diagnostics \
+  path/to/Debug/Deck.app/Contents/MacOS/Deck
+node workers/diagnostics-ingest/summary.mjs --by-access "$ROOT/store/report.json" "$ROOT/store/access-report.json"
+node --test workers/diagnostics-ingest/*.test.mjs
+```
+
+Deploy the Worker supporting `POST /v2/report` before distributing a configured app. The Worker
+requires `UPLOAD_TOKEN`. Only the operator's analysis environment needs the separate `READ_TOKEN`
+as `DECK_DIAGNOSTICS_READ_TOKEN`. Run `node workers/diagnostics-ingest/summary.mjs --remote`
+to read all retained v2 reports without saving local copies. Alternatively pass local report files or
+JSON copied from Preview. Use only the latest snapshot of a given report. Identical copies count
+once and conflicting snapshots are rejected. Results are grouped by version and build. Add `--by-day` or `--by-system` to split
+by reporting day or by macOS version and process architecture. No identifiers appear in the output.
+
+For a support request with a voluntarily provided installation ID, set `DECK_DIAGNOSTICS_CLIENT_ID`
+locally and add `--client`. The ID is checked before reading reports and filters results locally.
+Turning sharing off and on replaces the ID. Earlier reports require the ID used at that time.
+
+```sh
+node workers/diagnostics-ingest/summary.mjs --remote --client --by-day --by-access
+```
+
+- `--by-access` splits by effective Accessibility access, the macOS Input Monitoring preflight and
+  the history encryption setting. Observations happen at startup, app activation changes, changes to
+  security mode and daily rollover. An installation can contribute to multiple groups. `inputTap`
+  measures real attempts to start a key event tap, which can disagree with a cached preflight.
+- `historyKeyAccess` measures preparation of a protected history, including cache hits. A suppressed
+  retry makes no new request. The metadata, local item, original item, creation and save operations
+  show actual Keychain results. A missing optional item is an empty result. Only
+  `errSecInvalidKeychain` produces `keychainInvalid`. An item decoding failure or an unreadable history
+  cannot establish Keychain corruption. An absent observation says nothing about the Keychain.
+- `historySchema.marksUpdated` counts successful openings where SQLite updated history encryption
+  flags. It says nothing about the number or contents of rows, or whether the values could be opened.
+- Compare `failedInstallations` with `installations` for each operation. IDs represent opt-ins and
+  change on re-enabling. They cannot establish daily active users. A report's day ends at 15:00 local
+  time. Offline uploads can arrive later. Retries reuse one immutable report ID.
+- `failureRate` excludes cancellations from the denominator. Empty results count as completed. A
+  blocked paste counts as a failure with a reason. Dispatching a shortcut cannot confirm that a
+  destination accepted it. Successful and empty durations are pooled before calculating percentiles.
+  Each result is an upper bound in milliseconds, rounded up to a power of two.
+- `sessions` counts runs participating in a period, including a process spanning the boundary.
+  `interruptedRuns` indicates a missing clean exit, including a force quit. Activity is checkpointed
+  after 60 seconds and flushed on normal exit. An interruption can lose recent changes.
+- Memory is the highest observed footprint per report. CPU time and interrupt wakeups are normalized
+  by awake time. CPU usage may exceed 100% across cores. Sampling follows activity, pressure, app
+  activation and report boundaries. No sampler wakes an idle app every minute.
+
 ## Engineering checks
 
 `.github/workflows/ci.yml` runs the checks below on pull requests and on `main`.

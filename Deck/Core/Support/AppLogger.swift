@@ -219,6 +219,11 @@ nonisolated final class AppLogger: Sendable {
             }
         }
 
+        if level >= .warning, let recorder = Diagnostics.current,
+           let severity = DiagnosticsReport.Issue.Level(rawValue: level.rawValue) {
+            recorder.issue(level: severity, file: file, line: line, code: code)
+        }
+
         // A message can contain arbitrary file names, URLs and error descriptions.
         var event = "[\(Self.shortFileName(file)):\(line)]"
         if let code { event += " code=\(code)" }
@@ -321,22 +326,6 @@ nonisolated final class AppLogger: Sendable {
 
     static func getLogFileURL() -> URL? {
         shared.state.withLock { $0.logFileURL }
-    }
-
-    static func getAllLogFiles() -> [URL] {
-        guard let logsDir = resolveLogsDirectory() else { return [] }
-        do {
-            let files = try FileManager.default.contentsOfDirectory(
-                at: logsDir,
-                includingPropertiesForKeys: nil,
-                options: []
-            )
-            return files.filter { $0.pathExtension == "log" }.sorted {
-                $0.lastPathComponent > $1.lastPathComponent
-            }
-        } catch {
-            return []
-        }
     }
 
     // MARK: - File Management

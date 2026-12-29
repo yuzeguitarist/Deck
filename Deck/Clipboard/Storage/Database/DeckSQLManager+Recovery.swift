@@ -53,7 +53,7 @@ extension DeckSQLManager {
             return consecutiveErrorCount
         }
 
-        log.error("DB operation failed (\(errorCount)/\(errorThreshold)): \(errorMessage) (domain=\(details.domain), code=\(details.code))")
+        log.error("DB operation failed (\(errorCount)/\(errorThreshold)): \(errorMessage) (domain=\(details.domain))", code: Int(details.code))
         if details.debug != details.message {
             log.debug("DB error detail: \(details.debug)")
         }

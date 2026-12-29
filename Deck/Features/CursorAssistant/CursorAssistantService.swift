@@ -125,7 +125,9 @@ final class CursorAssistantService {
         guard !hearsKeys else { return }
         removeTap()
 
-        guard AccessibilityPermission.isGranted, let tap = CGEvent.tapCreate(
+        let input = Diagnostics.begin(.inputTap)
+        let permitted = AccessibilityPermission.isGranted
+        guard permitted, let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
             options: .defaultTap,
@@ -137,6 +139,7 @@ final class CursorAssistantService {
             },
             userInfo: Unmanaged.passUnretained(self).toOpaque()
         ) else {
+            input?.finish(permitted ? .failed : .permissionDenied)
             InputMonitoringPermission.tapFailed(isInUse: false)
             return
         }
@@ -150,7 +153,11 @@ final class CursorAssistantService {
         }
 
         CGEvent.tapEnable(tap: tap, enable: true)
-        guard hearsKeys else { return InputMonitoringPermission.tapFailed(isInUse: false) }
+        guard hearsKeys else {
+            input?.finish(.failed)
+            return InputMonitoringPermission.tapFailed(isInUse: false)
+        }
+        input?.finish()
         InputMonitoringPermission.tapWorks()
         log.info("CursorAssistant: Started monitoring with CGEvent tap")
     }

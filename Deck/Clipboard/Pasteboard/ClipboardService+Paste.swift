@@ -221,8 +221,10 @@ extension ClipboardService {
         recordInHistory: Bool = true,
         deferBookkeeping: Bool = false
     ) -> Bool {
+        let write = recordInHistory ? Diagnostics.begin(.pasteboardWrite) : nil
         // Never paste only the head of a long text whose full version could not be read.
         guard item.isSearchTextComplete else {
+            write?.finish(.missingContent)
             log.error("Paste cancelled: the item's full text could not be loaded")
             NSSound.beep()
             return false
@@ -378,6 +380,7 @@ extension ClipboardService {
                 lastPastedAsText = false
             }
         } else {
+            write?.finish(didWrite ? .clipboardChanged : .writeFailed)
             lastPastedItem = nil
             lastPastedChangeCount = nil
             // Never restore the old snapshot over a newer copy from another app.
@@ -388,6 +391,7 @@ extension ClipboardService {
             return false
         }
 
+        write?.finish()
         return true
     }
 
@@ -409,15 +413,18 @@ extension ClipboardService {
         recordInHistory: Bool,
         deferBookkeeping: Bool = false
     ) -> Bool {
+        let write = recordInHistory ? Diagnostics.begin(.pasteboardWrite) : nil
         guard items.allSatisfy(\.isSearchTextComplete) else {
+            write?.finish(.missingContent)
             log.error("Paste All cancelled: the full text of an item could not be loaded")
             NSSound.beep()
             return false
         }
         let restoreSnapshot = capturePasteboardSnapshotForRestore(pasteboard)
         let writeRevision = pasteboard.clearContents()
-        guard pasteboard.setString(text, forType: .string),
-              markPasteboardWrite(startedAt: writeRevision, transient: !recordInHistory) else {
+        let written = pasteboard.setString(text, forType: .string)
+        guard written, markPasteboardWrite(startedAt: writeRevision, transient: !recordInHistory) else {
+            write?.finish(written ? .clipboardChanged : .writeFailed)
             if pasteboard.changeCount == writeRevision, !restoreSnapshot.isEmpty {
                 _ = restorePasteboardSnapshot(restoreSnapshot, pasteboard: pasteboard)
             }
@@ -432,6 +439,7 @@ extension ClipboardService {
         if recordInHistory && !deferBookkeeping {
             commitQueuedPasteAllBookkeeping(for: items, recordInHistory: true)
         }
+        write?.finish()
         return true
     }
 
@@ -494,7 +502,9 @@ extension ClipboardService {
     /// as files. As plain text, an image is its recognized text and non-image files become newline-joined paths.
     func write(_ items: [ClipboardItem], asPlainText: Bool = false) -> Bool {
         if items.count == 1 { return paste(items[0], asPlainText: asPlainText) }
+        let write = Diagnostics.begin(.pasteboardWrite)
         guard items.allSatisfy(\.isSearchTextComplete) else {
+            write?.finish(.missingContent)
             log.error("Paste cancelled: the full text of an item could not be loaded")
             NSSound.beep()
             return false
@@ -535,6 +545,7 @@ extension ClipboardService {
             objects.insert(entry, at: 0)
         }
         guard !objects.isEmpty else {
+            write?.finish(.missingContent)
             NSSound.beep()
             return false
         }
@@ -542,6 +553,7 @@ extension ClipboardService {
         let restoreSnapshot = capturePasteboardSnapshotForRestore(pasteboard)
         pasteboard.clearContents()
         guard pasteboard.writeObjects(objects) else {
+            write?.finish(.writeFailed)
             restorePasteboardSnapshot(restoreSnapshot, pasteboard: pasteboard)
             return false
         }
@@ -555,6 +567,7 @@ extension ClipboardService {
                 temporary.forEach { DeckDataStore.shared.deleteItem($0) }
             }
         }
+        write?.finish()
         return true
     }
 
@@ -670,11 +683,16 @@ extension ClipboardService {
     }
 
     func simulatePaste(item: ClipboardItem? = nil, targetApplication: NSRunningApplication? = nil) {
-        guard PastePermission.current == .granted else { return }
+        let shortcutPost = Diagnostics.begin(.pasteShortcut)
+        guard PastePermission.current == .granted else {
+            shortcutPost?.finish(.permissionDenied)
+            return
+        }
         if let targetApplication {
             guard !targetApplication.isTerminated,
                   targetApplication.isActive,
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == targetApplication.processIdentifier else {
+                shortcutPost?.finish(.targetChanged)
                 NSSound.beep()
                 return
             }
@@ -690,10 +708,12 @@ extension ClipboardService {
         guard let source else {
             if let targetApplication,
                NSWorkspace.shared.frontmostApplication?.processIdentifier != targetApplication.processIdentifier {
+                shortcutPost?.finish(.targetChanged)
                 NSSound.beep()
                 return
             }
-            runAppleScriptPaste(shortcut: shortcut)
+            let posted = runAppleScriptPaste(shortcut: shortcut)
+            shortcutPost?.finish(posted ? .success : .failed)
             return
         }
         let vKeyCode = CGKeyCode(KeyCode.virtualKeyCode(
@@ -705,10 +725,12 @@ extension ClipboardService {
               let keyUp = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: false) else {
             if let targetApplication,
                NSWorkspace.shared.frontmostApplication?.processIdentifier != targetApplication.processIdentifier {
+                shortcutPost?.finish(.targetChanged)
                 NSSound.beep()
                 return
             }
-            runAppleScriptPaste(shortcut: shortcut)
+            let posted = runAppleScriptPaste(shortcut: shortcut)
+            shortcutPost?.finish(posted ? .success : .failed)
             return
         }
 
@@ -722,6 +744,7 @@ extension ClipboardService {
            targetApplication.isTerminated
             || !targetApplication.isActive
             || NSWorkspace.shared.frontmostApplication?.processIdentifier != targetApplication.processIdentifier {
+            shortcutPost?.finish(.targetChanged)
             NSSound.beep()
             return
         }
@@ -730,6 +753,7 @@ extension ClipboardService {
         let keyUpDelay = TimeInterval(PasteDeliveryGuardCore.keyDownToKeyUpDelayMilliseconds) / 1000.0
         DispatchQueue.main.asyncAfter(deadline: .now() + keyUpDelay) {
             keyUp.post(tap: .cgSessionEventTap)
+            shortcutPost?.finish()
         }
     }
 
@@ -834,14 +858,12 @@ extension ClipboardService {
         return claudeSessionIDRegex.firstMatch(in: value, range: range)?.range == range
     }
 
-    private func runAppleScriptPaste(shortcut: SimulatedPasteShortcut = .commandV) {
+    private func runAppleScriptPaste(shortcut: SimulatedPasteShortcut = .commandV) -> Bool {
         let script = "tell application \"System Events\" to keystroke \"v\" using \(shortcut.appleScriptModifier) down"
         var error: NSDictionary?
-        if let appleScript = NSAppleScript(source: script) {
-            _ = appleScript.executeAndReturnError(&error)
-        }
-        if let error {
-            log.warn("AppleScript paste failed: \(error)")
-        }
+        guard let appleScript = NSAppleScript(source: script) else { return false }
+        _ = appleScript.executeAndReturnError(&error)
+        if let error { log.warn("AppleScript paste failed: \(error)") }
+        return error == nil
     }
 }

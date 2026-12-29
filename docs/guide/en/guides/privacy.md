@@ -140,14 +140,17 @@ Click **Clear** to remove it.
 
 ## Analytics
 
-**Share Analytics Data**, under **Analytics Data**, is off by default. When on, Deck uploads a report every day at 15:00. The report contains:
+**Share Analytics Data** is off by default. Deck keeps your choice when you update. If sharing was on, Deck automatically sends the new daily summaries after the update. Select **View Privacy Policy…** at the end of the note to learn how the data is used. When sharing is on, **Preview** shows the current and pending reports on your Mac without sending them.
 
-- memory usage from the last 24 hours
-- warning and error lines from Deck's log
-- the Deck and macOS versions, your language and time zone
-- your Mac's device name and a random ID
+- Deck counts attempts, outcomes and time ranges for actions such as opening the panel, saving a copy, searching and pasting. It also measures OCR, plugins, AI replies, sync and update checks.
+- It counts warnings and errors by source file, line and optional error code. It records interrupted runs, CPU time, memory use and pressure, disk activity and wakeups. A force quit can count as an interruption.
+- Each report includes the day, Deck version and build, macOS version, processor architecture, a random report ID and a random ID that changes each time you turn sharing back on.
+- Reports distinguish missing, limited and full Accessibility access, the Input Monitoring check and whether history encryption is on. Deck separately counts attempts to start listening for shortcuts because the system's permission check can be stale. No keystrokes are recorded.
+- Deck counts outcomes of normal history key access, opening the database, encryption changes, export reads and restores. This includes whether Deck corrected encryption flags. Cancellation, blocked interaction, authentication failure, an unreadable item and an invalid Keychain are separate results. Diagnostics never asks for a key or prompts for permission.
 
-It is not designed to contain clipboard content, but log lines are sent as they were written. Turn the setting off to stop uploads.
+The reports exclude keys, Keychain item contents, accounts, clipboard content, search terms, conversations, app and plugin names, file paths, log messages, device name, language and time zone.
+
+Deck sends completed reports at 15:00 local time or when it next starts. It retries unsent reports for up to seven days after the reporting period ends. Turning sharing off stops collection and removes pending reports. Reports already received expire after about seven days.
 
 ## Where your data is stored
 

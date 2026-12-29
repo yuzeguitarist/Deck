@@ -85,6 +85,7 @@ extension AIService {
         toolContext.folders = conversation.folders
         toolContext.history = conversation.messages
         return AsyncThrowingStream { continuation in
+            let reply = Diagnostics.begin(.aiReply)
             let scripts = AIRunningScripts()
             toolContext.progress = { scripts.note($0) }
             let toolContext = toolContext
@@ -114,8 +115,19 @@ extension AIService {
                         AIModelLimits.learn(window: window, of: type, model: model)
                         try await self.write(&draft, turn: turn, window: window, continuation: continuation)
                     }
+                    reply?.finish()
                 } catch {
                     let wasCancelled = Task.isCancelled
+                    if wasCancelled || error is CancellationError {
+                        reply?.finish(.cancelled)
+                    } else {
+                        switch error {
+                        case AIProviderError.cancelled: reply?.finish(.cancelled)
+                        case AIProviderError.network: reply?.finish(.networkFailed)
+                        case AIProviderError.invalidResponse, AIProviderError.incomplete: reply?.finish(.invalidResponse)
+                        default: reply?.finish(.failed)
+                        }
+                    }
                     if !wasCancelled, case AIProviderError.invalidResponse(let reason) = error {
                         await log.error("AI service: invalid provider response (length=\(reason.count))")
                     }
