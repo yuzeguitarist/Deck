@@ -127,7 +127,6 @@ enum PrefKey: String {
     case searchMode  // exact, fuzzy, regex, mixed
     // Diagnostics Upload
     case diagnosticsUploadEnabled
-    case diagnosticsLastUploadAt
     case diagnosticsClientId
     // Bank Card Detection
     case ignoreBankCardNumbers

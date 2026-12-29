@@ -32154,53 +32154,6 @@
         }
       }
     },
-    "包含过去 24 小时的内存用量、脱敏后的警告和错误日志、版本、语言、时区及随机标识符。" : {
-      "comment" : "Footer of the analytics data setting: what the daily report contains.",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enthält Speichernutzung der letzten 24 Stunden, bereinigte Warnungs- und Fehlerprotokolle, Version, Sprache, Zeitzone sowie eine zufällige Kennung."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Includes memory use over the past 24 hours, redacted warning and error logs, version, language, time zone, and a random identifier."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Inclut l’utilisation mémoire des dernières 24 heures, les journaux d’avertissements et d’erreurs anonymisés, la version, la langue, le fuseau horaire et un identifiant aléatoire."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "過去 24 時間のメモリ使用量、個人情報を除去した警告・エラーログ、バージョン、言語、タイムゾーン、およびランダムな識別子が含まれます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "지난 24시간 동안의 메모리 사용량, 민감 정보가 제거된 경고 및 오류 로그, 버전, 언어, 시간대 및 무작위 식별자가 포함됩니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "包含过去 24 小时的内存用量、脱敏后的警告和错误日志、版本、语言、时区及随机标识符。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "包含過去 24 小時的記憶體用量、去識別化的警告與錯誤日誌、版本、語言、時區及隨機識別碼。"
-          }
-        }
-      }
-    },
     "包含过去 24 小时的内存用量、警告和错误日志、版本、语言和时区，以及电脑名称和随机标识符。" : {
       "comment" : "Footer of the analytics data setting: what the daily report contains.",
       "extractionState" : "stale",
@@ -50063,6 +50016,53 @@
         }
       }
     },
+    "按天汇总功能使用次数、结果、耗时、资源用量、异常退出和报错位置。包含辅助功能和输入监控权限、历史加密开关、历史密钥的钥匙串操作结果、版本、处理器架构和随机标识符。不含密钥、剪贴板内容、搜索词、对话或日志正文。关闭后清除待发送报告。" : {
+      "comment" : "Footer of the analytics data setting: what the daily report contains.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tagesberichte enthalten Nutzung, Ergebnisse, Dauer, Ressourcenverbrauch, unerwartete Abbrüche, Warn- und Fehlerstellen, Zugriffsrechte für Bedienungshilfen und Eingabeüberwachung, Verschlüsselungsstatus des Verlaufs, Ergebnisse der Schlüsselbundzugriffe für den Verlauf, Versionen, Prozessorarchitektur und zufällige IDs. Schlüssel, Zwischenablageinhalte, Suchbegriffe, Chats und Protokolltexte sind ausgeschlossen. Ausschalten löscht ausstehende Berichte."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Daily summaries include feature usage, outcomes and timings, resource use, unexpected exits, warning and error locations, Accessibility and Input Monitoring access, history encryption status, Keychain results for the history key, versions, processor architecture and random IDs. Keys, clipboard contents, search terms, chats and log messages are excluded. Turning this off clears unsent reports."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les rapports quotidiens indiquent utilisation, résultats, durées, ressources, arrêts inattendus, emplacement des alertes et erreurs, autorisations d’accessibilité et de surveillance de la saisie, chiffrement de l’historique, résultats des accès au trousseau pour sa clé, versions, architecture et identifiants aléatoires. Ils excluent les clés, le presse-papiers, les recherches, les discussions et le texte des journaux. Désactiver le partage efface les rapports en attente."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "毎日の集計には機能の使用回数、結果、所要時間、リソース使用量、予期しない終了、警告やエラーの発生箇所、アクセシビリティと入力監視の権限、履歴の暗号化設定、履歴の鍵に対するキーチェーン操作の結果、バージョン、プロセッサのアーキテクチャ、ランダムな識別子が含まれます。鍵、クリップボードの内容、検索語、会話、ログ本文は含まれません。オフにすると未送信のレポートを削除します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기능 사용 횟수, 결과, 소요 시간, 리소스 사용량, 예기치 않은 종료, 경고 및 오류 위치, 손쉬운 사용 및 입력 모니터링 권한, 기록 암호화 설정, 기록 키에 대한 키체인 작업 결과, 버전, 프로세서 아키텍처와 임의 식별자를 매일 집계합니다. 키, 클립보드 내용, 검색어, 대화 및 로그 본문은 제외됩니다. 끄면 미전송 보고서가 삭제됩니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按天汇总功能使用次数、结果、耗时、资源用量、异常退出和报错位置。包含辅助功能和输入监控权限、历史加密开关、历史密钥的钥匙串操作结果、版本、处理器架构和随机标识符。不含密钥、剪贴板内容、搜索词、对话或日志正文。关闭后清除待发送报告。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按日彙總功能使用次數、結果、耗時、資源用量、異常結束和錯誤位置。包含輔助使用和輸入監控權限、歷史記錄加密開關、歷史密鑰的鑰匙圈操作結果、版本、處理器架構和隨機識別碼。不含密鑰、剪貼簿內容、搜尋詞、對話或日誌內文。關閉後清除待傳送報告。"
+          }
+        }
+      }
+    },
     "按应用获取剪贴板" : {
       "localizations" : {
         "de" : {
@@ -61304,6 +61304,53 @@
         }
       }
     },
+    "查看隐私政策…" : {
+      "comment" : "Link after the analytics disclosure",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Datenschutzrichtlinie anzeigen…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View Privacy Policy…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consulter la politique de confidentialité…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プライバシーポリシーを表示…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "개인정보 처리방침 보기…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看隐私政策…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看隱私權政策…"
+          }
+        }
+      }
+    },
     "标签" : {
       "localizations" : {
         "de" : {
@@ -65308,6 +65355,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此模型支援的思考強度：%@"
+          }
+        }
+      }
+    },
+    "此版本未配置分析数据上传。" : {
+      "comment" : "Analytics unavailable in this build",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Build ist nicht für das Senden von Analysedaten eingerichtet."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This build is not configured to send analytics."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette version n’est pas configurée pour envoyer des données d’analyse."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このビルドでは解析データの送信が設定されていません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 빌드에는 분석 데이터 전송이 설정되어 있지 않습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此版本未配置分析数据上传。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此版本未設定分析資料上傳。"
           }
         }
       }

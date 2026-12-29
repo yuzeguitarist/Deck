@@ -11,12 +11,14 @@ final class SecurityService {
     static let shared = SecurityService()
 
     /// The key of the history. Only loading it may bring up a question of macOS, and what loads it suspends.
-    nonisolated static let historyKey: KeychainKeySource = {
+    nonisolated static let historyKey = KeychainKeySource(items: historyItems.reportingHistoryAccess())
+
+    private nonisolated static var historyItems: KeychainKeyItems {
         #if DEBUG
-        if MemOptIsolation.isActive { return KeychainKeySource(items: .isolated("history")) }
+        if MemOptIsolation.isActive { return .isolated("history") }
         #endif
-        return KeychainKeySource(items: .loginKeychain(service: "com.deck.encryption", account: "master-key"))
-    }()
+        return .loginKeychain(service: "com.deck.encryption", account: "master-key")
+    }
 
     /// The key of the passphrase for hidden messages.
     nonisolated static let passphraseKey: KeychainKeySource = {
@@ -222,11 +224,17 @@ final class SecurityService {
     /// The key is in the memory as well until the caller suspends again, for items that load their parts without suspending.
     static func prepareKey() async -> HistoryCipher? {
         guard DeckUserDefaults.securityModeEnabled else { return HistoryCipher(key: nil) }
+        let access = Diagnostics.begin(.historyKeyAccess)
+        let wasSuppressed = access != nil && historyKey.isRefused
         defer { updateAccess() }
         while let key = try? await historyKey.load(creating: true).get() {
             // The screen may lock before the caller goes on.
-            if historyKey.key != nil { return HistoryCipher(key: key) }
+            if historyKey.key != nil {
+                access?.finish()
+                return HistoryCipher(key: key)
+            }
         }
+        access?.finish(wasSuppressed ? .retrySuppressed : .keyUnavailable)
         return nil
     }
 

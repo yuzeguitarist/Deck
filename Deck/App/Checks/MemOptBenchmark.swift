@@ -60,6 +60,8 @@ enum MemOptBenchmark {
             try await checkHybridPaging(manager: manager, dbPath: dbPath, active: active)
         case "paging":
             try await checkPaging(manager: manager, dbPath: dbPath)
+        case "diagnostics":
+            try await checkDiagnostics(storage: storage)
         case "deferred-text":
             try await checkDeferredSearchText(manager: manager)
         case "semantic-backfill-check":

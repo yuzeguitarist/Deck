@@ -2,7 +2,7 @@
 
 import Foundation
 
-/// Rebuilds reports from structured fields only, including when reading older free-form logs.
+/// The previous release’s privacy boundary, kept only as an independent reference for regression tests.
 nonisolated enum DiagnosticsLogSanitizer {
     private static let maxLinesPerFile = 200
     private static let isoWithFractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)

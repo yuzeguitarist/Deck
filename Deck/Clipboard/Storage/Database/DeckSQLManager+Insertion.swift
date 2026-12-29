@@ -613,16 +613,23 @@ extension DeckSQLManager {
         scheduleSemanticEmbedding: Bool = true,
         expectedStorageGeneration: UInt64? = nil
     ) async -> Int64 {
+        let write = Diagnostics.begin(.historyWrite)
         guard !encryptionMigrationInProgress else { return -1 }
         if let expectedStorageGeneration, currentStorageGeneration != expectedStorageGeneration { return -1 }
         // Before the lease, which others wait for: macOS may be asking the person.
-        guard let cipher = await SecurityService.prepareKey() else { return -1 }
+        guard let cipher = await SecurityService.prepareKey() else {
+            write?.finish(.keyUnavailable)
+            return -1
+        }
         let requiresLease = needsBlobLease(for: item)
         let lease = requiresLease ? await BlobStorage.acquireStagingLease() : nil
         guard !encryptionMigrationInProgress else { return -1 }
-        guard item.blobPath == nil || lease != nil else { return -1 }
         defer { withExtendedLifetime(lease) {} }
-        guard let payload = await prepareInsertPayload(for: item, lease: lease, cipher: cipher) else { return -1 }
+        guard item.blobPath == nil || lease != nil,
+              let payload = await prepareInsertPayload(for: item, lease: lease, cipher: cipher) else {
+            write?.finish(.prepareFailed)
+            return -1
+        }
 
         let result: (rowId: Int64, usedUpsert: Bool)? = await withDBAsync {
             guard !self.encryptionMigrationInProgress, cipher.isCurrent,
@@ -632,7 +639,11 @@ extension DeckSQLManager {
             return try self.insertPreparedPayload(payload, using: db, table: table)
         }
 
-        guard let result, result.rowId > 0 else { return -1 }
+        guard let result else {
+            write?.finish(.databaseFailed)
+            return -1
+        }
+        guard result.rowId > 0 else { return -1 }
         if let expectedStorageGeneration, currentStorageGeneration != expectedStorageGeneration { return -1 }
 
         // Invalidate only this id in the search cache (cheaper than nuking everything).
@@ -644,6 +655,7 @@ extension DeckSQLManager {
            shouldScheduleSemanticEmbedding(for: payload) {
             scheduleSemanticEmbeddingUpdate(id: result.rowId, searchText: payload.searchTextPlain)
         }
+        write?.finish()
         return result.rowId
     }
 

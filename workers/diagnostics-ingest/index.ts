@@ -1,5 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
+import { validReport } from "./report.ts";
+
 export interface Env {
   REPORTS: R2Bucket;
   UPLOAD_TOKEN: string; // Worker Secret
@@ -64,7 +66,7 @@ function json(data: unknown, status = 200): Response {
   // No pretty printing, to save CPU and response size
   return new Response(JSON.stringify(data), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8" },
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
   });
 }
 
@@ -154,7 +156,8 @@ export default {
       }
 
       // Upload
-      if (req.method === "POST" && url.pathname === "/v1/report") {
+      const daily = url.pathname === "/v2/report";
+      if (req.method === "POST" && (daily || url.pathname === "/v1/report")) {
         if (!(await isAuthorized(req, uploadToken))) return unauthorized();
 
         const contentType = normalizeContentType(req.headers.get("content-type"));
@@ -190,6 +193,25 @@ export default {
         }
         if (declaredLength !== null && payload.byteLength !== declaredLength) {
           return badRequest("Content-Length mismatch");
+        }
+
+        if (daily) {
+          if (contentType !== "application/json" || contentEncoding) return new Response("Expected JSON", { status: 415 });
+          let report: unknown;
+          try {
+            report = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(payload));
+          } catch {
+            return badRequest("Invalid JSON");
+          }
+          if (!validReport(report)) return badRequest("Invalid diagnostics report");
+          // Never store raw bytes or caller-provided metadata on this route. A replay must not reset retention.
+          const key = `v2/${report.day}/${report.reportId.toLowerCase()}.json`;
+          const stored = await env.REPORTS.put(key, JSON.stringify(report), {
+            onlyIf: new Headers({ "If-None-Match": "*" }),
+            httpMetadata: { contentType: "application/json" },
+            customMetadata: { clientId: report.clientId, schema: "2" },
+          });
+          return json({ reportId: report.reportId }, stored ? 201 : 200);
         }
 
         const clientId = cleanId(req.headers.get("X-Client-Id") || "unknown");
@@ -237,8 +259,8 @@ export default {
         return json({
           ok: true,
           prefix,
-          cursor: listed.cursor ?? null,
-          truncated: Boolean(listed.truncated),
+          cursor: listed.truncated ? listed.cursor : null,
+          truncated: listed.truncated,
           objects: listed.objects.map((o) => ({
             key: o.key,
             size: o.size,
@@ -264,7 +286,7 @@ export default {
         const safeDownloadType = normalizeContentType(headers.get("content-type")) ?? "application/octet-stream";
         headers.set("content-type", safeDownloadType);
         headers.set("etag", obj.httpEtag);
-        headers.set("cache-control", "private, max-age=60");
+        headers.set("cache-control", "no-store");
         headers.set("content-disposition", "attachment");
         headers.set("x-content-type-options", "nosniff");
         headers.set("content-security-policy", "default-src 'none'; sandbox");

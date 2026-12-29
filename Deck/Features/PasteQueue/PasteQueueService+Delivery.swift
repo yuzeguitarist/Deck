@@ -45,8 +45,11 @@ extension PasteQueueService {
     }
 
     enum PasteDeliveryOutcome {
+        enum Stop {
+            case permissionDenied, targetChanged, clipboardChanged, scriptFailed
+        }
         case delivered
-        case aborted(beep: Bool)
+        case aborted(Stop)
     }
 
     #if DEBUG
@@ -476,6 +479,10 @@ extension PasteQueueService {
         reconcilePasteStackLifecycleObservers()
         reconcileGlobalEventTap()
 
+        let recordInHistory = switch commit.kind {
+        case .single(_, _, _, let record, _), .pasteAll(_, _, let record): record
+        }
+        let delivery = recordInHistory ? Diagnostics.begin(.queuePaste) : nil
         let generation = commit.generation
         let targetApp = expectedTargetPID.flatMap { NSRunningApplication(processIdentifier: $0) }
             ?? NSWorkspace.shared.frontmostApplication
@@ -493,6 +500,7 @@ extension PasteQueueService {
             prePostDelay: prePostDelay,
             generation: generation,
             onDispatched: { [weak self] in
+                delivery?.finish()
                 self?.commitInFlightPaste(generation: generation)
             }
         ) { [weak self] outcome in
@@ -507,7 +515,13 @@ extension PasteQueueService {
                 self.reconcilePasteStackLifecycleObservers()
                 self.reconcileGlobalEventTap()
                 self.drainNextPendingPasteRequest()
-            case .aborted(let shouldBeep):
+            case .aborted(let reason):
+                switch reason {
+                case .permissionDenied: delivery?.finish(.permissionDenied)
+                case .targetChanged: delivery?.finish(.targetChanged)
+                case .clipboardChanged: delivery?.finish(.clipboardChanged)
+                case .scriptFailed: delivery?.finish(.failed)
+                }
                 self.pendingPasteRequests.removeAll()
                 self.notePasteClaimStateChanged()
                 self.reconcilePasteStackLifecycleObservers()
@@ -515,7 +529,7 @@ extension PasteQueueService {
                 if self.shouldShowHUD {
                     PasteQueueHUDController.shared.update()
                 }
-                if shouldBeep {
+                if reason == .scriptFailed {
                     NSSound.beep()
                 }
                 log.warn("Aborted synthetic paste delivery before dispatch; kept Paste Stack intact")
@@ -577,7 +591,7 @@ extension PasteQueueService {
     ) {
         let permission = Self.pastePermission
         if permission == .limited {
-            completion(.aborted(beep: false))
+            completion(.aborted(.permissionDenied))
             return
         }
         #if DEBUG
@@ -609,13 +623,13 @@ extension PasteQueueService {
             // Abort keystroke replay if focus moved to a different app before delivery (CR-M4).
             if let expectedTargetPID,
                NSWorkspace.shared.frontmostApplication?.processIdentifier != expectedTargetPID {
-                completion(.aborted(beep: false))
+                completion(.aborted(.targetChanged))
                 return
             }
             // Abort keystroke replay if another app overwrote the pasteboard before delivery (CR-M5).
             if let expectedPasteboardChangeCount,
                ClipboardService.shared.pasteboard.changeCount != expectedPasteboardChangeCount {
-                completion(.aborted(beep: false))
+                completion(.aborted(.clipboardChanged))
                 return
             }
 
@@ -673,12 +687,12 @@ extension PasteQueueService {
     ) {
         if let expectedTargetPID,
            NSWorkspace.shared.frontmostApplication?.processIdentifier != expectedTargetPID {
-            completion(.aborted(beep: false))
+            completion(.aborted(.targetChanged))
             return
         }
         if let expectedPasteboardChangeCount,
            ClipboardService.shared.pasteboard.changeCount != expectedPasteboardChangeCount {
-            completion(.aborted(beep: false))
+            completion(.aborted(.clipboardChanged))
             return
         }
 
@@ -686,7 +700,7 @@ extension PasteQueueService {
         let succeeded = runAppleScriptPaste(shortcut: shortcut)
         guard succeeded else {
             appleScriptPasteInFlightCount = max(0, appleScriptPasteInFlightCount - 1)
-            completion(.aborted(beep: true))
+            completion(.aborted(.scriptFailed))
             return
         }
 

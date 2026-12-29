@@ -13,6 +13,7 @@ struct PrivacySettingsView: View {
     @State private var ignoreBankCardNumbers = DeckUserDefaults.ignoreBankCardNumbers
     @State private var ignoreIdentityNumbers = DeckUserDefaults.ignoreIdentityNumbers
     @State private var diagnosticsUploadEnabled = DeckUserDefaults.diagnosticsUploadEnabled
+    @State private var reportPreview: String?
 
     var body: some View {
         SettingsPage {
@@ -87,20 +88,62 @@ struct PrivacySettingsView: View {
 
             SettingsSection(
                 NSLocalizedString("分析数据", comment: "Settings section: Analytics data"),
-                footer: NSLocalizedString("包含过去 24 小时的内存用量、脱敏后的警告和错误日志、版本、语言、时区及随机标识符。", comment: "Footer of the analytics data setting: what the daily report contains.")
+                attributedFooter: Self.analyticsFooter
             ) {
                 SettingsToggleRow(
                     title: NSLocalizedString("共享分析数据", comment: "Upload analytics data"),
-                    subtitle: NSLocalizedString("每天自动发送分析数据，帮助改进 Deck 的稳定性", comment: "Auto upload analytics data daily at 3 PM"),
-                    isOn: $diagnosticsUploadEnabled,
+                    subtitle: DiagnosticsUploadService.isConfigured
+                        ? NSLocalizedString("每天自动发送分析数据，帮助改进 Deck 的稳定性", comment: "Auto upload analytics data daily at 3 PM")
+                        : NSLocalizedString("此版本未配置分析数据上传。", comment: "Analytics unavailable in this build"),
+                    isOn: Binding {
+                        diagnosticsUploadEnabled
+                    } set: { enabled in
+                        DiagnosticsUploadService.shared.setEnabled(enabled)
+                        diagnosticsUploadEnabled = DeckUserDefaults.diagnosticsUploadEnabled
+                    },
                     showDivider: false
                 )
-                .onChange(of: diagnosticsUploadEnabled) { _, newValue in
-                    DiagnosticsUploadService.shared.setEnabled(newValue)
+                .disabled(!DiagnosticsUploadService.isConfigured && !diagnosticsUploadEnabled)
+            } accessory: {
+                if diagnosticsUploadEnabled, let recorder = Diagnostics.current {
+                    Button(NSLocalizedString("预览", comment: "Preview analytics reports")) {
+                        Task {
+                            let preview = await recorder.preview()
+                            if Diagnostics.current === recorder { reportPreview = preview }
+                        }
+                    }
+                    .buttonStyle(SettingsQuietButtonStyle())
                 }
+            }
+            .sheet(isPresented: Binding { reportPreview != nil } set: { if !$0 { reportPreview = nil } }) {
+                VStack(alignment: .leading, spacing: SettingsMetrics.rowSpacing) {
+                    HStack {
+                        Text(NSLocalizedString("分析数据", comment: "Settings section: Analytics data"))
+                            .font(.headline)
+                        Spacer()
+                        Button(NSLocalizedString("关闭", comment: "Close")) { reportPreview = nil }
+                            .buttonStyle(SettingsButtonStyle())
+                            .keyboardShortcut(.cancelAction)
+                    }
+                    ScrollView([.horizontal, .vertical]) {
+                        Text(verbatim: reportPreview ?? "")
+                            .font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                    }
+                }
+                .padding(SettingsMetrics.contentHorizontalPadding)
+                .frame(width: 520, height: 420)
             }
         }
     }
+
+    private static let analyticsFooter: AttributedString = {
+        var note = AttributedString(NSLocalizedString("按天汇总功能使用次数、结果、耗时、资源用量、异常退出和报错位置。包含辅助功能和输入监控权限、历史加密开关、历史密钥的钥匙串操作结果、版本、处理器架构和随机标识符。不含密钥、剪贴板内容、搜索词、对话或日志正文。关闭后清除待发送报告。", comment: "Footer of the analytics data setting: what the daily report contains."))
+        var policy = AttributedString(NSLocalizedString("查看隐私政策…", comment: "Link after the analytics disclosure"))
+        policy.link = DeckSupportLinks.legal("privacy")
+        note += AttributedString(" ") + policy
+        return note
+    }()
 
     private var ignoredAppsSection: some View {
         SettingsSection(

@@ -368,6 +368,7 @@ extension ClipboardService {
             return
         }
 
+        let capture = Diagnostics.begin(.capture)
         guard let snapshot = makePasteboardSnapshot(
             sourceApp: sourceApp,
             expectedChangeCount: captureChangeCount,
@@ -378,6 +379,7 @@ extension ClipboardService {
                 hasPendingCheckForChanges = true
                 adjustPollInterval(success: false)
             } else {
+                capture?.finish(.failed)
                 changeCount = captureChangeCount
                 adjustPollInterval(success: true)
             }
@@ -540,6 +542,7 @@ extension ClipboardService {
             }
         }
 
+        capture?.finish()
         dataStore.addParsedItemWithRules(workingItem)
         acknowledgeCapture()
         adjustPollInterval(success: true)

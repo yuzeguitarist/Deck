@@ -233,6 +233,7 @@ extension AppDelegate: NSApplicationDelegate {
         }
         agentTermSignalSource?.cancel()
         agentTermSignalSource = nil
+        if Diagnostics.current != nil { DiagnosticsUploadService.shared.stop(discard: false) }
     }
 
     /// Routes POSIX SIGTERM through clean `DeckAgent` lease handback before termination
@@ -265,7 +266,12 @@ extension AppDelegate: NSApplicationDelegate {
     }
 
     private func initializeApp() {
-        defer { isInitialized = true }
+        if DeckUserDefaults.diagnosticsUploadEnabled { DiagnosticsUploadService.shared.start() }
+        let initialization = Diagnostics.begin(ProcessRenewal.previousProcess == nil ? .startup : .renewal)
+        defer {
+            isInitialized = true
+            initialization?.finish()
+        }
         logInputMonitoringStartupState()
 
         setupMenuBar()
@@ -358,11 +364,6 @@ extension AppDelegate: NSApplicationDelegate {
             UpdateService.shared.markStartupArtifactCleanupCompleted()
             let didRemovePostUpdateArtifacts = didRemoveCurrentUpdate || removedBackups > 0
             schedulePostUpdateCongratsIfNeeded(didRemoveCurrentUpdate: didRemovePostUpdateArtifacts)
-        }
-
-        // Schedule diagnostics uploads only when enabled (avoids eager URLSession/CFNetwork init at launch).
-        if DeckUserDefaults.diagnosticsUploadEnabled {
-            DiagnosticsUploadService.shared.start()
         }
 
         ProcessRenewal.shared.start()

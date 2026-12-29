@@ -705,6 +705,7 @@ final class DeckViewModel {
                     await self.deliverPaste(
                         for: group.count == 1 ? group[0] : nil,
                         to: app,
+                        target: Diagnostics.begin(.pasteTarget),
                         expectedPasteboardChangeCount: expectedChangeCount
                     )
                     try? await Task.sleep(for: .milliseconds(350))
@@ -787,12 +788,15 @@ final class DeckViewModel {
         fallbackToPreviousApplication: Bool = true,
         expectedPasteboardChangeCount: Int? = nil
     ) {
+        let target = Diagnostics.begin(.pasteTarget)
         let permission = PastePermission.current
         // The item is already on the clipboard. Respect a limited grant without prompting on every paste.
-        if permission == .limited { return }
-        if permission == .missing {
-            log.warn("Accessibility permission not granted")
-            AccessibilityPermission.ask()
+        guard permission == .granted else {
+            target?.finish(.permissionDenied)
+            if permission == .missing {
+                log.warn("Accessibility permission not granted")
+                AccessibilityPermission.ask()
+            }
             return
         }
         
@@ -803,6 +807,7 @@ final class DeckViewModel {
             await self?.deliverPaste(
                 for: item,
                 to: destinationApp,
+                target: target,
                 expectedPasteboardChangeCount: expectedPasteboardChangeCount
             )
         }
@@ -811,10 +816,12 @@ final class DeckViewModel {
     private func deliverPaste(
         for item: ClipboardItem?,
         to app: NSRunningApplication?,
+        target: Diagnostics.Measurement?,
         expectedPasteboardChangeCount: Int? = nil
     ) async {
         if let app {
             guard !app.isTerminated else {
+                target?.finish(.targetChanged)
                 NSSound.beep()
                 return
             }
@@ -829,6 +836,7 @@ final class DeckViewModel {
             guard !app.isTerminated,
                   app.isActive,
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else {
+                target?.finish(.targetChanged)
                 NSSound.beep()
                 return
             }
@@ -836,8 +844,10 @@ final class DeckViewModel {
         await ClipboardService.shared.waitForConflictingModifiersToClear(for: item, targetApplication: app)
         if let expectedPasteboardChangeCount,
            ClipboardService.shared.pasteboard.changeCount != expectedPasteboardChangeCount {
+            target?.finish(.clipboardChanged)
             return
         }
+        target?.finish()
         postPasteShortcut(for: item, targetApplication: app)
     }
 

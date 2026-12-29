@@ -1,6 +1,6 @@
 # Deck Privacy Policy
 
-Version 2026-12-24.1. Effective 24 December 2026.
+Version 2026-12-28.1. Effective when Deck first releases the daily summaries described in Section 6.2.
 
 This policy explains what personal information is processed when you use Deck, Deck for iPhone and iPad,
 the Deck Services and the Website, who processes it, and what your rights are. It is a notice, not a
@@ -52,17 +52,19 @@ offered there.
 ## 3. What Deck stores on your Mac
 
 3.1 Deck stores your clipboard history and the files that belong to it in its storage folder, which is
-`~/Library/Application Support/Deck` unless you choose another. It keeps your AI conversations and its
-logs under `~/Library/Application Support/Deck`, your settings in the macOS preferences system, secrets
-in the macOS Keychain, the plugins that you install in `~/.deck/scripts`, and downloaded updates in
-`~/Library/Caches/Deck`. We receive none of this, except what you send us as Sections 6 and 7 describe.
+`~/Library/Application Support/Deck` unless you choose another. It keeps your AI conversations, logs
+and local diagnostic reports under `~/Library/Application Support/Deck`, your settings in the macOS
+preferences system, secrets in the macOS Keychain, the plugins that you install in `~/.deck/scripts`,
+and downloaded updates in `~/Library/Caches/Deck`. We receive none of this, except what you send us as
+Sections 6 and 7 describe.
 
 3.2 Deck does not encrypt your history unless you turn on Biometric Protection. With Biometric
 Protection on, Deck encrypts the content of history items with a key kept in the macOS Keychain. Some
 details of each item stay unencrypted, including its type, its time, its size, an identifier derived
 from its content, and the location of the app that it came from. Deck encrypts the memories and notes
 of its AI features separately. Deck does not encrypt files received from other devices, AI
-conversations, logs, exports that you make, or backups made before you turned Biometric Protection on.
+conversations, logs, local diagnostic reports, exports that you make, or backups made before you
+turned Biometric Protection on.
 
 3.3 Deck keeps the API keys of your AI accounts in the macOS Keychain, and the last four characters of
 each key in its settings so that it can show which key is in use. If you sign in with ChatGPT, Deck
@@ -310,26 +312,53 @@ by IP address, and stores the IP address with the date and the count until the d
 count update checks. Cloudflare processes your IP address to deliver each response and keeps technical
 logs of requests.
 
-6.2 **Diagnostics (off by default).** If you turn on Share Analytics Data, Deck uploads a report to
-our diagnostics service once a day. The report contains:
+6.2 **Diagnostics (off by default).** Deck keeps your Share Analytics Data setting when you update.
+If sharing was on before the update, Deck automatically sends the daily summaries described here.
+While sharing is on, you can use Preview to inspect the reports on your Mac. Deck aggregates the
+following information on your Mac.
 
-(a) the name of your Mac and a random identifier that Deck created for your installation;
+(a) the reporting day, Deck version and build, macOS version, processor architecture, a random
+identifier for the report and a random identifier that links reports from this installation until
+you turn sharing off and on again,
 
-(b) the versions of Deck and macOS, your language and your time zone;
+(b) counts, outcomes and duration ranges for startup and process renewal, opening the panel, capturing
+and saving items, pasting, searches by mode, text recognition, plugin runs, AI replies, sync and
+update checks,
 
-(c) Deck's memory use during the last 24 hours; and
+(c) counts of runs and interruptions, resource samples, peak sampled memory use, memory pressure
+events, CPU and awake time, disk reads and writes and wakeups,
 
-(d) up to 200 warning, error and crash lines from each of up to two of Deck's log files: the files of
-the days that the report covers or, if there are none, the most recent files, which can be older than 24
-hours. These lines are sent as they were written. They can contain file paths that include your macOS
-user name, the names and IP addresses of devices that you shared with, addresses that plugins requested,
-links that opened Deck, the names of tags, the output of commands that Deck ran to install DeckClip, and
-error messages from plugins, which can include part of the text that a plugin was processing. They are
-not designed to contain the content of clipboard items.
+(d) counts of warnings and errors by severity, Deck source filename, line and, where available,
+numeric error code, and
 
-We use the reports to find and fix defects. They are stored on Cloudflare, which deletes each report
-about 7 days after it was uploaded. Our service does not add your IP address to a report; Cloudflare
-processes it to handle the request. You can stop the uploads at any time by turning the setting off.
+(e) Deck's effective Accessibility access, the result of the Input Monitoring permission check,
+whether history encryption is enabled, and counts, outcomes and duration ranges for enabling
+shortcut monitoring, accessing the history key in the Keychain, preparing the history database
+(including whether Deck corrected encryption flags),
+changing its encryption, reading it for export and preparing an encrypted backup for recovery.
+
+Diagnostics does not request any permissions or read the Keychain on its own. The summaries
+exclude keystrokes, keys, Keychain item contents and account names, clipboard content, search terms, conversations,
+the names of apps and plugins you use, file paths, log messages, individual event times, the name
+of your Mac, your language and your time zone. A run can be marked interrupted if you force quit Deck.
+
+The reporting day ends at 15:00 local time. Deck starts a separate summary when it observes a change
+in the build, system version, these permissions or the history encryption setting.
+It sends completed reports to our diagnostics service at that time or on startup. If delivery fails,
+Deck retries on those occasions for up to seven days after the reporting day ends. It discards expired
+reports when it next processes them. Turning sharing off stops collection and removes unsent reports.
+It does not recall reports already sent.
+
+In versions 1.4.8 and 1.4.9, sharing sends daily reports with a random installation identifier,
+app identifier, Deck version and build, macOS version, language, time zone, reporting times, upload
+trigger, memory samples and selected log files' names, dates, sizes and filtered entries. In 1.4.8
+those entries can include warning, error and crash messages with paths, links or other text from the
+operation that failed, even after filtering. In 1.4.9 Deck limits each entry to the time, severity,
+source location and optional numeric code. You can turn sharing off in those versions too.
+
+We use diagnostics to find and fix defects and assess performance and feature use. Cloudflare stores
+each report and deletes it about seven days after upload. Cloudflare processes your IP address to
+handle the request. Our service does not add it to the report.
 
 ## 7. What we receive through the Website and otherwise
 
@@ -392,7 +421,7 @@ you include.
 | Processing | Purpose | Basis |
 |---|---|---|
 | Update service | Deliver updates; limit abuse | Necessary to provide the service that you request; our legitimate interest in keeping it available |
-| Diagnostics | Find and fix defects | Your consent, given by turning the setting on |
+| Diagnostics | Find and fix defects and assess performance and feature use | Your consent, given by turning the setting on |
 | Website analytics | Understand how the Website is found and used | Our legitimate interest in measuring use of the Website with the limited information in Section 7.1 |
 | Survey | Learn what users need | Your consent, given by submitting |
 | Feedback form | Receive, publish and answer feedback | Your consent, given in the form |
@@ -464,11 +493,12 @@ processing, to withdraw consent, to receive it in a portable form, and to have t
 you.
 
 12.2 To exercise a right, write to <privacy@deckclip.app> and say which service and roughly which dates
-are concerned. Diagnostic reports are filed under the identifier of your installation, not under your
-name. To find yours, send us that identifier, which the command
-`defaults read com.yuzeguitar.Deck diagnosticsClientId` shows in Terminal, or the name of your Mac and
-the dates. We ask only for what we need to confirm that the request is yours. We answer within the
-time that the law allows, and in any case within 30 days.
+are concerned. To help us find diagnostic reports, send us the random identifier shown by running
+`defaults read com.yuzeguitar.Deck diagnosticsClientId` in Terminal. For daily summaries, Deck
+keeps the most recent identifier after you turn sharing off and replaces it when you turn it on again.
+If you have the identifier for an earlier period, include it for reports from that period. We ask only
+for what we need to confirm that the request is yours. We answer within the time that the law allows,
+and in any case within 30 days.
 
 12.3 You also have the right to complain to the data-protection authority of the place where you live
 or work, and to go to court.
