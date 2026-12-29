@@ -77,22 +77,10 @@ struct PreviewWindowContent: View {
         shownPath.map(FilePreviewRules.isPDF) ?? false
     }
 
-    /// Whether the content goes on below the bar at the bottom, blurred.
-    var scrollsBelowBar: Bool {
-        if item.isMissingFile { return false }
-        return isMarkdownPreview || isPDFPreview || item.itemType == .url || (canUseSmartAnalysis && !item.isFigmaClipboard && soleValue == nil)
-    }
-
     var body: some View {
         ZStack(alignment: .bottom) {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .overlay(alignment: .bottom) {
-                    if scrollsBelowBar {
-                        ProgressiveBlur(edge: .bottom)
-                            .frame(height: PreviewChromeMetrics.footerHeight)
-                    }
-                }
 
             infoBar
                 .environment(\.colorScheme, barLook.bottom.map { $0 ? .dark : .light } ?? colorScheme)

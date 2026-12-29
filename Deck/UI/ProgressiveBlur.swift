@@ -16,8 +16,8 @@ struct ProgressiveBlur: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) {}
 }
 
-private final class ProgressiveBlurView: NSView {
-    private let edge: Edge
+final class ProgressiveBlurView: NSView {
+    let edge: Edge
     private var backdrop: CALayer?
     /// From the edge to where the blur begins.
     private var length: CGFloat = 0

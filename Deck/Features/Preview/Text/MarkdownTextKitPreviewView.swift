@@ -6,7 +6,7 @@ import AppKit
 struct MarkdownTextKitPreviewView: NSViewRepresentable {
     let attributedText: NSAttributedString
     let textInset: NSSize
-    let scrollContentInsets: NSEdgeInsets
+    let ends: ScrollEnds
     var onScroll: ((CGFloat) -> Void)?
 
     final class TrackingClipView: NSClipView {
@@ -36,8 +36,7 @@ struct MarkdownTextKitPreviewView: NSViewRepresentable {
         var lastViewportWidth: CGFloat = 0
         var lastViewportHeight: CGFloat = 0
         var lastTextInset: NSSize = .zero
-        var lastScrollContentInsets: NSEdgeInsets = NSEdgeInsets()
-        var desiredScrollContentInsets: NSEdgeInsets = NSEdgeInsets()
+        var ends = ScrollEnds()
         var isApplyingScrollableLayout = false
         var hasPendingGeometryLayout = false
         /// Until another text has been laid out in a window of its real size.
@@ -61,8 +60,6 @@ struct MarkdownTextKitPreviewView: NSViewRepresentable {
         scrollView.autohidesScrollers = true
         scrollView.scrollerStyle = .overlay
         scrollView.borderType = .noBorder
-        scrollView.automaticallyAdjustsContentInsets = false
-        scrollView.contentInsets = scrollContentInsets
         scrollView.wantsLayer = true
         scrollView.layer?.backgroundColor = NSColor.clear.cgColor
         clipView.wantsLayer = true
@@ -91,7 +88,6 @@ struct MarkdownTextKitPreviewView: NSViewRepresentable {
         scrollView.documentView = textView
         scrollView.verticalScroller?.controlSize = .small
         context.coordinator.textView = textView
-        context.coordinator.desiredScrollContentInsets = scrollContentInsets
 
         let coordinator = context.coordinator
         clipView.onGeometryChange = { [weak coordinator, weak textView] in
@@ -103,7 +99,7 @@ struct MarkdownTextKitPreviewView: NSViewRepresentable {
                 defer { coordinator.hasPendingGeometryLayout = false }
                 guard let textView, coordinator.textView === textView else { return }
                 if let scrollView = textView.enclosingScrollView {
-                    Self.applyScrollContentInsetsIfNeeded(coordinator.desiredScrollContentInsets, to: scrollView)
+                    coordinator.ends.apply(to: scrollView)
                 }
                 Self.prewarmScrollableLayout(for: textView, coordinator: coordinator)
             }
@@ -127,19 +123,18 @@ struct MarkdownTextKitPreviewView: NSViewRepresentable {
         context.coordinator.onScroll = onScroll
         guard let textView = context.coordinator.textView else { return }
 
-        context.coordinator.desiredScrollContentInsets = scrollContentInsets
-
         if textView.textContainerInset != textInset {
             textView.textContainerInset = textInset
         }
-        Self.applyScrollContentInsetsIfNeeded(scrollContentInsets, to: nsView)
+        let endsChanged = context.coordinator.ends != ends
+        context.coordinator.ends = ends
+        ends.apply(to: nsView)
 
         let viewportWidth = max(nsView.contentView.bounds.width, 1)
         let viewportHeight = max(nsView.contentView.bounds.height, 1)
         let viewportChanged = abs(context.coordinator.lastViewportWidth - viewportWidth) > 0.5
         let viewportHeightChanged = abs(context.coordinator.lastViewportHeight - viewportHeight) > 0.5
         let insetChanged = context.coordinator.lastTextInset != textInset
-        let scrollInsetChanged = !Self.edgeInsetsEqual(context.coordinator.lastScrollContentInsets, scrollContentInsets)
         let contentChanged: Bool
         if let lastAttributedText = context.coordinator.lastAttributedText {
             contentChanged = lastAttributedText !== attributedText
@@ -147,14 +142,13 @@ struct MarkdownTextKitPreviewView: NSViewRepresentable {
             contentChanged = true
         }
 
-        guard contentChanged || viewportChanged || viewportHeightChanged || insetChanged || scrollInsetChanged else {
+        guard contentChanged || viewportChanged || viewportHeightChanged || insetChanged || endsChanged else {
             return
         }
 
         context.coordinator.lastViewportWidth = viewportWidth
         context.coordinator.lastViewportHeight = viewportHeight
         context.coordinator.lastTextInset = textInset
-        context.coordinator.lastScrollContentInsets = scrollContentInsets
 
         let isOtherText = contentChanged && textView.string != attributedText.string
         if contentChanged {
@@ -243,18 +237,6 @@ struct MarkdownTextKitPreviewView: NSViewRepresentable {
             precedingCR = unit == 0x000D
         }
         return lineCount
-    }
-
-    private static func applyScrollContentInsetsIfNeeded(_ desiredInsets: NSEdgeInsets, to scrollView: NSScrollView) {
-        guard !edgeInsetsEqual(scrollView.contentInsets, desiredInsets) else { return }
-        scrollView.contentInsets = desiredInsets
-    }
-
-    private static func edgeInsetsEqual(_ lhs: NSEdgeInsets, _ rhs: NSEdgeInsets) -> Bool {
-        abs(lhs.top - rhs.top) < 0.5 &&
-        abs(lhs.left - rhs.left) < 0.5 &&
-        abs(lhs.bottom - rhs.bottom) < 0.5 &&
-        abs(lhs.right - rhs.right) < 0.5
     }
 
     static func dismantleNSView(_ nsView: NSScrollView, coordinator: Coordinator) {

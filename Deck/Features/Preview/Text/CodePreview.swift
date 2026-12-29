@@ -6,34 +6,33 @@ import SwiftUI
 struct CodePreview: View {
     let text: String
     let language: SmartTextService.CodeLanguage
-    /// The height of what lies over the lower end.
-    let bottomInset: CGFloat
     let copy: (String) -> Void
 
-    private static let headerHeight: CGFloat = 42
-
     var body: some View {
-        CodeTextView(text: text, language: language, topInset: Self.headerHeight, bottomInset: bottomInset)
-            .background(Color(nsColor: .textBackgroundColor).opacity(0.18))
-            .overlay(alignment: .top) {
-                ZStack {
-                    ProgressiveBlur(edge: .top)
-                    HStack {
-                        Label(language.rawValue, systemImage: language.icon)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.purple)
-                        Spacer()
-                        PreviewCopyButton(text: text, copy: copy) { isCopied in
-                            Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
-                                .font(.system(size: 10))
-                                .contentTransition(.symbolEffect(.replace))
-                                .frame(width: 24)
-                        }
-                        .foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, Const.space12)
-                }
-                .frame(height: Self.headerHeight)
+        CodeTextView(text: text, language: language, ends: PreviewChromeMetrics.scrollEnds(top: PreviewChromeMetrics.infoBarHeight))
+            .overlay(alignment: .top) { header }
+    }
+
+    /// Laid out as the bar at the bottom.
+    private var header: some View {
+        HStack(spacing: Const.space8) {
+            Group {
+                Image(systemName: language.icon)
+                    .frame(width: PreviewChromeMetrics.iconSize)
+                Text(language.rawValue)
             }
+            .foregroundStyle(.purple)
+            Spacer()
+            PreviewCopyButton(text: text, copy: copy) { isCopied in
+                Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: PreviewChromeMetrics.actionHeight, height: PreviewChromeMetrics.actionHeight)
+            }
+            .foregroundStyle(.secondary)
+        }
+        .font(.system(size: 11, weight: .semibold))
+        .padding(.leading, PreviewChromeMetrics.iconInset)
+        .padding(.trailing, PreviewChromeMetrics.actionInset)
+        .frame(height: PreviewChromeMetrics.infoBarHeight)
     }
 }

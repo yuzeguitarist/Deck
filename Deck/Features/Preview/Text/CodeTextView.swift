@@ -7,8 +7,7 @@ import os
 struct CodeTextView: View {
     let text: String
     let language: SmartTextService.CodeLanguage
-    let topInset: CGFloat
-    let bottomInset: CGFloat
+    let ends: ScrollEnds
 
     @State private var isHighlighting = false
 
@@ -17,8 +16,7 @@ struct CodeTextView: View {
             CodeTextKitView(
                 text: text,
                 language: language,
-                topInset: topInset,
-                bottomInset: bottomInset,
+                ends: ends,
                 isHighlighting: $isHighlighting
             )
 
@@ -26,8 +24,10 @@ struct CodeTextView: View {
                 ProgressView()
                     .controlSize(.mini)
                     .padding(8)
+                    .padding(.top, ends.top.rest)
             }
         }
+        .background(Color(nsColor: .textBackgroundColor).opacity(0.18))
     }
 }
 
@@ -43,10 +43,10 @@ struct CodeTextView: View {
 private struct CodeTextKitView: NSViewRepresentable {
     let text: String
     let language: SmartTextService.CodeLanguage
-    let topInset: CGFloat
-    let bottomInset: CGFloat
+    let ends: ScrollEnds
     @Binding var isHighlighting: Bool
 
+    private static let textInset = NSSize(width: PreviewChromeMetrics.iconInset, height: Const.space4)
     /// Below this size the checkpoint pass is fast enough to run inline.
     private static let synchronousPassLimit = 65_536
     /// Extra characters colored above and below the viewport to avoid flashes while scrolling.
@@ -87,8 +87,6 @@ private struct CodeTextKitView: NSViewRepresentable {
         scrollView.autohidesScrollers = true
         scrollView.scrollerStyle = .overlay
         scrollView.borderType = .noBorder
-        scrollView.automaticallyAdjustsContentInsets = false
-        scrollView.contentInsets.bottom = bottomInset
 
         let textView = HighlightingTextView()
         textView.drawsBackground = false
@@ -98,7 +96,7 @@ private struct CodeTextKitView: NSViewRepresentable {
         textView.importsGraphics = false
         textView.allowsUndo = false
         textView.usesFindBar = true
-        textView.textContainerInset = NSSize(width: 12, height: topInset)
+        textView.textContainerInset = Self.textInset
         textView.textContainer?.lineFragmentPadding = 0
 
         // Code: no wrapping, horizontal scrolling.
@@ -145,10 +143,7 @@ private struct CodeTextKitView: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSScrollView, context: Context) {
         guard let textView = context.coordinator.textView else { return }
-        let desiredInset = NSSize(width: 12, height: topInset)
-        if textView.textContainerInset != desiredInset {
-            textView.textContainerInset = desiredInset
-        }
+        ends.apply(to: nsView)
 
         let coordinator = context.coordinator
         // Avoid expensive work on unrelated state updates (e.g. the "Copied" badge).
@@ -175,8 +170,7 @@ private struct CodeTextKitView: NSViewRepresentable {
             .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
             .foregroundColor: NSColor.labelColor
         ]))
-        // Not to the first character, which is below what lies over the upper end.
-        textView.scroll(.zero)
+        textView.scroll(NSPoint(x: 0, y: -ends.top.rest))
 
         let length = textView.textStorage?.length ?? 0
         if length <= Self.synchronousPassLimit {

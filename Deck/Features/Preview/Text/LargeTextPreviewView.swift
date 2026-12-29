@@ -7,7 +7,7 @@ import AppKit
 struct LargeTextPreviewView: View {
     let text: String
     let totalLength: Int
-    var scrollContentInsets: NSEdgeInsets = NSEdgeInsets()
+    var ends = ScrollEnds()
 
     private static let textInset = NSSize(width: 18, height: 16)
 
@@ -53,7 +53,7 @@ struct LargeTextPreviewView: View {
                 highlightColor: highlightColor,
                 font: NSFont.systemFont(ofSize: 13),
                 textInset: Self.textInset,
-                scrollContentInsets: scrollContentInsets
+                ends: ends
             )
             .frame(minHeight: 80)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -67,7 +67,7 @@ struct LargeTextPreviewView: View {
                 .font(.system(size: 10))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, Self.textInset.width)
-                .padding(.bottom, scrollContentInsets.bottom)
+                .padding(.bottom, ends.bottom.rest)
             }
         }
     }
@@ -118,7 +118,7 @@ private struct HighlightableScrollTextView: NSViewRepresentable {
     let highlightColor: NSColor
     let font: NSFont
     let textInset: NSSize
-    let scrollContentInsets: NSEdgeInsets
+    let ends: ScrollEnds
 
     private static let maxEagerLayoutCharacterCount = 120_000
     private static let maxLazyDocumentHeight: CGFloat = 200_000
@@ -153,8 +153,7 @@ private struct HighlightableScrollTextView: NSViewRepresentable {
         var lastViewportWidth: CGFloat = 0
         var lastViewportHeight: CGFloat = 0
         var lastTextInset: NSSize = .zero
-        var lastScrollContentInsets: NSEdgeInsets = NSEdgeInsets()
-        var desiredScrollContentInsets: NSEdgeInsets = NSEdgeInsets()
+        var ends = ScrollEnds()
         var isApplyingScrollableLayout = false
         var hasPendingGeometryLayout = false
     }
@@ -174,8 +173,6 @@ private struct HighlightableScrollTextView: NSViewRepresentable {
         scrollView.autohidesScrollers = true
         scrollView.scrollerStyle = .overlay
         scrollView.borderType = .noBorder
-        scrollView.automaticallyAdjustsContentInsets = false
-        scrollView.contentInsets = scrollContentInsets
         scrollView.wantsLayer = true
         scrollView.layer?.backgroundColor = NSColor.clear.cgColor
         clipView.wantsLayer = true
@@ -202,7 +199,6 @@ private struct HighlightableScrollTextView: NSViewRepresentable {
         scrollView.documentView = textView
         scrollView.verticalScroller?.controlSize = .small
         context.coordinator.textView = textView
-        context.coordinator.desiredScrollContentInsets = scrollContentInsets
         let coordinator = context.coordinator
         clipView.onGeometryChange = { [weak coordinator, weak textView] in
             guard let coordinator, let textView else { return }
@@ -212,7 +208,7 @@ private struct HighlightableScrollTextView: NSViewRepresentable {
                 coordinator.hasPendingGeometryLayout = false
                 guard coordinator.textView === textView else { return }
                 if let scrollView = textView.enclosingScrollView {
-                    Self.applyScrollContentInsetsIfNeeded(coordinator.desiredScrollContentInsets, to: scrollView)
+                    coordinator.ends.apply(to: scrollView)
                 }
                 Self.prewarmScrollableLayout(for: textView, coordinator: coordinator)
             }
@@ -224,17 +220,16 @@ private struct HighlightableScrollTextView: NSViewRepresentable {
     func updateNSView(_ nsView: NSScrollView, context: Context) {
         guard let textView = context.coordinator.textView else { return }
 
-        context.coordinator.desiredScrollContentInsets = scrollContentInsets
-
         textView.textContainerInset = textInset
-        Self.applyScrollContentInsetsIfNeeded(scrollContentInsets, to: nsView)
+        let endsChanged = context.coordinator.ends != ends
+        context.coordinator.ends = ends
+        ends.apply(to: nsView)
 
         let viewportWidth = max(nsView.contentView.bounds.width, 1)
         let viewportHeight = max(nsView.contentView.bounds.height, 1)
         let viewportChanged = abs(context.coordinator.lastViewportWidth - viewportWidth) > 0.5
         let viewportHeightChanged = abs(context.coordinator.lastViewportHeight - viewportHeight) > 0.5
         let insetChanged = context.coordinator.lastTextInset != textInset
-        let scrollInsetChanged = !Self.edgeInsetsEqual(context.coordinator.lastScrollContentInsets, scrollContentInsets)
 
         let colorKey = highlightColorKey(highlightColor)
         let textChanged = context.coordinator.lastText != text
@@ -242,12 +237,11 @@ private struct HighlightableScrollTextView: NSViewRepresentable {
         let colorChanged = context.coordinator.lastColorKey != colorKey
         let needsUpdate = textChanged || patternChanged || colorChanged
 
-        guard needsUpdate || viewportChanged || viewportHeightChanged || insetChanged || scrollInsetChanged else { return }
+        guard needsUpdate || viewportChanged || viewportHeightChanged || insetChanged || endsChanged else { return }
 
         context.coordinator.lastViewportWidth = viewportWidth
         context.coordinator.lastViewportHeight = viewportHeight
         context.coordinator.lastTextInset = textInset
-        context.coordinator.lastScrollContentInsets = scrollContentInsets
 
         if !needsUpdate {
             Self.prewarmScrollableLayout(for: textView, coordinator: context.coordinator)
@@ -394,18 +388,6 @@ private struct HighlightableScrollTextView: NSViewRepresentable {
         textView.isGrammarCheckingEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
         textView.isAutomaticSpellingCorrectionEnabled = false
-    }
-
-    private static func applyScrollContentInsetsIfNeeded(_ desiredInsets: NSEdgeInsets, to scrollView: NSScrollView) {
-        guard !edgeInsetsEqual(scrollView.contentInsets, desiredInsets) else { return }
-        scrollView.contentInsets = desiredInsets
-    }
-
-    private static func edgeInsetsEqual(_ lhs: NSEdgeInsets, _ rhs: NSEdgeInsets) -> Bool {
-        abs(lhs.top - rhs.top) < 0.5 &&
-        abs(lhs.left - rhs.left) < 0.5 &&
-        abs(lhs.bottom - rhs.bottom) < 0.5 &&
-        abs(lhs.right - rhs.right) < 0.5
     }
 
     private func highlightColorKey(_ color: NSColor) -> String {

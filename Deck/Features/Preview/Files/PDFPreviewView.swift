@@ -7,9 +7,7 @@ import PDFKit
 struct PDFPreviewView: View {
     let pdfPath: String
     @Binding var scaleMultiplier: CGFloat
-    /// What lies over the ends of the pages.
-    var topInset: CGFloat = 0
-    var bottomInset: CGFloat = 0
+    var ends = ScrollEnds()
     var onLook: (PreviewBarLook) -> Void = { _ in }
 
     @State private var firstPage: CGImage?
@@ -24,8 +22,7 @@ struct PDFPreviewView: View {
                     document: document,
                     documentID: pdfPath,
                     scaleMultiplier: $scaleMultiplier,
-                    topInset: topInset,
-                    bottomInset: bottomInset,
+                    ends: ends,
                     firstPage: firstPage,
                     onLook: onLook
                 )
@@ -86,8 +83,7 @@ struct PDFKitRepresentable: NSViewRepresentable {
     let document: PDFDocument
     let documentID: String
     @Binding var scaleMultiplier: CGFloat
-    var topInset: CGFloat = 0
-    var bottomInset: CGFloat = 0
+    var ends = ScrollEnds()
     var firstPage: CGImage?
     var onLook: (PreviewBarLook) -> Void = { _ in }
     var onInitialScale: ((CGFloat) -> Void)?
@@ -110,10 +106,7 @@ struct PDFKitRepresentable: NSViewRepresentable {
         pdfView.pageBreakMargins = NSEdgeInsets(top: 0, left: 0, bottom: 8, right: 0)
         if let scrollView = pdfView.documentView?.enclosingScrollView {
             scrollView.scrollerStyle = .overlay
-            scrollView.automaticallyAdjustsContentInsets = false
-            scrollView.contentInsets = NSEdgeInsets(top: topInset, left: 0, bottom: bottomInset, right: 0)
-            // The bar would be cut off by the corner of the window.
-            scrollView.scrollerInsets = NSEdgeInsets(top: max(topInset, PreviewChromeMetrics.cornerRadius / 2), left: 0, bottom: 0, right: 0)
+            ends.apply(to: scrollView)
         }
         context.coordinator.documentID = documentID
 

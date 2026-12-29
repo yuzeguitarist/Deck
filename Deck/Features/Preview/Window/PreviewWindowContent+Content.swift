@@ -17,7 +17,9 @@ extension PreviewWindowContent {
             missingFilePreviewContent
                 .frame(height: heightMode.contentHeight)
         } else if let path = shownPath {
-            FilePreview(path: path, topInset: files.count > 1 ? FileSwitcher.height : 0, pdfScale: $pdfScaleMultiplier, barLook: $barLook)
+            FilePreview(
+                path: path, topInset: files.count > 1 ? FileSwitcher.height : 0, copy: copyText, pdfScale: $pdfScaleMultiplier, barLook: $barLook
+            )
                 .id(path)
         } else if item.isFigmaClipboard {
             scrolling(FigmaClipboardPreviewView(item: item))
@@ -33,7 +35,14 @@ extension PreviewWindowContent {
                         .frame(height: heightMode.contentHeight)
                 }
             case .url:
-                if let url = item.url { linkContent(url) }
+                if let url = item.url {
+                    linkContent(url)
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .overlay(alignment: .bottom) {
+                            ProgressiveBlur(edge: .bottom)
+                                .frame(height: PreviewChromeMetrics.footerHeight)
+                        }
+                }
             case .file:
                 FileFallbackPreviewView(path: "", message: "无法读取文件")
                     .frame(height: heightMode.contentHeight)
@@ -51,15 +60,15 @@ extension PreviewWindowContent {
     /// Every text reaches to the edges of the preview and scrolls below the bar.
     @ViewBuilder
     private var textContent: some View {
-        let insets = NSEdgeInsets(top: 0, left: 0, bottom: PreviewChromeMetrics.footerHeight, right: 0)
+        let ends = PreviewChromeMetrics.scrollEnds(top: 0)
         if smartState.isMarkdown {
-            MarkdownTextPreviewView(text: item.searchText, scrollContentInsets: insets)
+            MarkdownTextPreviewView(text: item.searchText, ends: ends)
         } else if isLaTeXText {
-            LaTeXTextPreviewView(text: item.searchText, scrollContentInsets: insets)
+            LaTeXTextPreviewView(text: item.searchText, ends: ends)
         } else if let language = smartState.analysis?.codeLanguage {
-            CodePreview(text: item.searchText, language: language, bottomInset: PreviewChromeMetrics.footerHeight, copy: copyText)
+            CodePreview(text: item.searchText, language: language, copy: copyText)
         } else {
-            LargeTextPreviewView(text: item.searchText, totalLength: item.contentLength, scrollContentInsets: insets)
+            LargeTextPreviewView(text: item.searchText, totalLength: item.contentLength, ends: ends)
         }
     }
 

@@ -2,7 +2,8 @@
 
 #if DEBUG
 // Long texts below bars (DECK_MEMOPT_SCENARIO=panel): the notes of an update and a plain text begin at their first
-// line, end after their last one, and reach from edge to edge of their window.
+// line, end after their last one, and reach from edge to edge of their window. Their scroll bars end at the bars and
+// are never blurred.
 
 import AppKit
 import SwiftUI
@@ -19,11 +20,36 @@ extension PanelCheck {
         guard let notes = controller.window else { throw Failure(description: "no update window") }
         try await expectWhole("the update window", notes)
 
-        let insets = NSEdgeInsets(top: 0, left: 0, bottom: PreviewChromeMetrics.footerHeight, right: 0)
         let plain = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 290), styleMask: .borderless, backing: .buffered, defer: false)
         plain.isReleasedWhenClosed = false
-        plain.contentView = NSHostingView(rootView: LargeTextPreviewView(text: lines, totalLength: lines.count, scrollContentInsets: insets))
+        plain.contentView = NSHostingView(rootView: LargeTextPreviewView(text: lines, totalLength: lines.count, ends: PreviewChromeMetrics.scrollEnds(top: 0)))
         try await expectWhole("a plain text", plain)
+
+        let wide = String(repeating: "wide ", count: 60) + "\n"
+        for top in [0, PreviewChromeMetrics.infoBarHeight] {
+            let code = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 290), styleMask: .borderless, backing: .buffered, defer: false)
+            code.isReleasedWhenClosed = false
+            code.contentView = NSHostingView(rootView: CodeTextView(
+                text: String(repeating: wide, count: 80), language: .unknown, ends: PreviewChromeMetrics.scrollEnds(top: top)
+            ))
+            try await expectClearScrollers("code below a bar of \(top)", code)
+        }
+    }
+
+    private static func expectClearScrollers(_ name: String, _ window: NSWindow) async throws {
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        try await settle()
+        guard let content = window.contentView, let scroll = scrollView(in: content), let across = scroll.horizontalScroller, let down = scroll.verticalScroller,
+              let blur = scroll.subviews.firstIndex(where: { $0 is ScrollEndsBlur }) else { throw Failure(description: "\(name) has no scroll bars or blur") }
+        expect(abs(scroll.contentView.bounds.minY + scroll.contentInsets.top) < 1, "\(name) does not begin at its first line")
+        expect(scroll.subviews[blur].frame == scroll.bounds, "\(name) is blurred in \(scroll.subviews[blur].frame) of \(scroll.bounds)")
+        for (kind, scroller) in [("across", across), ("down", down)] {
+            let end = scroll.convert(scroller.bounds, from: scroller).maxY
+            expect(abs(scroll.bounds.height - PreviewChromeMetrics.infoBarHeight - end) < 1, "\(name): the scroll bar \(kind) ends at \(end) of \(scroll.bounds.height)")
+            expect((scroll.subviews.firstIndex(of: scroller) ?? 0) > blur, "\(name): the scroll bar \(kind) is blurred")
+        }
     }
 
     private static func expectWhole(_ name: String, _ window: NSWindow) async throws {
@@ -44,7 +70,7 @@ extension PanelCheck {
         expect(abs(rest) < 2, "\(name): \(Int(rest)) points of nothing after the last line")
     }
 
-    private static func scrollView(in view: NSView) -> NSScrollView? {
+    static func scrollView(in view: NSView) -> NSScrollView? {
         view as? NSScrollView ?? view.subviews.lazy.compactMap { scrollView(in: $0) }.first
     }
 }

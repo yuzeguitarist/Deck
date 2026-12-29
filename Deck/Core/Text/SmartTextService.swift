@@ -158,28 +158,31 @@ final class SmartTextService: @unchecked Sendable {
             }
         }
 
-        nonisolated var fileExtension: String {
+        nonisolated var fileExtension: String { fileExtensions[0] }
+
+        /// The usual one first.
+        nonisolated var fileExtensions: [String] {
             switch self {
-            case .swift: return "swift"
-            case .python: return "py"
-            case .javascript: return "js"
-            case .typescript: return "ts"
-            case .java: return "java"
-            case .csharp: return "cs"
-            case .cpp: return "cpp"
-            case .go: return "go"
-            case .rust: return "rs"
-            case .ruby: return "rb"
-            case .php: return "php"
-            case .html: return "html"
-            case .css: return "css"
-            case .sql: return "sql"
-            case .shell: return "sh"
-            case .json: return "json"
-            case .xml: return "xml"
-            case .yaml: return "yaml"
-            case .markdown: return "md"
-            case .unknown: return "txt"
+            case .swift: return ["swift"]
+            case .python: return ["py", "pyi", "pyw"]
+            case .javascript: return ["js", "mjs", "cjs", "jsx"]
+            case .typescript: return ["ts", "mts", "cts", "tsx"]
+            case .java: return ["java"]
+            case .csharp: return ["cs"]
+            case .cpp: return ["cpp", "cc", "cxx", "c", "h", "hh", "hpp", "hxx"]
+            case .go: return ["go"]
+            case .rust: return ["rs"]
+            case .ruby: return ["rb"]
+            case .php: return ["php"]
+            case .html: return ["html", "htm"]
+            case .css: return ["css"]
+            case .sql: return ["sql"]
+            case .shell: return ["sh", "bash", "zsh", "fish"]
+            case .json: return ["json"]
+            case .xml: return ["xml", "plist"]
+            case .yaml: return ["yaml", "yml"]
+            case .markdown: return ["md", "markdown", "mdown", "mkd"]
+            case .unknown: return ["txt"]
             }
         }
     }

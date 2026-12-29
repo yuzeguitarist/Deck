@@ -63,7 +63,7 @@ struct MarkdownTextPreviewView: View {
     let text: String
     var textHorizontalInset: CGFloat = 18
     var textVerticalInset: CGFloat = 16
-    var scrollContentInsets: NSEdgeInsets = NSEdgeInsets()
+    var ends = ScrollEnds()
     /// Gets the distance from the first line whenever the text scrolls.
     var onScroll: ((CGFloat) -> Void)?
 
@@ -76,7 +76,7 @@ struct MarkdownTextPreviewView: View {
                 MarkdownTextKitPreviewView(
                     attributedText: result.attributedContent,
                     textInset: NSSize(width: textHorizontalInset, height: textVerticalInset),
-                    scrollContentInsets: scrollContentInsets,
+                    ends: ends,
                     onScroll: onScroll
                 )
             } else {
@@ -103,7 +103,7 @@ struct MarkdownFilePreviewView: View {
     let filePath: String
     var textHorizontalInset: CGFloat = 18
     var textVerticalInset: CGFloat = 16
-    var scrollContentInsets: NSEdgeInsets = NSEdgeInsets()
+    var ends = ScrollEnds()
 
     private enum Content {
         case formatted(MarkdownPreviewRenderResult)
@@ -119,7 +119,7 @@ struct MarkdownFilePreviewView: View {
                 MarkdownTextKitPreviewView(
                     attributedText: result.attributedContent,
                     textInset: NSSize(width: textHorizontalInset, height: textVerticalInset),
-                    scrollContentInsets: scrollContentInsets
+                    ends: ends
                 )
             case .unreadable:
                 VStack(spacing: Const.space8) {

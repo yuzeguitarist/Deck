@@ -29,7 +29,9 @@ struct UpdatePromptView: View {
         MarkdownTextPreviewView(
             text: releaseNotesText,
             textHorizontalInset: Self.margin,
-            scrollContentInsets: NSEdgeInsets(top: headerHeight, left: 0, bottom: Self.footerHeight, right: 0)
+            ends: ScrollEnds(
+                top: .init(rest: headerHeight, scrollers: headerHeight), bottom: .init(rest: Self.footerHeight, scrollers: Self.footerHeight)
+            )
         ) { scroll.move(to: $0) }
         .overlay(alignment: .top) {
             // The notes get below the header only once it is one line.
