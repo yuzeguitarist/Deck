@@ -59,6 +59,7 @@ enum PrefKey: String {
     case ocrRecognitionLanguages
     case ocrMaxTextLength
     case ocrBacklogNextID  // Where the recognition of older images goes on, 0 when it is done
+    case ocrBacklogReadsAgain  // Whether it reads images again whose text is known
     // LAN Sharing
     case lanSharingEnabled
     case lanSharingDeviceName

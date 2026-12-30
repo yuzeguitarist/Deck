@@ -41,8 +41,7 @@ extension ClipItemCardView {
             }
 
             Button {
-                guard let ocrText = item.ocrTextForImage else { return }
-                copyOCRTextToClipboard(ocrText)
+                ClipboardService.shared.copyRecognizedText(of: item)
             } label: {
                 Label(ClipItemContextMenuText.copyOCRText, systemImage: "text.viewfinder")
             }
@@ -322,14 +321,6 @@ extension ClipItemCardView {
         MainWindowController.shared.closeUnlessPinned {
             NSWorkspace.shared.open(url)
         }
-    }
-
-    func copyOCRTextToClipboard(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(trimmed, forType: .string)
     }
 
     func pasteWithScriptPlugin(_ plugin: ScriptPlugin) {

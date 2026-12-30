@@ -2,8 +2,8 @@
 
 import Foundation
 
-/// Recognizes the text in images that were stored without it, such as imported ones. Images are read one
-/// at a time, the newest first. It goes on after Deck was quit and waits while Low Power Mode is on.
+/// Recognizes the text in images that were stored without it, such as imported ones, or in all images again. Images
+/// are read one at a time, the newest first. It goes on after Deck was quit and waits while Low Power Mode is on.
 @MainActor
 @Observable
 final class OCRBacklog {
@@ -22,8 +22,10 @@ final class OCRBacklog {
 
     private init() {}
 
-    /// Looks at all images, from the newest again if it is already running.
-    func start() {
+    /// Looks at all images, from the newest again if it is already running. Images whose text is known are passed by,
+    /// unless they are to be read again.
+    func start(readingAgain: Bool) {
+        DeckUserDefaults.ocrBacklogReadsAgain = readingAgain
         DeckUserDefaults.ocrBacklogNextID = .max
         run()
     }
@@ -65,7 +67,7 @@ final class OCRBacklog {
                 }
                 for image in images {
                     guard canRecognize else { break }
-                    if !image.hasOCRTextForImage {
+                    if DeckUserDefaults.ocrBacklogReadsAgain || !image.hasOCRTextForImage {
                         await OCRService.shared.recognizeNow(image)
                         try? await Task.sleep(for: .milliseconds(100))
                     }

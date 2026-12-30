@@ -109,12 +109,7 @@ enum ClipItemMenu {
                 vm.pasteItem(item, asPlainText: true)
             }
             menu.add(ClipItemContextMenuText.copyOCRText, symbol: "text.viewfinder") {
-                guard let ocrText = item.ocrTextForImage else { return }
-                let trimmed = ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty else { return }
-                let pasteboard = NSPasteboard.general
-                pasteboard.clearContents()
-                pasteboard.setString(trimmed, forType: .string)
+                ClipboardService.shared.copyRecognizedText(of: item)
             }
         }
 

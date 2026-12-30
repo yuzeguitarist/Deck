@@ -594,8 +594,7 @@ struct ClipItemRowView: View {
             }
 
             Button {
-                guard let ocrText = item.ocrTextForImage else { return }
-                copyOCRTextToClipboard(ocrText)
+                ClipboardService.shared.copyRecognizedText(of: item)
             } label: {
                 Label(String(localized: "复制图片OCR文本"), systemImage: "text.viewfinder")
             }
@@ -887,11 +886,6 @@ struct ClipItemRowView: View {
         MainWindowController.shared.closeUnlessPinned {
             NSWorkspace.shared.open(url)
         }
-    }
-
-    private func copyOCRTextToClipboard(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
     }
 
     private func stegoEncodeToImage() async {

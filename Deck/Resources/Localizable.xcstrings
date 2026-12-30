@@ -79149,53 +79149,6 @@
         }
       }
     },
-    "识别导入的图片和此前未识别的图片中的文字" : {
-      "comment" : "OCR of images that are already in the history, subtitle",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Text in importierten und bisher nicht erkannten Bildern erkennen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Recognize text in imported images and in images that weren’t recognized before"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reconnaître le texte des images importées et de celles qui ne l’ont pas encore été"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "読み込んだ画像と、まだ認識していない画像のテキストを認識"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "가져온 이미지와 아직 인식하지 않은 이미지의 텍스트 인식"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "识别导入的图片和此前未识别的图片中的文字"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "辨識匯入的圖片和先前未辨識圖片中的文字"
-          }
-        }
-      }
-    },
     "识别并清理多余的 Intel / Apple 芯片架构" : {
       "comment" : "Maintenance step: clean redundant architectures",
       "extractionState" : "stale",
@@ -85123,6 +85076,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重新生成"
+          }
+        }
+      }
+    },
+    "重新识别所有图片中的文字，包括导入的图片" : {
+      "comment" : "OCR of images that are already in the history, subtitle",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Text in allen Bildern erneut erkennen, auch in importierten"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recognize the text in all images again, including imported ones"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reconnaître à nouveau le texte de toutes les images, y compris importées"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "読み込んだ画像を含む、すべての画像のテキストを再認識"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "가져온 이미지를 포함한 모든 이미지의 텍스트를 다시 인식"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新识别所有图片中的文字，包括导入的图片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新辨識所有圖片中的文字，包括匯入的圖片"
           }
         }
       }

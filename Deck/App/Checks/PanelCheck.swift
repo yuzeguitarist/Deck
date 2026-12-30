@@ -178,12 +178,15 @@ enum PanelCheck {
     }
 
     private static func recognition(of id: Int64, _ manager: DeckSQLManager) async throws {
-        OCRBacklog.shared.start()
-        guard await MemOptBenchmark.wait(240, { !OCRBacklog.shared.isRunning }) else { throw Failure(description: "recognition does not end") }
-        expect(DeckUserDefaults.ocrBacklogNextID == 0, "recognition would start again with the next launch")
-        guard await MemOptBenchmark.wait(5, { manager.fetchSearchText(for: id)?.contains("4711") == true }) else {
-            problems.append("the text of the image is not in the history: \(manager.fetchSearchText(for: id) ?? "nothing")")
-            return
+        // Once an image without text, then one whose text was read wrong before.
+        for (known, readsAgain, isRead) in [("", false, true), ("Iltt deck", false, false), ("Iltt deck", true, true)] {
+            guard await manager.updateSearchText(id: id, searchText: known) else { throw Failure(description: "could not set the text of the image") }
+            OCRBacklog.shared.start(readingAgain: readsAgain)
+            guard await MemOptBenchmark.wait(240, { !OCRBacklog.shared.isRunning }) else { throw Failure(description: "recognition does not end") }
+            expect(DeckUserDefaults.ocrBacklogNextID == 0, "recognition would start again with the next launch")
+            try await settle()
+            let text = manager.fetchSearchText(for: id) ?? "nothing"
+            expect(isRead ? text.contains("4711") : text == known, "an image with the text “\(known)” has “\(text)” after reading images, again: \(readsAgain)")
         }
     }
 
@@ -409,7 +412,11 @@ enum PanelCheck {
             try await settle(2_500)
             if let preview = NSApp.windows.first(where: { $0 !== panel.window && $0.isVisible && $0.styleMask.contains(.nonactivatingPanel) }) {
                 try await picture("image-preview", of: preview, folder)
-                try await selectText(in: preview, folder)
+                try await selectText(of: image, in: preview, folder)
+                let whole = image.ocrTextForImage ?? ""
+                ClipboardService.shared.copyRecognizedText(of: image)
+                expect(pasteboard.string(forType: .string) == whole, "the button copies “\(pasteboard.string(forType: .string) ?? "no text")” instead of “\(whole)”")
+                try await expectNewest(whole, from: image)
             }
             PreviewWindowController.shared.hide()
             try await selectInScreenshot(manager, folder)

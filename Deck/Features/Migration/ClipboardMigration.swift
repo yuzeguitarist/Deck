@@ -128,7 +128,7 @@ final class ClipboardMigration {
             }
             statuses[source.id] = .success(count: count)
             if count > 0 {
-                OCRBacklog.shared.start()
+                OCRBacklog.shared.start(readingAgain: false)
             }
         } catch {
             statuses[source.id] = .failed(message: Self.message(for: error, appName: source.displayName))
