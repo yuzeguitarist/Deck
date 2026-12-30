@@ -93,6 +93,17 @@ struct ModifierDoubleTapTests {
         #expect(triggers(events, enabled: .maskAlternate).isEmpty)
     }
 
+    @Test("A press that Orbit used is no tap, and the next double tap still counts")
+    func usedByOrbit() {
+        for (code, key) in [(kVK_Option, CGEventFlags.maskAlternate), (kVK_RightCommand, .maskCommand)] {
+            let release = flags(code, [], at: 400)
+            release.setIntegerValueField(.eventSourceUserData, value: 0x4F72_6274)
+            let events = [flags(code, key, at: 100), flags(code, [], at: 150), flags(code, key, at: 200), release,
+                          flags(code, key, at: 500), flags(code, [], at: 550), flags(code, key, at: 600), flags(code, [], at: 650)]
+            #expect(triggers(events, enabled: key) == [650])
+        }
+    }
+
     @Test("Ordinary keys and clicks cancel a pending double Command, including mouse navigation macros")
     func interrupted() {
         for type in [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown] {
