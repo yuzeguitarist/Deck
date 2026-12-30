@@ -66,13 +66,19 @@ enum PanelCheck {
             return try finish()
         }
         try await recognition(of: image, manager)
+        if environment["DECK_MEMOPT_RUN"]?.hasPrefix("image-text") == true {
+            try await recognizeLanguages()
+            try await imageText(manager, folder)
+            return try finish()
+        }
         try await open(.horizontal, animated: true)
         try checkHistoryActions()
         try await oneFocus()
         try await tooltipFollows()
         try await longTexts()
+        try await recognizeLanguages()
         try await severalItems(folder)
-        try await imageText(folder)
+        try await imageText(manager, folder)
         try await pinning(folder)
         try await editing(manager)
         try await rows(folder)
@@ -156,7 +162,7 @@ enum PanelCheck {
         return await manager.insert(item: image, scheduleSemanticEmbedding: false)
     }
 
-    private static func picture(saying text: String) throws -> Data {
+    static func picture(saying text: String) throws -> Data {
         let size = NSSize(width: 900, height: 420)
         let image = NSImage(size: size, flipped: false) { bounds in
             NSColor.white.setFill()
@@ -387,7 +393,7 @@ enum PanelCheck {
         expect(viewModel.markedItemIDs.isEmpty, "the selection stays after pasting")
     }
 
-    private static func imageText(_ folder: URL?) async throws {
+    private static func imageText(_ manager: DeckSQLManager, _ folder: URL?) async throws {
         try await open(.horizontal)
         guard let image = store.items.first(where: { $0.itemType == .image }) else { throw Failure(description: "the image is missing") }
         let provider = image.dragItemProvider()
@@ -403,8 +409,10 @@ enum PanelCheck {
             try await settle(2_500)
             if let preview = NSApp.windows.first(where: { $0 !== panel.window && $0.isVisible && $0.styleMask.contains(.nonactivatingPanel) }) {
                 try await picture("image-preview", of: preview, folder)
+                try await selectText(in: preview, folder)
             }
             PreviewWindowController.shared.hide()
+            try await selectInScreenshot(manager, folder)
             try await press(KeyCode.return, "\r", .shift)
             expect(pasteboard.string(forType: .string)?.contains("4711") == true, "⇧Return pastes \(pasteboard.string(forType: .string) ?? "no text")")
         }

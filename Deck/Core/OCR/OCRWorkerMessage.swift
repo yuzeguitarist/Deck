@@ -1,15 +1,15 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
+import CoreGraphics
 import Foundation
 
 /// What Deck and its text recognition worker say to each other. A message is a little-endian length followed
 /// by that many bytes.
 nonisolated enum OCRWorkerMessage {
     struct Settings: Sendable, Equatable {
-        var isFast: Bool
         var usesLanguageCorrection: Bool
+        /// The languages to expect first. Empty for those of the system.
         var languages: [String]
-        var maxImageDimension: Int
     }
 
     enum Source: Sendable, Equatable {
@@ -19,8 +19,10 @@ nonisolated enum OCRWorkerMessage {
     }
 
     struct Outcome: Sendable, Equatable {
-        var text: String?
+        var lines: [RecognizedLine] = []
         var problem: String?
+
+        var text: String? { lines.isEmpty ? nil : lines.map(\.text).joined(separator: "\n") }
     }
 
     struct Request: Sendable, Equatable {
@@ -55,8 +57,7 @@ nonisolated enum OCRWorkerMessage {
     static func encode(_ request: Request) -> Data {
         var body = Writer()
         body.word(request.id)
-        body.byte((request.settings.isFast ? 1 : 0) | (request.settings.usesLanguageCorrection ? 2 : 0))
-        body.word(UInt32(max(1, request.settings.maxImageDimension)))
+        body.byte(request.settings.usesLanguageCorrection ? 1 : 0)
         body.word(UInt32(request.settings.languages.count))
         for language in request.settings.languages { body.bytes(Data(language.utf8)) }
         switch request.source {
@@ -72,7 +73,7 @@ nonisolated enum OCRWorkerMessage {
 
     static func decodeRequest(_ frame: Data) -> Request? {
         var reader = Reader(frame)
-        guard let id = reader.word(), let flags = reader.byte(), let dimension = reader.word(),
+        guard let id = reader.word(), let correction = reader.byte(),
               let count = reader.word(), count < 64 else { return nil }
         var languages: [String] = []
         for _ in 0..<count {
@@ -87,30 +88,39 @@ nonisolated enum OCRWorkerMessage {
             guard let path = String(data: payload, encoding: .utf8) else { return nil }
             source = .file(path)
         }
-        let settings = Settings(
-            isFast: flags & 1 != 0, usesLanguageCorrection: flags & 2 != 0, languages: languages, maxImageDimension: Int(dimension)
-        )
+        let settings = Settings(usesLanguageCorrection: correction != 0, languages: languages)
         return Request(id: id, settings: settings, source: source)
     }
 
     static func encode(_ response: Response) -> Data {
         var body = Writer()
         body.word(response.id)
-        body.optional(response.outcome.text.map { Data($0.utf8) })
+        body.word(UInt32(response.outcome.lines.count))
+        for line in response.outcome.lines {
+            body.bytes(Data(line.text.utf8))
+            for box in line.boxes {
+                for side in [box.minX, box.minY, box.width, box.height] { body.word(Float(side).bitPattern) }
+            }
+        }
         body.optional(response.outcome.problem.map { Data($0.utf8) })
         return body.framed()
     }
 
     static func decodeResponse(_ frame: Data) -> Response? {
         var reader = Reader(frame)
-        guard let id = reader.word(), let rawText = reader.optional(), let rawProblem = reader.optional() else { return nil }
-        let text: String?
-        if let rawText {
-            guard let decoded = String(data: rawText, encoding: .utf8) else { return nil }
-            text = decoded
-        } else {
-            text = nil
+        guard let id = reader.word(), let lineCount = reader.word() else { return nil }
+        var lines: [RecognizedLine] = []
+        for _ in 0..<lineCount {
+            guard let text = reader.bytes().flatMap({ String(data: $0, encoding: .utf8) }) else { return nil }
+            var boxes: [CGRect] = []
+            for _ in text {
+                guard let x = reader.word(), let y = reader.word(), let width = reader.word(), let height = reader.word() else { return nil }
+                let sides = [x, y, width, height].map { CGFloat(Float(bitPattern: $0)) }
+                boxes.append(CGRect(x: sides[0], y: sides[1], width: sides[2], height: sides[3]))
+            }
+            lines.append(RecognizedLine(text: text, boxes: boxes))
         }
+        guard let rawProblem = reader.optional() else { return nil }
         let problem: String?
         if let rawProblem {
             guard let decoded = String(data: rawProblem, encoding: .utf8) else { return nil }
@@ -118,7 +128,7 @@ nonisolated enum OCRWorkerMessage {
         } else {
             problem = nil
         }
-        return Response(id: id, outcome: Outcome(text: text, problem: problem))
+        return Response(id: id, outcome: Outcome(lines: lines, problem: problem))
     }
 
     private struct Writer {

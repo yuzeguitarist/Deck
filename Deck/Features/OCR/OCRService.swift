@@ -115,17 +115,28 @@ final class OCRService: @unchecked Sendable {
 
     /// Recognizes text in image data. `completion` receives the text (possibly empty).
     nonisolated func recognizeText(from imageData: Data, completion: @escaping (String?) -> Void) {
-        recognize(.data(imageData), completion: OCRCompletionBox(completion))
+        recognizeText(from: .data(imageData), completion: OCRCompletionBox(completion))
     }
 
     /// Runs OCR on a local image file (downsampled via ImageIO).
     nonisolated func recognizeText(from imageURL: URL, completion: @escaping (String?) -> Void) {
-        recognize(.file(imageURL.path), completion: OCRCompletionBox(completion))
+        recognizeText(from: .file(imageURL.path), completion: OCRCompletionBox(completion))
+    }
+
+    private nonisolated func recognizeText(from source: OCRRecognizer.Source, completion: OCRCompletionBox) {
+        recognize(source) { Self.dispatchCompletion(completion, result: $0?.text) }
+    }
+
+    /// The lines of text in a picture and where each word stands.
+    nonisolated func recognizeLines(in source: OCRRecognizer.Source) async -> [RecognizedLine] {
+        await withCheckedContinuation { continuation in
+            recognize(source) { continuation.resume(returning: $0?.lines ?? []) }
+        }
     }
 
     /// Vision runs in the worker process. If that cannot take the picture, the text is recognized here, as
     /// before.
-    private nonisolated func recognize(_ source: OCRRecognizer.Source, completion: OCRCompletionBox) {
+    private nonisolated func recognize(_ source: OCRRecognizer.Source, completion: @escaping @Sendable (OCRRecognizer.Outcome?) -> Void) {
         lock.withLock { activeRecognitions += 1 }
         let recognition = Diagnostics.begin(.textRecognition)
         let finish: @Sendable (OCRRecognizer.Outcome?) -> Void = { [weak self] outcome in
@@ -138,7 +149,7 @@ final class OCRService: @unchecked Sendable {
             if let self {
                 self.lock.withLock { self.activeRecognitions = max(0, self.activeRecognitions - 1) }
             }
-            Self.dispatchCompletion(completion, result: outcome?.text)
+            completion(outcome)
         }
         let settings = OCRRecognizer.Settings.current()
         OCRWorkerConnection.shared.recognize(source, settings: settings) { [weak self] answer in

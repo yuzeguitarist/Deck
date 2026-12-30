@@ -69,8 +69,6 @@ enum SettingsSearchIndex {
             .init(.general, NSLocalizedString("即时计算", comment: "Instant calculation"),
                   NSLocalizedString("显示算式的结果，例如 128*24 = 3072", comment: "Instant calculation subtitle")),
             .init(.general, NSLocalizedString("文字识别", comment: "Settings section: OCR")),
-            .init(.general, NSLocalizedString("识别精度", comment: "OCR recognition level"),
-                  NSLocalizedString("精度越高，识别速度越慢", comment: "OCR recognition level subtitle")),
             .init(.general, NSLocalizedString("文字校正", comment: "OCR language correction"),
                   NSLocalizedString("自动更正识别出的文字", comment: "OCR language correction subtitle")),
             .init(.general, NSLocalizedString("最大文本长度", comment: "OCR max text length"),

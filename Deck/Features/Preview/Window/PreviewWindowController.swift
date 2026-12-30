@@ -78,7 +78,6 @@ final class PreviewWindowController {
     func releaseResources() {
         guard window?.isVisible != true else { return }
         hide()
-        ImageTextSelection.releaseResources()
         window?.contentView = nil
         window?.close()
         hostingView = nil

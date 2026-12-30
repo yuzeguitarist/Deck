@@ -55,7 +55,6 @@ enum PrefKey: String {
     case authorizedNetworkPluginHashes  // Script hash bound to each network-authorized plugin
     case authorizedClipboardWritePluginHashes
     // OCR
-    case ocrRecognitionLevel
     case ocrUsesLanguageCorrection
     case ocrRecognitionLanguages
     case ocrMaxTextLength

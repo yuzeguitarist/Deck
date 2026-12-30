@@ -2,95 +2,123 @@
 
 import AppKit
 import SwiftUI
-import VisionKit
 
-/// Lets text in the image below it be selected with the pointer.
+/// Lets the text in the picture below it be selected with the pointer: Chinese by characters, English by words.
 struct ImageTextSelection: NSViewRepresentable {
-    let itemID: String
-    let image: CGImage
+    let picture: PreviewPicture
+    @Binding var isReading: Bool
 
-    private static var analyzer: ImageAnalyzer?
-    private static weak var current: ImageAnalysisOverlayView?
-
-    /// Releases the shared VisionKit analyzer when the preview window tears down so ML models unload.
-    static func releaseResources() {
-        current?.analysis = nil
-        current = nil
-        analyzer = nil
-    }
-
-    private static func sharedAnalyzer() -> ImageAnalyzer {
-        if let existing = analyzer {
-            return existing
-        }
-        let created = ImageAnalyzer()
-        analyzer = created
-        return created
-    }
+    private static weak var current: TextView?
 
     /// The text that is selected in the preview.
     static var selectedText: String? {
-        guard let current, current.window?.isVisible == true, current.hasActiveTextSelection else { return nil }
-        let text = current.selectedText
-        return text.isEmpty ? nil : text
+        current.flatMap { $0.window?.isVisible == true ? $0.selectedText : nil }
     }
 
-    /// Leaves clicks beside text to the image, which zooms on a double click.
-    final class ContainerView: NSView {
-        let overlay = ImageAnalysisOverlayView()
-        var analysis: Task<Void, Never>?
-        /// The item and the size of the image its text was found in. A zoom keeps both and the selection.
-        var analyzed: (itemID: String, pixels: Int)?
+    /// A drag selects from the character nearest to where it began to the one nearest to the pointer.
+    final class TextView: NSView {
+        var pictureID: String?
+        var recognition: Task<Void, Never>?
+        var page: RecognizedPage? {
+            didSet { selection = nil }
+        }
+        private(set) var selection: (start: RecognizedPage.Place, end: RecognizedPage.Place)? {
+            didSet { needsDisplay = true }
+        }
+        private var press: (place: RecognizedPage.Place, point: NSPoint)?
+        /// How far a hand strays up or down while it moves along a line, in points. The lines of a screenshot are only
+        /// a few points apart in the preview.
+        private static let handDrift: CGFloat = 4
+        /// How far the pointer slips in a click, in points.
+        private static let clickSlip: CGFloat = 3
 
-        override init(frame frameRect: NSRect) {
-            super.init(frame: frameRect)
-            overlay.frame = bounds
-            overlay.autoresizingMask = [.width, .height]
-            overlay.preferredInteractionTypes = .textSelection
-            overlay.isSupplementaryInterfaceHidden = true
-            addSubview(overlay)
+        override var isFlipped: Bool { true }
+
+        var selectedText: String? {
+            guard let page, let selection else { return nil }
+            return page.parts(from: selection.start, to: selection.end).map(\.text).joined(separator: "\n")
         }
 
-        @available(*, unavailable)
-        required init?(coder: NSCoder) { nil }
-
+        /// A picture without text leaves all clicks to the preview.
         override func hitTest(_ point: NSPoint) -> NSView? {
-            let location = overlay.convert(point, from: superview)
-            guard overlay.hasActiveTextSelection || overlay.hasInteractiveItem(at: location) else { return nil }
-            return super.hitTest(point)
+            page?.lines.isEmpty == false ? super.hitTest(point) : nil
+        }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            let point = convert(event.locationInWindow, from: nil)
+            selection = nil
+            press = nil
+            guard let page, let place = page.nearestCharacter(to: point, in: bounds.size) else { return }
+            if event.clickCount == 1 || !page.isText(at: point, in: bounds.size) {
+                press = (place, point)
+            } else if event.clickCount == 2 {
+                selection = page.word(at: place)
+            } else {
+                selection = (.init(line: place.line, character: 0), .init(line: place.line, character: page.lines[place.line].boxes.count - 1))
+            }
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let page, let press else { return }
+            var point = convert(event.locationInWindow, from: nil)
+            guard selection != nil || hypot(point.x - press.point.x, point.y - press.point.y) >= Self.clickSlip else { return }
+            let rise = point.y - press.point.y
+            point.y = press.point.y + rise - min(max(rise, -Self.handDrift), Self.handDrift)
+            guard let place = page.nearestCharacter(to: point, in: bounds.size) else { return }
+            selection = (press.place, place)
+        }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeAlways, .inVisibleRect], owner: self))
+        }
+
+        override func mouseMoved(with event: NSEvent) {
+            let isText = page?.isText(at: convert(event.locationInWindow, from: nil), in: bounds.size) == true
+            (isText ? NSCursor.iBeam : .arrow).set()
+        }
+
+        override func draw(_ dirtyRect: NSRect) {
+            guard let page, let selection else { return }
+            NSColor.controlAccentColor.withAlphaComponent(0.3).setFill()
+            for box in page.parts(from: selection.start, to: selection.end).map(\.box) {
+                NSRect(
+                    x: box.minX * bounds.width, y: box.minY * bounds.height, width: box.width * bounds.width, height: box.height * bounds.height
+                ).fill(using: .sourceOver)
+            }
         }
     }
 
-    func makeNSView(context: Context) -> ContainerView {
-        let view = ContainerView()
-        Self.current = view.overlay
+    func makeNSView(context: Context) -> TextView {
+        let view = TextView()
+        Self.current = view
         return view
     }
 
-    func updateNSView(_ view: ContainerView, context: Context) {
-        let pixels = image.width * image.height
-        guard ImageAnalyzer.isSupported else { return }
-        if let analyzed = view.analyzed, analyzed.itemID == itemID, pixels <= analyzed.pixels * 2 { return }
-        if view.analyzed?.itemID != itemID {
-            view.overlay.analysis = nil
-        }
-        view.analyzed = (itemID, pixels)
-        view.analysis?.cancel()
-        let image = image
-        view.analysis = Task { [weak view] in
-            // The preview follows the selection, which may already be moving on.
-            try? await Task.sleep(for: .milliseconds(250))
+    func updateNSView(_ view: TextView, context: Context) {
+        guard view.pictureID != picture.id else { return }
+        view.pictureID = picture.id
+        view.page = nil
+        let (picture, isReading) = (picture, $isReading)
+        let previous = view.recognition
+        previous?.cancel()
+        view.recognition = Task { [weak view] in
+            // A recognition that has begun can't be stopped. Pictures that are passed by meanwhile are never read.
+            await previous?.value
             guard !Task.isCancelled else { return }
-            let analyzer = Self.sharedAnalyzer()
-            let analysis = try? await analyzer.analyze(
-                image, orientation: .up, configuration: ImageAnalyzer.Configuration([.text])
-            )
+            isReading.wrappedValue = true
+            defer { isReading.wrappedValue = false }
+            guard let source = await picture.source(), !Task.isCancelled else { return }
+            let lines = await OCRService.shared.recognizeLines(in: source)
             guard !Task.isCancelled else { return }
-            view?.overlay.analysis = analysis
+            view?.page = RecognizedPage(lines)
         }
     }
 
-    static func dismantleNSView(_ view: ContainerView, coordinator: ()) {
-        view.analysis?.cancel()
+    static func dismantleNSView(_ view: TextView, coordinator: ()) {
+        view.recognition?.cancel()
     }
 }

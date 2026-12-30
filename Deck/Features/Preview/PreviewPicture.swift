@@ -22,6 +22,21 @@ enum PreviewPicture {
         }
     }
 
+    /// The original, in which text is looked for: small text is lost in a picture made for the preview.
+    @MainActor func source() async -> OCRWorkerMessage.Source? {
+        switch self {
+        case .clip(let item) where item.pasteboardType == .fileURL: await item.historyImageFilePath().map { .file($0) }
+        case .clip(let item):
+            // A large picture is a file beside the database, encrypted if the history is.
+            if let path = item.blobPath { await Self.storedFile(path).map { .data($0) } } else { await item.historyImageData().map { .data($0) } }
+        case .file(let path): .file(path)
+        }
+    }
+
+    @concurrent private nonisolated static func storedFile(_ path: String) async -> Data? {
+        BlobStorage.loadForBackgroundThumbnail(path: path)
+    }
+
     /// The size of the original, once it is known.
     @MainActor var originalSize: CGSize? {
         switch self {
