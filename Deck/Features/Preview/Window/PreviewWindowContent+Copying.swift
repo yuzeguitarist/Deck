@@ -14,13 +14,6 @@ extension PreviewWindowContent {
         }
     }
 
-    func copyOCRTextToClipboard(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(trimmed, forType: .string)
-    }
-
     /// Copied from Deck, so it is no new item of the history.
     func copyText(_ text: String) {
         _ = ClipboardService.shared.copyPlainTextFromDeck(text, sourceItem: item)

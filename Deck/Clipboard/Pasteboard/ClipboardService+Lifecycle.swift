@@ -191,6 +191,15 @@ extension ClipboardService {
         return true
     }
     
+    /// Copies the text that was recognized in an image, all of it or the given part. It is in the history at once and
+    /// comes from the app that the image came from.
+    @MainActor
+    func copyRecognizedText(_ part: String? = nil, of image: ClipboardItem) {
+        let text = (part ?? image.ocrTextForImage ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, copyPlainTextFromDeck(text, sourceItem: image) else { return }
+        playLocalCopyFeedback()
+    }
+
     func ensureCopySoundLoaded() {
         guard !copySoundLoaded else { return }
         copySoundLoaded = true

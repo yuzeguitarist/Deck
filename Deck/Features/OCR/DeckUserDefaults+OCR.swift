@@ -23,4 +23,7 @@ extension DeckUserDefaults {
 
     @UserDefault(key: PrefKey.ocrBacklogNextID.rawValue, defaultValue: 0)
     static var ocrBacklogNextID: Int64
+
+    @UserDefault(key: PrefKey.ocrBacklogReadsAgain.rawValue, defaultValue: false)
+    static var ocrBacklogReadsAgain: Bool
 }

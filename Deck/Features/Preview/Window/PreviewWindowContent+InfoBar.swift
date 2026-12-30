@@ -81,8 +81,7 @@ extension PreviewWindowContent {
 
             if item.hasOCRTextForImage {
                 Button {
-                    guard let ocrText = item.ocrTextForImage else { return }
-                    copyOCRTextToClipboard(ocrText)
+                    ClipboardService.shared.copyRecognizedText(of: item)
                 } label: {
                     HStack(spacing: Const.space4) {
                         Text(String(localized: "复制 OCR 文本"))

@@ -366,7 +366,7 @@ struct GeneralSettingsView: View {
 
                 SettingsRow(
                     title: NSLocalizedString("历史图片", comment: "OCR of images that are already in the history"),
-                    subtitle: NSLocalizedString("识别导入的图片和此前未识别的图片中的文字", comment: "OCR of images that are already in the history, subtitle"),
+                    subtitle: NSLocalizedString("重新识别所有图片中的文字，包括导入的图片", comment: "OCR of images that are already in the history, subtitle"),
                     showDivider: false
                 ) {
                     OCRBacklogControl()
@@ -526,7 +526,7 @@ private struct OCRBacklogControl: View {
                 Button(NSLocalizedString("停止", comment: "Stop recognizing text in images")) { backlog.stop() }
                     .buttonStyle(SettingsButtonStyle())
             } else {
-                Button(NSLocalizedString("识别", comment: "Recognize text in images")) { backlog.start() }
+                Button(NSLocalizedString("识别", comment: "Recognize text in images")) { backlog.start(readingAgain: true) }
                     .buttonStyle(SettingsButtonStyle())
             }
         }

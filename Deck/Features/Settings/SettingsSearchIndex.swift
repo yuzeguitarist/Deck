@@ -75,7 +75,7 @@ enum SettingsSearchIndex {
                   NSLocalizedString("每张图片最多保存的字符数", comment: "OCR max text length subtitle")),
             .init(.general, NSLocalizedString("识别语言", comment: "OCR recognition languages")),
             .init(.general, NSLocalizedString("历史图片", comment: "OCR of images that are already in the history"),
-                  NSLocalizedString("识别导入的图片和此前未识别的图片中的文字", comment: "OCR of images that are already in the history, subtitle")),
+                  NSLocalizedString("重新识别所有图片中的文字，包括导入的图片", comment: "OCR of images that are already in the history, subtitle")),
 
             // keyboard
             .init(.keyboard, NSLocalizedString("保持面板打开", comment: "Keep the panel open while other apps are used")),

@@ -211,14 +211,11 @@ extension HistoryListView {
         }
         
         if commandKey == "c" {
-            if let text = ImageTextSelection.selectedText {
-                let clipboard = ClipboardService.shared
-                clipboard.pasteboard.clearContents()
-                clipboard.pasteboard.setString(text, forType: .string)
-                clipboard.playLocalCopyFeedback()
-                return nil
-            }
             if let id = selectedId, let item = dataStore.items.first(where: { $0.id == id }) {
+                if let text = ImageTextSelection.selectedText {
+                    ClipboardService.shared.copyRecognizedText(text, of: item)
+                    return nil
+                }
                 vm.copySelection(around: item)
                 if !vm.isPanelPinned {
                     MainWindowController.shared.dismissPanelAndRestoreFocus()

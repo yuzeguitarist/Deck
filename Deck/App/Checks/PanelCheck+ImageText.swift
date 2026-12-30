@@ -27,7 +27,7 @@ extension PanelCheck {
     }
 
     /// The preview shows the image "Invoice 4711" over "Due on Friday", which leaves its lower third empty.
-    static func selectText(in preview: NSWindow, _ folder: URL?) async throws {
+    static func selectText(of image: ClipboardItem, in preview: NSWindow, _ folder: URL?) async throws {
         guard let content = preview.contentView, let view = views(of: ImageTextSelection.TextView.self, in: content).first else {
             throw Failure(description: "text in the image preview can't be selected")
         }
@@ -48,6 +48,8 @@ extension PanelCheck {
             try await press(KeyCode.c, "c", .command)
             let copied = ClipboardService.shared.pasteboard.string(forType: .string)
             expect(copied == words, "⌘C copies “\(copied ?? "no text")” instead of “\(words)” from the image")
+            try await expectNewest(words, from: image)
+            guard preview.isVisible, view.window != nil else { throw Failure(description: "copying text of the image closes its preview") }
         }
 
         try await selectFromAnywhere(in: preview, view, named: "the invoice")
@@ -62,6 +64,19 @@ extension PanelCheck {
             expect(view.selectedText == word, "a double click selects “\(view.selectedText ?? "nothing")” instead of “\(word ?? "nothing")”")
             expect((view.frame.width > width * 1.5) == (word == nil), "a double click enlarges the image on a word or not beside text")
         }
+    }
+
+    /// Text copied from an image is the newest item at once and comes from the app of the image. It is removed again.
+    static func expectNewest(_ text: String, from image: ClipboardItem) async throws {
+        let isThere = await MemOptBenchmark.wait(2, { store.items.contains { $0.itemType == .text && $0.searchText == text } })
+        guard isThere, let item = store.items.first(where: { $0.itemType == .text && $0.searchText == text }), let id = item.id else {
+            expect(false, "“\(text)” copied from an image is not in the history")
+            return
+        }
+        expect(store.items.first?.id == id, "“\(text)” copied from an image is not the newest item")
+        expect(item.appName == image.appName && item.appPath == image.appPath, "“\(text)” comes from \(item.appName) and not from \(image.appName)")
+        await store.deleteItemById(id: id, isUpkeep: true)
+        try await settle()
     }
 
     private static let screenshotMargin: CGFloat = 1400
