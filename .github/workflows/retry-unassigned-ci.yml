@@ -16,7 +16,6 @@ concurrency:
 jobs:
   retry:
     if: >-
-      github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.run_attempt == 1 &&
       contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion)
