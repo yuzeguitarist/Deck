@@ -66,10 +66,6 @@ enum PanelCheck {
             return try finish()
         }
         try await recognition(of: image, manager)
-        if environment["DECK_MEMOPT_RUN"]?.hasPrefix("image-text") == true {
-            try await imageText(folder)
-            return try finish()
-        }
         try await open(.horizontal, animated: true)
         try checkHistoryActions()
         try await oneFocus()
@@ -407,7 +403,6 @@ enum PanelCheck {
             try await settle(2_500)
             if let preview = NSApp.windows.first(where: { $0 !== panel.window && $0.isVisible && $0.styleMask.contains(.nonactivatingPanel) }) {
                 try await picture("image-preview", of: preview, folder)
-                try await selectText(in: preview, folder)
             }
             PreviewWindowController.shared.hide()
             try await press(KeyCode.return, "\r", .shift)
