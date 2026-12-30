@@ -212,9 +212,10 @@ extension HistoryListView {
         
         if commandKey == "c" {
             if let text = ImageTextSelection.selectedText {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(text, forType: .string)
-                ClipboardService.shared.playLocalCopyFeedback()
+                let clipboard = ClipboardService.shared
+                clipboard.pasteboard.clearContents()
+                clipboard.pasteboard.setString(text, forType: .string)
+                clipboard.playLocalCopyFeedback()
                 return nil
             }
             if let id = selectedId, let item = dataStore.items.first(where: { $0.id == id }) {
