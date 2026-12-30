@@ -83,6 +83,7 @@ final class HorizontalHistoryCardView: NSView, NSTextFieldDelegate, DeferredText
     var quickPasteNumber: Int?
     private var drawnAsMissing = false
     var selectionNumber: Int?
+    var badge: ItemBadge? { ItemBadge(selectionNumber: selectionNumber, quickPasteNumber: quickPasteNumber) }
     var queuePosition: Int?
     var isBlurred: Bool = false
     var isFading: Bool = false
@@ -232,7 +233,7 @@ final class HorizontalHistoryCardView: NSView, NSTextFieldDelegate, DeferredText
         if expectsContentSurface && contentTextSurfaceLayer.contents == nil {
             needsContentRender = true
         }
-        if (selectionNumber != nil || quickPasteNumber != nil) && badgeSurfaceLayer.contents == nil {
+        if badge != nil && badgeSurfaceLayer.contents == nil {
             needsBadgeRender = true
         }
         if needsHeaderRender || needsContentRender || needsBadgeRender {

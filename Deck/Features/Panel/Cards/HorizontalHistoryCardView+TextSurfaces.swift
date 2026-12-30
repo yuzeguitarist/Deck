@@ -25,13 +25,6 @@ extension HorizontalHistoryCardView {
     private static let fallbackBodyFont12 = NSFont.systemFont(ofSize: 12, weight: .regular)
     private static let calcBoldFont11 = NSFont.monospacedSystemFont(ofSize: 11, weight: .bold)
     private static let calcSemiboldFont11 = NSFont.monospacedSystemFont(ofSize: 11, weight: .semibold)
-    private static let selBadgeFont11Semibold = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
-
-    private static let selRingDarkCG = NSColor(red: 0.215, green: 0.215, blue: 0.23, alpha: 1.0).cgColor
-    private static let selRingLightCG = NSColor.white.cgColor
-    private static let selFillDarkCG = NSColor(white: 0.92, alpha: 1.0).cgColor
-    private static let selFillLightCG = NSColor(white: 0.12, alpha: 1.0).cgColor
-    private static let selFgDarkColor = NSColor(red: 0.11, green: 0.11, blue: 0.118, alpha: 1.0)
 
     private static var scaledFontCache: [ScaledFontKey: NSFont] = [:]
 
@@ -506,75 +499,14 @@ extension HorizontalHistoryCardView {
         let scale = max(1, backingScale)
         let pool = CardTextSurfacePool.shared
 
-        if let sel = selectionNumber {
-            let textStr = "\(sel)"
-            let innerW = max(20, CGFloat(textStr.count) * 7 + 10)
-            let innerH: CGFloat = 20
-            let ringW = innerW + 3
-            let ringH = innerH + 3
+        if let badge {
+            let size = badge.size
             badgeSurfaceLayer.isHidden = false
-            badgeSurfaceLayer.frame = CGRect(x: cardBox.maxX - 10 - ringW, y: cardBox.maxY - 8 - ringH, width: ringW, height: ringH)
-
-            let cacheKey = "hsel|\(sel)|\(dark ? 1 : 0)@\(Int(scale.rounded()))"
-            if cacheKey == lastBadgeCacheKey && badgeSurfaceLayer.contents != nil {
-                needsBadgeRender = false
-                return
-            }
-            if let sharedHit = pool.lookupSharedImmutable(cacheKey: cacheKey) {
-                badgeSurfaceLayer.contentsScale = scale
-                badgeSurfaceLayer.contents = sharedHit
-                lastBadgeCacheKey = cacheKey
-                needsBadgeRender = false
-                return
-            }
-            if allowDeferred {
-                if lastBadgeCacheKey != cacheKey {
-                    badgeSurfaceLayer.contents = nil
-                    lastBadgeCacheKey = ""
-                }
-                needsBadgeRender = true
-                pool.enqueueDeferredRender(self)
-                return
-            }
-            let surface = pool.acquireOrRenderSharedImmutable(
-                cacheKey: cacheKey,
-                pointSize: CGSize(width: ringW, height: ringH),
-                scale: scale,
-                appearance: effectiveAppearance
-            ) { ctx in
-                ctx.saveGState()
-                ctx.setFillColor(dark ? Self.selRingDarkCG : Self.selRingLightCG)
-                ctx.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: ringW, height: ringH), cornerWidth: ringH * 0.5, cornerHeight: ringH * 0.5, transform: nil))
-                ctx.fillPath()
-                ctx.setFillColor(dark ? Self.selFillDarkCG : Self.selFillLightCG)
-                ctx.addPath(CGPath(roundedRect: CGRect(x: 1.5, y: 1.5, width: innerW, height: innerH), cornerWidth: innerH * 0.5, cornerHeight: innerH * 0.5, transform: nil))
-                ctx.fillPath()
-                ctx.restoreGState()
-
-                CardTextSurfacePool.drawSingleLine(
-                    textStr,
-                    font: Self.selBadgeFont11Semibold,
-                    color: dark ? Self.selFgDarkColor : NSColor.white,
-                    in: CGRect(x: 1.5, y: 4.5, width: innerW, height: 14),
-                    alignment: .center
-                )
-            }
-            badgeSurfaceLayer.contentsScale = scale
-            badgeSurfaceLayer.contents = surface
-            lastBadgeCacheKey = surface != nil ? cacheKey : ""
-            needsBadgeRender = false
-            return
-        }
-
-        if let qp = quickPasteNumber {
-            let badge = CGRect(origin: .zero, size: QuickPasteBadge.size)
-            badgeSurfaceLayer.isHidden = false
-            badgeSurfaceLayer.frame = badge.offsetBy(
-                dx: cardBox.maxX - QuickPasteBadge.inset - badge.width, dy: cardBox.maxY - QuickPasteBadge.inset - badge.height
+            badgeSurfaceLayer.frame = CGRect(
+                x: cardBox.maxX - ItemBadge.inset - size.width, y: cardBox.maxY - ItemBadge.inset - size.height, width: size.width, height: size.height
             )
 
-            let key = DeckUserDefaults.quickPasteNumberModifier.rawValue
-            let cacheKey = "hqp|\(key)|\(qp)|\(dark ? 1 : 0)@\(Int(scale.rounded()))"
+            let cacheKey = "hb|\(badge.cacheKey(isDark: dark))@\(Int(scale.rounded()))"
             if cacheKey == lastBadgeCacheKey && badgeSurfaceLayer.contents != nil {
                 needsBadgeRender = false
                 return
@@ -597,20 +529,11 @@ extension HorizontalHistoryCardView {
             }
             let surface = pool.acquireOrRenderSharedImmutable(
                 cacheKey: cacheKey,
-                pointSize: badge.size,
+                pointSize: size,
                 scale: scale,
                 appearance: effectiveAppearance
             ) { ctx in
-                ctx.setFillColor(QuickPasteBadge.fill(dark: dark).cgColor)
-                ctx.addPath(RoundedRectangle(cornerRadius: QuickPasteBadge.cornerRadius, style: .continuous).path(in: badge).cgPath)
-                ctx.fillPath()
-
-                let (primary, secondary, _) = resolvedLabelColors()
-                let text = QuickPasteBadge.text(qp, primary: primary, secondary: secondary)
-                let height = ceil(text.size().height)
-                CardTextSurfacePool.drawSingleLineAttributed(
-                    text, in: CGRect(x: 0, y: (badge.height - height) / 2, width: badge.width, height: height), alignment: .center
-                )
+                badge.draw(in: ctx, at: .zero, on: .card, isDark: dark)
             }
             badgeSurfaceLayer.contentsScale = scale
             badgeSurfaceLayer.contents = surface

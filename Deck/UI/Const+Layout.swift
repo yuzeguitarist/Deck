@@ -19,7 +19,7 @@ extension Const {
     static let verticalCompactRowHeight: CGFloat = 34.0
     static let verticalRowSpace: CGFloat = 4.0
     static let verticalCompactRowSpace: CGFloat = 1.0
-    static let verticalRowIconSize: CGFloat = 40.0
+    static let verticalRowIconSize: CGFloat = 36.0
     static let verticalCompactRowIconSize: CGFloat = 20.0
     static let verticalRowTrailingWidth: CGFloat = 60.0
 
@@ -37,8 +37,6 @@ extension Const {
     static let verticalFloatingTopBarHeight: CGFloat = 40.0
     static let verticalFloatingTopBarTopPadding: CGFloat = 5.0
     static let verticalFloatingTopBarReservedHeight: CGFloat = verticalFloatingTopBarHeight + verticalFloatingTopBarTopPadding
-    static let verticalFloatingTopBarFadeHeight: CGFloat = 52.0
-    static let verticalFloatingTopBarOverlayHeight: CGFloat = verticalFloatingTopBarReservedHeight + verticalFloatingTopBarFadeHeight
     static let settingWidth: CGFloat = {
         // Use wider window for English/German due to longer text
         let languageCode = Locale.preferredLanguages.first?.lowercased() ?? ""

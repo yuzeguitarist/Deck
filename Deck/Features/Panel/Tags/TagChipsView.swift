@@ -5,9 +5,13 @@ import SwiftUI
 
 struct TagChipsView: View {
     let monitorStorage: SearchBarMonitorStorage
+    /// Whether the edge of the panel cuts the tags off, and not a control beside them, before which they fade.
+    let endsAtPanelEdge: Bool
     @State var vm = DeckViewModel.shared
     @Environment(\.accessibilityReduceMotion) var reduceMotion
 
+    /// How far from the ends of the bar a selected tag comes to rest: clear of the fade and of the panel's corner.
+    private static let scrollRest: CGFloat = Const.space12
     static let selectionAnimation = Animation.spring(response: 0.32, dampingFraction: 0.8)
     static let dragLiftAnimation = Animation.interactiveSpring(
         response: 0.24,
@@ -53,7 +57,7 @@ struct TagChipsView: View {
 
         return TagScrollEdges(
             left: strength(forOverflow: -scrollContentFrame.minX),
-            right: strength(forOverflow: scrollContentFrame.maxX - viewportWidth)
+            right: endsAtPanelEdge ? 0 : strength(forOverflow: scrollContentFrame.maxX - viewportWidth)
         )
     }
 
@@ -104,10 +108,13 @@ struct TagChipsView: View {
                 .onChange(of: vm.selectedTagId) { _, selectedTagID in
                     guard draggingTagId == nil,
                           viewportWidth > 0,
-                          let frame = tagFrames[selectedTagID],
-                          frame.minX < 0 || frame.maxX > viewportWidth else { return }
+                          let frame = tagFrames[selectedTagID], frame.width < viewportWidth else { return }
+                    let places = Self.scrollRest...max(Self.scrollRest, viewportWidth - Self.scrollRest - frame.width)
+                    guard !places.contains(frame.minX) else { return }
+                    let place = min(max(frame.minX, places.lowerBound), places.upperBound)
                     withAnimation(reduceMotion ? nil : Self.selectionAnimation) {
-                        proxy.scrollTo(selectedTagID)
+                        // The anchor is the same share of the tag and of the bar.
+                        proxy.scrollTo(selectedTagID, anchor: UnitPoint(x: place / (viewportWidth - frame.width), y: 0.5))
                     }
                 }
         }

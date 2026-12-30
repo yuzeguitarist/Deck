@@ -81,19 +81,11 @@ extension Const {
         dark: NSColor(red: 0.28, green: 0.28, blue: 0.30, alpha: 0.9)
     )
 
-    /// Popup frosted-glass overlay; raised background opacity
-    static let panelOverlay: Color = {
-        if #available(macOS 26.0, *) {
-            return adaptiveColor(
-                light: NSColor.white.withAlphaComponent(0.06),
-                dark: NSColor.black.withAlphaComponent(0.10)
-            )
-        }
-        return adaptiveColor(
-            light: NSColor(red: 0.96, green: 0.96, blue: 0.97, alpha: 0.5),
-            dark: NSColor(red: 0.12, green: 0.12, blue: 0.14, alpha: 0.55)
-        )
-    }()
+    /// Over the frosted background of the panel before macOS 26, which has glass instead.
+    static let panelOverlay: Color = adaptiveColor(
+        light: NSColor(red: 0.96, green: 0.96, blue: 0.97, alpha: 0.5),
+        dark: NSColor(red: 0.12, green: 0.12, blue: 0.14, alpha: 0.55)
+    )
 
     /// Card shadow; stronger in light mode
     static let cardShadowColor: Color = adaptiveColor(

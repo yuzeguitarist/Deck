@@ -41,16 +41,7 @@ struct HistoryListView: View {
     // MARK: - Enhanced Vim Mode (dd delete)
     let vimDoubleKeyInterval: TimeInterval = 0.5  // Time window for dd command
     let bottomBarHeight: CGFloat = 50
-    let verticalBottomPreFadeHeight: CGFloat = 56
     let verticalTopSpacerID = "history-list-vertical-top-spacer"
-
-    var verticalBottomOverlayHeight: CGFloat {
-        bottomBarHeight + verticalBottomPreFadeHeight
-    }
-
-    var verticalBottomToolbarStartLocation: CGFloat {
-        verticalBottomPreFadeHeight / verticalBottomOverlayHeight
-    }
 
     var verticalListTopInset: CGFloat {
         Const.verticalFloatingTopBarReservedHeight

@@ -199,7 +199,7 @@ final class PreviewWindowController {
             } else {
                 x = parentFrame.minX - width - 10
             }
-            y = parentFrame.maxY - windowHeight
+            y = parentFrame.midY - windowHeight / 2
         } else {
             x = parentFrame.midX - width / 2
             y = parentFrame.maxY - 10

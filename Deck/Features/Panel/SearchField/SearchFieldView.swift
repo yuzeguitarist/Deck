@@ -26,8 +26,8 @@ struct SearchFieldView: View {
 
     var baseWidth: CGFloat {
         if vm.layoutMode == .vertical {
-            // In portrait search the right-hand area is hidden, so use as much available width as possible to reduce wasted space.
-            return Const.verticalWindowWidth - (Const.space8 * 2) - (Const.space12 * 2) - Const.space16
+            // All of the bar, up to the button that closes the search. Both are 11 points from the panel's edges.
+            return Const.verticalWindowWidth - 11 * 2 - Const.space12 - SearchCloseButton.size
         }
         // Landscape aligns with the card rhythm: 1st card + card spacing + half of the 2nd card.
         return ceil(vm.horizontalCardSize * 1.5 + Const.cardSpace)
