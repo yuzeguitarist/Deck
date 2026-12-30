@@ -562,9 +562,6 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         guard pinned != vm.isPanelPinned else { return }
         vm.isPanelPinned = pinned
         applyWindowLevelPreference()
-        if PreviewWindowController.isInitialized {
-            PreviewWindowController.shared.applyWindowLevelPreference()
-        }
         updateCollectionBehavior()
         // What is seen from now on belongs to the window that is below the panel now.
         if !pinned, let window { adaptiveBackdropWindow = PanelBackdropLuminanceMonitor.windowBelow(window.frame) }

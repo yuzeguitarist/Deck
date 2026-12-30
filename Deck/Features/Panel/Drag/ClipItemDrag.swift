@@ -22,7 +22,6 @@ final class ClipItemDrag: NSObject, NSDraggingSource {
     @ObservationIgnored private var session: NSDraggingSession? {
         didSet {
             MainWindowController.shared.applyWindowLevelPreference()
-            if PreviewWindowController.isInitialized { PreviewWindowController.shared.applyWindowLevelPreference() }
         }
     }
     @ObservationIgnored private var layout = DragPictureLayout(size: .zero, grip: .zero)

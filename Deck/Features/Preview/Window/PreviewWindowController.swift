@@ -38,7 +38,7 @@ final class PreviewWindowController {
         configureWindowSharing()
 
         let needsHeightAnimation = window?.isVisible == true && currentHeight != targetHeight
-        let shouldOrderFront = window?.isVisible != true
+        let shouldAttach = window?.isVisible != true
 
         currentItemId = item.id
 
@@ -49,8 +49,8 @@ final class PreviewWindowController {
             currentHeight = targetHeight
             updateContent(item: item)
             applyTargetFrameImmediately(height: targetHeight, relativeTo: parentWindow)
-            if shouldOrderFront {
-                window?.orderFront(nil)
+            if shouldAttach {
+                attach(to: parentWindow)
             }
         } else {
             frameAnimationTimer?.invalidate()
@@ -59,10 +59,17 @@ final class PreviewWindowController {
             updateWindowSize(height: targetHeight)
             updateContent(item: item)
             updatePosition(relativeTo: parentWindow)
-            if shouldOrderFront {
-                window?.orderFront(nil)
+            if shouldAttach {
+                attach(to: parentWindow)
             }
         }
+    }
+
+    /// As a child below the panel, the preview keeps the panel's level, so whatever opens from the preview, such as
+    /// a context menu, is above the panel too. `orderOut` ends the relation.
+    private func attach(to panel: NSWindow?) {
+        guard let window else { return }
+        panel?.addChildWindow(window, ordered: .below)
     }
 
     func hide() {
@@ -86,19 +93,6 @@ final class PreviewWindowController {
 
     func configureWindowSharing() {
         window?.sharingType = DeckUserDefaults.showDuringScreenShare ? .readOnly : .none
-    }
-
-    func applyWindowLevelPreference() {
-        guard let window else { return }
-        window.level = resolvedWindowLevel()
-    }
-
-    private func resolvedWindowLevel() -> NSWindow.Level {
-        #if DEBUG
-        if MainWindowController.isStaged || MemOptIsolation.isActive { return NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1) }
-        #endif
-        guard DeckUserDefaults.keepPanelAboveOtherApps else { return DeckViewModel.shared.isPanelPinned ? .floating : .normal }
-        return ClipItemDrag.shared.isRunning ? .statusBar : .popUpMenu
     }
 
     func isPointInside(_ point: NSPoint) -> Bool {
@@ -143,7 +137,6 @@ final class PreviewWindowController {
         self.hostingView = hosting
         self.window = window
         window.appearance = MainWindowController.existing?.window?.appearance
-        applyWindowLevelPreference()
         configureWindowSharing()
         self.currentHeight = height
     }

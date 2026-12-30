@@ -79,6 +79,7 @@ enum PanelCheck {
         try checkHistoryActions()
         try await oneFocus()
         try await tooltipFollows()
+        try await previewStandsWithPanel()
         try await longTexts()
         try await recognizeLanguages()
         try await severalItems(folder)
@@ -400,6 +401,33 @@ enum PanelCheck {
         expect(files.count == 1 && files.first?.pathExtension == "png", "an image and a text paste the files \(files)")
         expect(pasteboard.string(forType: .string)?.contains("Item 1") == true, "an image and a text paste \(pasteboard.string(forType: .string) ?? "no text")")
         expect(viewModel.markedItemIDs.isEmpty, "the selection stays after pasting")
+    }
+
+    /// What opens from the preview, such as its context menu, stands at the preview's level. That level has to be the
+    /// panel's, whatever it changes to, or the panel covers the menu.
+    private static func previewStandsWithPanel() async throws {
+        guard let window = panel.window else { throw Failure(description: "no panel window") }
+        PreviewWindowController.shared.show(item: try item(1), relativeTo: window)
+        defer { PreviewWindowController.shared.hide() }
+        try await settle(300)
+        guard let preview = NSApp.windows.first(where: { $0 !== window && $0.isVisible && $0.styleMask.contains(.nonactivatingPanel) }) else {
+            throw Failure(description: "no preview")
+        }
+        let level = window.level
+        defer { window.level = level }
+        for offset in [0, 2, 1, 0] {
+            window.level = NSWindow.Level(rawValue: level.rawValue + offset)
+            try await settle(100)
+            expect(preview.level == window.level, "the preview stands at \(preview.level.rawValue), the panel at \(window.level.rawValue)")
+            let order = NSWindow.windowNumbers(options: .allSpaces)?.map(\.intValue) ?? []
+            if let above = order.firstIndex(of: window.windowNumber), let below = order.firstIndex(of: preview.windowNumber) {
+                expect(above < below, "the preview stands above the panel")
+            } else {
+                expect(false, "the preview or the panel is not on screen")
+            }
+        }
+        PreviewWindowController.shared.hide()
+        expect(preview.parent == nil && !preview.isVisible, "a hidden preview stays tied to the panel")
     }
 
     private static func imageText(_ manager: DeckSQLManager, _ folder: URL?) async throws {

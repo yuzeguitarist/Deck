@@ -203,7 +203,6 @@ struct GeneralSettingsView: View {
                 .onChange(of: keepPanelAboveOtherApps) { _, newValue in
                     DeckUserDefaults.keepPanelAboveOtherApps = newValue
                     MainWindowController.shared.applyWindowLevelPreference()
-                    PreviewWindowController.shared.applyWindowLevelPreference()
                 }
 
                 SettingsToggleRow(
