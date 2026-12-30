@@ -54,11 +54,8 @@ struct ImageTextSelection: NSViewRepresentable {
         @available(*, unavailable)
         required init?(coder: NSCoder) { nil }
 
-        /// VisionKit counts the places in an image from its top left corner, though the overlay itself is not flipped.
-        override var isFlipped: Bool { true }
-
         override func hitTest(_ point: NSPoint) -> NSView? {
-            let location = convert(point, from: superview)
+            let location = overlay.convert(point, from: superview)
             guard overlay.hasActiveTextSelection || overlay.hasInteractiveItem(at: location) else { return nil }
             return super.hitTest(point)
         }

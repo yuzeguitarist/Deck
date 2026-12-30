@@ -161,7 +161,7 @@ extension PanelCheck {
 
     private static func marks(of view: NSView) -> [CALayer] { (view as? HorizontalHistoryCardView).map { [$0.selectionBorderLayer] } ?? [] }
 
-    static func views<View: NSView>(of type: View.Type, in root: NSView) -> [View] {
+    private static func views<View: NSView>(of type: View.Type, in root: NSView) -> [View] {
         (root as? View).map { [$0] } ?? root.subviews.flatMap { views(of: type, in: $0) }
     }
 
