@@ -16,6 +16,8 @@ struct ClipboardImagePreviewView: View {
     @State private var pictureFrame = CGRect.zero
     @State private var controlFrame = CGRect.zero
     @State private var isControlDark: Bool?
+    @State private var isReadingText = false
+    @State private var showsReading = false
 
     private static let zoomRange: ClosedRange<CGFloat> = 1...6
     private static let maximumDecodePixelSize = 4096
@@ -63,7 +65,7 @@ struct ClipboardImagePreviewView: View {
                                 .interpolation(.high)
                                 .antialiased(true)
                                 .overlay {
-                                    if current.isOfItem { ImageTextSelection(itemID: picture.id, image: current.image) }
+                                    if current.isOfItem { ImageTextSelection(picture: picture, isReading: $isReadingText) }
                                 }
                                 .clipShape(RoundedRectangle(cornerRadius: displayedZoomScale > 1.01 ? 0 : Const.smallRadius, style: .continuous))
                                 .frame(width: size.width, height: size.height)
@@ -80,7 +82,8 @@ struct ClipboardImagePreviewView: View {
                 .contentShape(Rectangle())
                 .simultaneousGesture(magnificationGesture)
                 .onTapGesture(count: 2) {
-                    setZoom(zoomScale > 1.01 ? 1 : 2)
+                    // A double click on text has selected a word.
+                    if ImageTextSelection.selectedText == nil { setZoom(zoomScale > 1.01 ? 1 : 2) }
                 }
 
                 let isDark = isBackgroundDark(under: current?.image)
@@ -89,6 +92,27 @@ struct ClipboardImagePreviewView: View {
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { controlFrame = $0 }
                     .onChange(of: isDark, initial: true) { isControlDark = isDark }
                     .padding(12)
+
+                if showsReading {
+                    HStack(spacing: Const.space6) {
+                        ProgressView().controlSize(.mini)
+                        Text(String(localized: "正在识别文字…"))
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
+                    .modifier(PreviewGlassCapsule())
+                    .environment(\.colorScheme, isDark ? .dark : .light)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+            }
+            // Text is usually found at once. The first time, macOS prepares its recognition for up to a minute.
+            .task(id: isReadingText) {
+                showsReading = false
+                guard isReadingText else { return }
+                try? await Task.sleep(for: .seconds(1))
+                showsReading = !Task.isCancelled
             }
             .coordinateSpace(name: Self.space)
             .frame(maxWidth: .infinity, maxHeight: .infinity)

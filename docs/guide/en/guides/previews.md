@@ -67,7 +67,6 @@ Deck also reads images you imported from other apps. To read the images in your 
 
 Change the options in **Settings › General** under **Text Recognition**:
 
-- **Recognition Quality**: **High Accuracy** (default) or **Fast**.
 - **Text Correction**: uses the system language model to correct results. On by default.
 - **Max Text Length**: how many characters of recognized text to keep. The default is 10000.
 - **Recognition Languages**: Chinese (Simplified), Chinese (Traditional), English, German, Japanese, and Korean. If none is selected, Deck uses the system default.

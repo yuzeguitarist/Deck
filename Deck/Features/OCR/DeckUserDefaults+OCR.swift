@@ -3,10 +3,6 @@
 import Foundation
 
 extension DeckUserDefaults {
-    @UserDefault(key: PrefKey.ocrRecognitionLevel.rawValue, defaultValue: "accurate")
-    nonisolated(unsafe)
-    static var ocrRecognitionLevel: String
-
     @UserDefault(key: PrefKey.ocrUsesLanguageCorrection.rawValue, defaultValue: true)
     nonisolated(unsafe)
     static var ocrUsesLanguageCorrection: Bool

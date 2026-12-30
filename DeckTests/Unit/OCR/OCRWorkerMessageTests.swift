@@ -1,12 +1,11 @@
+import CoreGraphics
 import Foundation
 import Testing
 
 /// The messages between Deck and its text recognition worker.
 @Suite("Text recognition worker messages")
 struct OCRWorkerMessageTests {
-    private static let settings = OCRWorkerMessage.Settings(
-        isFast: false, usesLanguageCorrection: true, languages: ["zh-Hans", "en-US", "ja-JP"], maxImageDimension: 4096
-    )
+    private static let settings = OCRWorkerMessage.Settings(usesLanguageCorrection: true, languages: ["zh-Hans", "en-US", "ja-JP"])
 
     @Test("A request comes back as it was sent", arguments: [
         OCRWorkerMessage.Source.data(Data([0x89, 0x50, 0x4E, 0x47, 0, 1, 2, 3])),
@@ -25,26 +24,28 @@ struct OCRWorkerMessageTests {
 
     @Test("Every combination of settings survives")
     func settingsRoundTrip() throws {
-        for isFast in [false, true] {
-            for correction in [false, true] {
-                for languages in [[], ["en-US"], ["zh-Hant", "ko-KR", "de-DE"]] {
-                    let settings = OCRWorkerMessage.Settings(isFast: isFast, usesLanguageCorrection: correction, languages: languages, maxImageDimension: 2048)
-                    let request = OCRWorkerMessage.Request(id: 7, settings: settings, source: .data(Data([1])))
-                    var frames = OCRWorkerMessage.Frames()
-                    frames.append(OCRWorkerMessage.encode(request))
-                    let next = frames.next()
-                    let frame = try #require(next)
-                    #expect(OCRWorkerMessage.decodeRequest(frame) == request)
-                }
+        for correction in [false, true] {
+            for languages in [[], ["en-US"], ["zh-Hant", "ko-KR", "de-DE"]] {
+                let settings = OCRWorkerMessage.Settings(usesLanguageCorrection: correction, languages: languages)
+                let request = OCRWorkerMessage.Request(id: 7, settings: settings, source: .data(Data([1])))
+                var frames = OCRWorkerMessage.Frames()
+                frames.append(OCRWorkerMessage.encode(request))
+                let next = frames.next()
+                let frame = try #require(next)
+                #expect(OCRWorkerMessage.decodeRequest(frame) == request)
             }
         }
     }
 
-    @Test("An answer keeps text, absence and the problem apart", arguments: [
-        OCRWorkerMessage.Outcome(text: "第一行\nSecond line", problem: nil),
-        OCRWorkerMessage.Outcome(text: nil, problem: nil),
-        OCRWorkerMessage.Outcome(text: nil, problem: "could not read the picture"),
-        OCRWorkerMessage.Outcome(text: "", problem: nil),
+    private nonisolated static func line(_ text: String) -> RecognizedLine {
+        RecognizedLine(text: text, boxes: text.indices.enumerated().map { CGRect(x: 0.125 * Double($0.offset), y: 0.25, width: 0.125, height: 0.0625) })
+    }
+
+    @Test("An answer keeps lines, absence and the problem apart", arguments: [
+        OCRWorkerMessage.Outcome(lines: [line("第一行"), line("Second line")], problem: nil),
+        OCRWorkerMessage.Outcome(problem: nil),
+        OCRWorkerMessage.Outcome(problem: "could not read the picture"),
+        OCRWorkerMessage.Outcome(lines: [line("")], problem: nil),
     ])
     func responseRoundTrip(outcome: OCRWorkerMessage.Outcome) throws {
         let response = OCRWorkerMessage.Response(id: .max, outcome: outcome)
@@ -59,7 +60,7 @@ struct OCRWorkerMessageTests {
     func splitStream() throws {
         var generator = SystemRandomNumberGenerator()
         let responses = (0..<40).map { index in
-            OCRWorkerMessage.Response(id: UInt32(index), outcome: .init(text: String(repeating: "字", count: index * 37), problem: index % 5 == 0 ? "p\(index)" : nil))
+            OCRWorkerMessage.Response(id: UInt32(index), outcome: .init(lines: [Self.line(String(repeating: "字", count: index * 37))], problem: index % 5 == 0 ? "p\(index)" : nil))
         }
         let stream = responses.reduce(into: Data()) { $0.append(OCRWorkerMessage.encode($1)) }
         for _ in 0..<50 {
@@ -83,16 +84,20 @@ struct OCRWorkerMessageTests {
         for cut in [0, 1, 4, 5, 9, body.count - 1] {
             #expect(OCRWorkerMessage.decodeRequest(Data(body.prefix(cut))) == nil)
         }
-        #expect(OCRWorkerMessage.decodeResponse(Data([1, 0, 0, 0, 9, 0, 0, 0])) == nil)
-        // Invalid UTF-8 in text or problem must be refused rather than decoded as nil.
+        let answer = OCRWorkerMessage.encode(OCRWorkerMessage.Response(id: 1, outcome: .init(lines: [Self.line("one 二")], problem: "p")))
+        for cut in 0..<(answer.count - 4) {
+            #expect(OCRWorkerMessage.decodeResponse(Data(answer.dropFirst(4).prefix(cut))) == nil)
+        }
+        // Invalid UTF-8 in a line or the problem must be refused rather than decoded as nil.
         #expect(OCRWorkerMessage.decodeResponse(Data([
+            1, 0, 0, 0,
             1, 0, 0, 0,
             2, 0, 0, 0, 0xFF, 0xFE,
             0xFF, 0xFF, 0xFF, 0xFF,
         ])) == nil)
         #expect(OCRWorkerMessage.decodeResponse(Data([
             1, 0, 0, 0,
-            0xFF, 0xFF, 0xFF, 0xFF,
+            0, 0, 0, 0,
             2, 0, 0, 0, 0xFF, 0xFE,
         ])) == nil)
     }

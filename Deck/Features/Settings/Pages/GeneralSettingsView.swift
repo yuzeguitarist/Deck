@@ -33,7 +33,6 @@ struct GeneralSettingsView: View {
     @State private var smartPurePaste = DeckUserDefaults.smartPurePaste
     @State private var appLanguage = AppLanguage.current
     @State private var showRestartAlert = false
-    @State private var ocrRecognitionLevel = OCRRecognitionLevel.from(DeckUserDefaults.ocrRecognitionLevel)
     @State private var ocrUsesLanguageCorrection = DeckUserDefaults.ocrUsesLanguageCorrection
     @State private var ocrMaxTextLength = DeckUserDefaults.ocrMaxTextLength
     @State private var ocrRecognitionLanguages = Set(DeckUserDefaults.ocrRecognitionLanguages)
@@ -334,16 +333,6 @@ struct GeneralSettingsView: View {
             }
 
             SettingsSection(NSLocalizedString("文字识别", comment: "Settings section: OCR")) {
-                SettingsPickerRow(
-                    title: NSLocalizedString("识别精度", comment: "OCR recognition level"),
-                    subtitle: NSLocalizedString("精度越高，识别速度越慢", comment: "OCR recognition level subtitle"),
-                    selection: $ocrRecognitionLevel,
-                    options: OCRRecognitionLevel.allCases.map { ($0, $0.displayName) }
-                )
-                .onChange(of: ocrRecognitionLevel) { _, newValue in
-                    DeckUserDefaults.ocrRecognitionLevel = newValue.rawValue
-                }
-
                 SettingsRow(
                     title: NSLocalizedString("识别语言", comment: "OCR recognition languages"),
                     subtitle: NSLocalizedString("未选择时使用系统语言", comment: "OCR languages hint")
