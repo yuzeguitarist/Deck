@@ -83,7 +83,7 @@ enum ClipItemEditing {
         var origin: NSPoint
         if DeckViewModel.shared.layoutMode == .vertical {
             let x = DeckViewModel.shared.verticalPanelSide == .left ? frame.maxX + 10 : frame.minX - size.width - 10
-            origin = NSPoint(x: x, y: frame.maxY - size.height)
+            origin = NSPoint(x: x, y: frame.midY - size.height / 2)
         } else {
             origin = NSPoint(x: frame.midX - size.width / 2, y: frame.maxY + 10)
         }

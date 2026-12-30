@@ -21,16 +21,12 @@ final class VerticalHistoryRowView: NSView, NSTextFieldDelegate, DeferredTextSur
     static let subtitleBoldFont11 = NSFont.systemFont(ofSize: 11, weight: .bold)
     static let dateFont10 = NSFont.systemFont(ofSize: 10, weight: .regular)
     static let countFont9Medium = NSFont.systemFont(ofSize: 9, weight: .medium)
-    static let badgeFont11Semibold = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
 
     // Pre-allocated static colors (eliminates per-recycle NSColor/CGColor allocations).
     static let primaryDarkColor = NSColor.white.withAlphaComponent(0.92)
     static let primaryLightColor = NSColor.black.withAlphaComponent(0.88)
     static let secondaryDarkColor = NSColor.white.withAlphaComponent(0.55)
     static let secondaryLightColor = NSColor.black.withAlphaComponent(0.50)
-    static let quickPasteDarkColor = NSColor.white.withAlphaComponent(0.72)
-    static let quickPasteLightColor = NSColor.black.withAlphaComponent(0.52)
-    static let badgeDarkTextColor = NSColor(red: 0.11, green: 0.11, blue: 0.12, alpha: 1)
     private static let selectedBgCG = NSColor.white.withAlphaComponent(0.20).cgColor
     private static let hoveredBgCG = NSColor.white.withAlphaComponent(0.10).cgColor
     private static let clearBgCG = NSColor.clear.cgColor
@@ -38,8 +34,6 @@ final class VerticalHistoryRowView: NSView, NSTextFieldDelegate, DeferredTextSur
     private static let lightBorderCG = NSColor.black.withAlphaComponent(0.40).cgColor
     private static let darkElemBgCG = NSColor(red: 0.28, green: 0.28, blue: 0.30, alpha: 0.90).cgColor
     private static let lightElemBgCG = NSColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 0.06).cgColor
-    static let whiteCG = NSColor.white.cgColor
-    static let blackCG = NSColor.black.cgColor
 
     private static let disabledActions: [String: CAAction] = [
         "bounds": NSNull(),
@@ -71,6 +65,22 @@ final class VerticalHistoryRowView: NSView, NSTextFieldDelegate, DeferredTextSur
     private var lastBgState: UInt8 = 255
     private var lastAppearanceDarkForColors: Bool?
 
+    /// What stands at the start of the row.
+    private enum Picture {
+        /// A symbol, a thumbnail or a color, which fills a plate.
+        case plate
+        /// The icon of a copied file, which has a shape of its own.
+        case fileIcon
+        /// The icon of the app that the item came from.
+        case appIcon
+    }
+
+    private var picture = Picture.plate {
+        didSet {
+            updatePlate()
+            layoutPicture()
+        }
+    }
     private var isHovered = false
     private var isSelected = false
     var isCompact = false
@@ -78,6 +88,7 @@ final class VerticalHistoryRowView: NSView, NSTextFieldDelegate, DeferredTextSur
     private var currentItemID: String?
     var currentQuickPasteNumber: Int?
     var currentSelectionNumber: Int?
+    var badge: ItemBadge? { ItemBadge(selectionNumber: currentSelectionNumber, quickPasteNumber: currentQuickPasteNumber) }
     var currentQueuePosition: Int?
     private var loadedThumbItemID: String?
     private var loadedThumbMaxPixel: Int = 0
@@ -338,26 +349,26 @@ final class VerticalHistoryRowView: NSView, NSTextFieldDelegate, DeferredTextSur
         let cornerRadius = Self.cornerRadius(isCompact: isCompact)
         let hPad: CGFloat = isCompact ? Const.space8 : Const.space12
         let iconSize: CGFloat = isCompact ? Const.verticalCompactRowIconSize : Const.verticalRowIconSize
-        let iconRadius: CGFloat = isCompact ? 4 : 6
 
         backgroundLayer.frame = bounds
         backgroundLayer.cornerRadius = cornerRadius
 
         selectionBorderLayer.frame = bounds.insetBy(dx: -1, dy: -1)
         selectionBorderLayer.cornerRadius = cornerRadius + 1
-        selectionBorderLayer.isHidden = !isSelected
+        // Several selected rows have their badges and fill. Outlines around all of them would touch.
+        selectionBorderLayer.isHidden = !isSelected || currentSelectionNumber != nil
 
         let iconY = ((h - iconSize) * 0.5).rounded()
         iconContainerLayer.frame = CGRect(x: hPad, y: iconY, width: iconSize, height: iconSize)
-        iconContainerLayer.cornerRadius = iconRadius
-        iconContentLayer.frame = CGRect(x: 0, y: 0, width: iconSize, height: iconSize)
+        iconContainerLayer.cornerRadius = iconSize * Self.iconCornerShare
+        layoutPicture()
 
         let trailingWidth: CGFloat = isCompact ? 56 : Const.verticalRowTrailingWidth
         let trailingX = max(hPad + iconSize + Const.space8, w - hPad - trailingWidth)
         let textX = hPad + iconSize + Const.space8
         let textWidth = max(20, trailingX - textX - Const.space8)
         let surfaceW = max(1, w - hPad - textX)
-        let hasMulti = !isCompact && (currentItem.map(Self.hasMultipleImages) ?? false)
+        let hasMulti = currentItem.map(showsImageCount) ?? false
         let (surfaceTopY, surfaceH) = textSurfaceVerticalBand(rowHeight: h, hasMulti: hasMulti)
 
         textSurfaceLayer.frame = CGRect(x: textX, y: surfaceTopY, width: surfaceW, height: max(1, surfaceH))
@@ -368,7 +379,7 @@ final class VerticalHistoryRowView: NSView, NSTextFieldDelegate, DeferredTextSur
             typeSymbolLayer.isHidden = true
         } else {
             let dateY: CGFloat = hasMulti ? 12 : 18
-            if currentSelectionNumber != nil {
+            if badge != nil {
                 typeSymbolLayer.isHidden = true
             } else {
                 typeSymbolLayer.isHidden = false
@@ -404,14 +415,18 @@ final class VerticalHistoryRowView: NSView, NSTextFieldDelegate, DeferredTextSur
             selectionBorderLayer.borderColor = dark ? Self.darkBorderCG : Self.lightBorderCG
         }
 
-        if currentItem?.itemType == .color, let color = currentItem?.colorValue {
-            iconContainerLayer.backgroundColor = color.cgColor
+        updatePlate()
+    }
+
+    private func updatePlate() {
+        let fill = if currentItem?.itemType == .color, let color = currentItem?.colorValue {
+            color.cgColor
+        } else if picture == .plate {
+            isDarkAppearance ? Self.darkElemBgCG : Self.lightElemBgCG
         } else {
-            let elemBg = dark ? Self.darkElemBgCG : Self.lightElemBgCG
-            if iconContainerLayer.backgroundColor !== elemBg {
-                iconContainerLayer.backgroundColor = elemBg
-            }
+            Self.clearBgCG
         }
+        if iconContainerLayer.backgroundColor !== fill { iconContainerLayer.backgroundColor = fill }
     }
 
     private func refreshTypeSymbol(for item: ClipboardItem) {
@@ -422,106 +437,111 @@ final class VerticalHistoryRowView: NSView, NSTextFieldDelegate, DeferredTextSur
 
     // MARK: - Icons & Async Thumbnails
 
-    private func applyImmediateIcon(for item: ClipboardItem) {
-        let dark = isDarkAppearance
-        let iconSize: CGFloat = isCompact ? Const.verticalCompactRowIconSize : Const.verticalRowIconSize
-        let symSize: CGFloat = isCompact ? 11 : 16
-        let symColor = dark ? NSColor.white.withAlphaComponent(0.55) : NSColor.black.withAlphaComponent(0.50)
+    /// Apple's grid for app icons: the shape is 824 of 1024 points wide, and its corners have a radius of 185.4.
+    private static let iconShapeShare: CGFloat = 824 / 1024
+    private static let iconCornerShare: CGFloat = 185.4 / 824
 
+    /// The shape of an app's icon is as large as a plate, and the margin around it lies outside.
+    private func layoutPicture() {
+        let plate = iconContainerLayer.bounds
+        let margin = picture == .appIcon ? plate.width * (1 / Self.iconShapeShare - 1) / 2 : 0
+        iconContentLayer.frame = plate.insetBy(dx: -margin, dy: -margin)
+        iconContainerLayer.masksToBounds = picture == .plate
+    }
+
+    /// The file whose icon stands for the item: the copied file, or the app that the item came from.
+    private static func iconPath(of item: ClipboardItem) -> String? {
         switch item.itemType {
-        case .color:
-            iconContentLayer.contents = nil
-            if let color = item.colorValue {
-                iconContainerLayer.backgroundColor = color.cgColor
-            } else {
-                iconContentLayer.contentsGravity = .center
-                iconContentLayer.contents = Self.cachedSymbolCGImage(name: "paintpalette", pointSize: symSize, color: symColor, isDark: dark)
-            }
-        case .code:
-            iconContentLayer.contentsGravity = .center
-            iconContentLayer.contents = Self.cachedSymbolCGImage(name: "chevron.left.forwardslash.chevron.right", pointSize: symSize, color: symColor, isDark: dark)
-        case .image:
-            let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
-            let maxPx = Int((iconSize * scale * 2).rounded(.up))
-            if item.hasStoredPreviewData, let gen = item.plaintextPreviewStorageGeneration,
-               ClipItemCardCache.canReusePlaintextPreview(storageGeneration: gen) {
-                let key = ClipItemCardCache.SavedPreviewKey(
-                    uniqueId: item.uniqueId, storageGeneration: gen, maxPixelSize: maxPx
-                )
-                if let cached = ClipItemCardCache.thumbnail(forKey: key) {
-                    applyThumbnailCGImage(cached)
-                    loadedThumbItemID = item.uniqueId
-                    loadedThumbMaxPixel = maxPx
-                    return
-                }
-            }
-            iconContentLayer.contentsGravity = .center
-            iconContentLayer.contents = Self.cachedSymbolCGImage(name: "photo", pointSize: symSize, color: symColor, isDark: dark)
-        case .file:
-            if let first = item.filePaths?.first, let cg = IconCache.shared.cachedCGImage(forFile: first) {
-                iconContentLayer.contentsGravity = .resizeAspect
-                iconContentLayer.contents = cg
-            } else {
-                iconContentLayer.contentsGravity = .center
-                iconContentLayer.contents = Self.cachedSymbolCGImage(name: "doc", pointSize: symSize, color: symColor, isDark: dark)
-            }
-        case .url:
-            if let path = item.sourceIconFilePath, let cg = IconCache.shared.cachedCGImage(forFile: path) {
-                iconContentLayer.contentsGravity = .resizeAspect
-                iconContentLayer.contents = cg
-            } else {
-                iconContentLayer.contentsGravity = .center
-                iconContentLayer.contents = Self.cachedSymbolCGImage(name: "link", pointSize: symSize, color: symColor, isDark: dark)
-            }
-        default:
-            if let path = item.sourceIconFilePath, let cg = IconCache.shared.cachedCGImage(forFile: path) {
-                iconContentLayer.contentsGravity = .resizeAspect
-                iconContentLayer.contents = cg
-            } else {
-                iconContentLayer.contentsGravity = .center
-                iconContentLayer.contents = Self.cachedSymbolCGImage(name: "doc.plaintext", pointSize: symSize, color: symColor, isDark: dark)
-            }
+        case .image, .color: nil
+        case .file: item.filePaths?.first
+        default: item.sourceIconFilePath
         }
+    }
+
+    private func applyImmediateIcon(for item: ClipboardItem) {
+        if let path = Self.iconPath(of: item) {
+            showIcon(IconCache.shared.cachedCGImage(forFile: path), of: item)
+        } else if item.itemType == .color, item.colorValue != nil {
+            iconContentLayer.contents = nil
+            picture = .plate
+        } else if item.itemType == .image, let key = savedPreviewKey(for: item), let cached = ClipItemCardCache.thumbnail(forKey: key) {
+            applyThumbnailCGImage(cached)
+            loadedThumbItemID = item.uniqueId
+            loadedThumbMaxPixel = key.maxPixelSize
+        } else {
+            showSymbol(for: item)
+        }
+    }
+
+    /// Without an image the place is empty until it is loaded.
+    private func showIcon(_ image: CGImage?, of item: ClipboardItem) {
+        iconContentLayer.contentsGravity = .resizeAspect
+        iconContentLayer.contents = image
+        picture = item.itemType == .file ? .fileIcon : .appIcon
+    }
+
+    private func showSymbol(for item: ClipboardItem) {
+        let dark = isDarkAppearance
+        let color = dark ? NSColor.white.withAlphaComponent(0.55) : NSColor.black.withAlphaComponent(0.50)
+        iconContentLayer.contentsGravity = .center
+        iconContentLayer.contents = Self.cachedSymbolCGImage(name: item.itemType.icon, pointSize: isCompact ? 11 : 16, color: color, isDark: dark)
+        picture = .plate
+    }
+
+    private var thumbnailPixelSize: Int {
+        let iconSize = isCompact ? Const.verticalCompactRowIconSize : Const.verticalRowIconSize
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        return Int((iconSize * scale * 2).rounded(.up))
+    }
+
+    private func savedPreviewKey(for item: ClipboardItem) -> ClipItemCardCache.SavedPreviewKey? {
+        guard item.hasStoredPreviewData, let generation = item.plaintextPreviewStorageGeneration,
+              ClipItemCardCache.canReusePlaintextPreview(storageGeneration: generation) else { return nil }
+        return .init(uniqueId: item.uniqueId, storageGeneration: generation, maxPixelSize: thumbnailPixelSize)
     }
 
     private func applyThumbnailCGImage(_ thumb: CGImage) {
         let aspect = CGFloat(thumb.width) / CGFloat(max(1, thumb.height))
         iconContentLayer.contentsGravity = abs(aspect - 1.0) <= 0.18 ? .resizeAspect : .resizeAspectFill
         iconContentLayer.contents = thumb
+        picture = .plate
     }
 
     private func triggerAsyncAssetsIfNeeded(for item: ClipboardItem) {
         let targetID = item.uniqueId
-        switch item.itemType {
-        case .image:
-            let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
-            let iconSize: CGFloat = isCompact ? Const.verticalCompactRowIconSize : Const.verticalRowIconSize
-            let maxPx = Int((iconSize * scale * 2).rounded(.up))
+        if let path = Self.iconPath(of: item) {
+            guard IconCache.shared.cachedCGImage(forFile: path) == nil else { return }
+            assetTask?.cancel()
+            assetTask = Task(priority: .utility) { [weak self] in
+                let icon = await IconCache.shared.loadCGImage(forFile: path)
+                guard !Task.isCancelled, let self, self.currentItemID == targetID else { return }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                if let icon {
+                    self.showIcon(icon, of: item)
+                } else {
+                    self.showSymbol(for: item)
+                }
+                CATransaction.commit()
+            }
+        } else if item.itemType == .image {
+            let maxPx = thumbnailPixelSize
             guard loadedThumbItemID != targetID || loadedThumbMaxPixel < maxPx else { return }
             guard !ClipItemThumbnailDecodeGate.shared.isScrollingFast,
                   !ClipItemThumbnailDecodeGate.shared.isPanelClosing else { return }
             assetTask?.cancel()
             assetTask = Task(priority: .utility) { [weak self] in
                 guard let self else { return }
-                let cacheKey: ClipItemCardCache.SavedPreviewKey?
-                if item.hasStoredPreviewData, let gen = item.plaintextPreviewStorageGeneration,
-                   ClipItemCardCache.canReusePlaintextPreview(storageGeneration: gen) {
-                    let key = ClipItemCardCache.SavedPreviewKey(
-                        uniqueId: targetID, storageGeneration: gen, maxPixelSize: maxPx
-                    )
-                    if let cached = ClipItemCardCache.thumbnail(forKey: key) {
-                        guard !Task.isCancelled, self.currentItemID == targetID else { return }
-                        self.loadedThumbItemID = targetID
-                        self.loadedThumbMaxPixel = maxPx
-                        CATransaction.begin()
-                        CATransaction.setDisableActions(true)
-                        self.applyThumbnailCGImage(cached)
-                        CATransaction.commit()
-                        return
-                    }
-                    cacheKey = key
-                } else {
-                    cacheKey = nil
+                let cacheKey = self.savedPreviewKey(for: item)
+                if let cacheKey, let cached = ClipItemCardCache.thumbnail(forKey: cacheKey) {
+                    guard !Task.isCancelled, self.currentItemID == targetID else { return }
+                    self.loadedThumbItemID = targetID
+                    self.loadedThumbMaxPixel = maxPx
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    self.applyThumbnailCGImage(cached)
+                    CATransaction.commit()
+                    return
                 }
 
                 let gate = ClipItemThumbnailDecodeGate.shared
@@ -547,35 +567,6 @@ final class VerticalHistoryRowView: NSView, NSTextFieldDelegate, DeferredTextSur
                 }
                 CATransaction.commit()
             }
-
-        case .file:
-            guard let first = item.filePaths?.first, IconCache.shared.cachedCGImage(forFile: first) == nil else { return }
-            assetTask?.cancel()
-            assetTask = Task(priority: .utility) { [weak self] in
-                guard let cg = await IconCache.shared.loadCGImage(forFile: first),
-                      !Task.isCancelled, let self, self.currentItemID == targetID else { return }
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                self.iconContentLayer.contentsGravity = .resizeAspect
-                self.iconContentLayer.contents = cg
-                CATransaction.commit()
-            }
-
-        case .url, .text, .richText:
-            guard let path = item.sourceIconFilePath, IconCache.shared.cachedCGImage(forFile: path) == nil else { return }
-            assetTask?.cancel()
-            assetTask = Task(priority: .utility) { [weak self] in
-                guard let cg = await IconCache.shared.loadCGImage(forFile: path),
-                      !Task.isCancelled, let self, self.currentItemID == targetID else { return }
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                self.iconContentLayer.contentsGravity = .resizeAspect
-                self.iconContentLayer.contents = cg
-                CATransaction.commit()
-            }
-
-        default:
-            break
         }
     }
 

@@ -90,10 +90,7 @@ extension HistoryListView {
     }
     
     var verticalBottomOverlay: some View {
-        ZStack(alignment: .bottom) {
-            verticalBottomToolbarBackground
-                .allowsHitTesting(false)
-
+        ZStack {
             if pasteQueue.isQueueMode {
                 verticalQueueStatusBar
             } else if !vm.markedItemIDs.isEmpty {
@@ -105,7 +102,6 @@ extension HistoryListView {
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(height: verticalBottomOverlayHeight)
         .animation(.easeOut(duration: 0.16), value: vm.markedItemIDs.isEmpty)
     }
 
@@ -170,48 +166,6 @@ extension HistoryListView {
         .font(.system(size: 12))
         .padding(.horizontal, Const.space8)
         .frame(height: bottomBarHeight)
-    }
-
-    var verticalBottomToolbarBackground: some View {
-        let toolbarTop = verticalBottomToolbarStartLocation
-
-        // Single material pass + matching scrim gradient replaces 3 stacked live blur layers.
-        return ZStack {
-            Rectangle()
-                .fill(.ultraThickMaterial)
-                .mask {
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0.0),
-                            .init(color: .black.opacity(0.08), location: toolbarTop * 0.65),
-                            .init(color: .black.opacity(0.36), location: toolbarTop),
-                            .init(color: .black.opacity(0.78), location: min(0.88, toolbarTop + 0.24)),
-                            .init(color: .black, location: 1.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                }
-
-            Rectangle()
-                .fill(Const.panelOverlay.opacity(0.9))
-                .mask {
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0.0),
-                            .init(color: .clear, location: toolbarTop * 0.72),
-                            .init(color: .black.opacity(0.12), location: toolbarTop + 0.04),
-                            .init(color: .black.opacity(0.40), location: toolbarTop + 0.16),
-                            .init(color: .black.opacity(0.72), location: min(0.9, toolbarTop + 0.3)),
-                            .init(color: .black, location: 1.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                }
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: verticalBottomOverlayHeight)
     }
 
     var verticalQueueStatusBar: some View {

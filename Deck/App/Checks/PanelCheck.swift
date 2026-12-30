@@ -65,6 +65,10 @@ enum PanelCheck {
             try await dragging(manager, folder)
             return try finish()
         }
+        if environment["DECK_MEMOPT_RUN"]?.hasPrefix("vertical") == true {
+            try await verticalBars()
+            return try finish()
+        }
         try await recognition(of: image, manager)
         if environment["DECK_MEMOPT_RUN"]?.hasPrefix("image-text") == true {
             try await recognizeLanguages()
@@ -82,6 +86,8 @@ enum PanelCheck {
         try await pinning(folder)
         try await editing(manager)
         try await rows(folder)
+        viewModel.markedItemIDs = []
+        try await verticalBars()
         try await dragging(manager, folder)
         try finish()
     }

@@ -7,7 +7,7 @@ struct TopBarView: View {
     @State private var updateService = UpdateService.shared
     @State private var monitorStorage = SearchBarMonitorStorage()
 
-    private var shouldHideTrailingAreaInVerticalSearch: Bool {
+    private var isVerticalSearch: Bool {
         guard vm.layoutMode == .vertical else { return false }
         let hasQuery = !vm.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return vm.focusArea == .search || hasQuery || vm.isRulePickerPresented
@@ -19,8 +19,12 @@ struct TopBarView: View {
                 .offset(x: vm.layoutMode == .vertical ? 3 : 0)
                 .layoutPriority(1)
 
-            if !shouldHideTrailingAreaInVerticalSearch {
-                TagChipsView(monitorStorage: monitorStorage)
+            if isVerticalSearch {
+                SearchCloseButton()
+                    .offset(x: 3)
+                    .transition(.opacity)
+            } else {
+                TagChipsView(monitorStorage: monitorStorage, endsAtPanelEdge: vm.layoutMode == .vertical)
                     .frame(minWidth: vm.layoutMode == .horizontal ? TagChipMetrics.minimumScrollWidth : nil)
 
                 if vm.layoutMode == .horizontal {
@@ -36,7 +40,7 @@ struct TopBarView: View {
         }
         .frame(height: vm.layoutMode == .vertical ? Const.verticalFloatingTopBarHeight : Const.horizontalToolbarHeight)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .animation(.easeOut(duration: 0.16), value: shouldHideTrailingAreaInVerticalSearch)
+        .animation(.easeOut(duration: 0.16), value: isVerticalSearch)
     }
 }
 

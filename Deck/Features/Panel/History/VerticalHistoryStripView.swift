@@ -67,6 +67,7 @@ final class VerticalHistoryStripView: NSView {
         super.init(frame: frame)
         scrollView.frame = bounds
         scrollView.autoresizingMask = [.width, .height]
+        scrollView.wantsLayer = true
         scrollView.drawsBackground = false
         scrollView.backgroundColor = .clear
         scrollView.hasVerticalScroller = false
@@ -245,6 +246,12 @@ final class VerticalHistoryStripView: NSView {
         }
 
         updateSurveyHost(configuration: configuration)
+        ScrollEnds(
+            top: .init(blur: configuration.topInset + ProgressiveBlurView.way, blurBeyondRest: ProgressiveBlurView.way),
+            // All of the blur only from the middle of the buttons on, so that it begins below the last whole row.
+            bottom: .init(blur: configuration.bottomInset / 2 + ProgressiveBlurView.way, blurBeyondRest: ProgressiveBlurView.way),
+            fades: true
+        ).apply(to: scrollView)
 
         let width = max(bounds.width, scrollView.contentView.bounds.width)
         let height = max(contentHeight, scrollView.contentView.bounds.height)

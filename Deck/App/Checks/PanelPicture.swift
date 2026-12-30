@@ -55,16 +55,19 @@ enum PanelPicture {
         /// `film`, in seconds after the key, one file each: the output's name with the milliseconds added.
         var delete: Int?
         var film: [Double]?
-        /// "newTag" opens the field of a new tag, "image" or "text" chooses that tag, "menu" opens the menu of
+        /// "newTag" opens the field of a new tag, "image", "text" or "lastTag" chooses that tag, "menu" opens the menu of
         /// `card`, "submenu" also a submenu in it, the first or that of number `place`, "preview" the preview of `card`, "scroll" also scrolls it
         /// by `place` points down and to the right, a PDF at twice its size, and "flip" goes
         /// quickly through the previews of all pictures. "refuseKey" opens the panel of an encrypted history without
-        /// access to its key. "numbers" holds the key that shows the numbers of the cards, "queue" starts the queue, "file" clicks at
+        /// access to its key. "numbers" holds the key that shows the numbers of the cards, "selectAll" then also
+        /// presses A, "queue" starts the queue, "file" clicks at
         /// `place` in the row of files of the preview, "update" shows the update window, "code" a QR code and "phone" the one for the iPhone app. The pictures
         /// are then taken at the moments in `film`, in seconds after it.
         var action: String?
         var card: Int?
         var place: CGFloat?
+        /// Scrolls the vertical history down by this many points before the action.
+        var scrolled: CGFloat?
         /// Films the window from half a second before the action until this many seconds after it began, instead
         /// of the moments in `film`. Menus and previews have windows of their own and are not in it; "flip"
         /// films the preview instead. The names of the frames have their milliseconds, counted from the first.
@@ -242,6 +245,12 @@ enum PanelPicture {
             }
         }
 
+        if let scrolled = scene.scrolled {
+            guard let history = verticalHistory(in: window.contentView)?.scrollView else { throw Failure(description: "no vertical history to scroll") }
+            history.contentView.scroll(to: history.contentView.constrainBoundsRect(NSRect(origin: NSPoint(x: 0, y: scrolled), size: history.contentView.bounds.size)).origin)
+            history.reflectScrolledClipView(history.contentView)
+        }
+
         // Thumbnails, Markdown and calculations arrive shortly after the cards.
         try await Task.sleep(for: .seconds(3))
         if let card = scene.delete {
@@ -266,6 +275,10 @@ enum PanelPicture {
             switch action {
             case "refuseKey": break
             case "numbers": try holdQuickPasteKey(in: window)
+            case "selectAll":
+                try holdQuickPasteKey(in: window)
+                try await Task.sleep(for: .milliseconds(500))
+                try pressSelectAll(in: window)
             case "queue": PasteQueueService.shared.toggleQueueMode()
             case "file":
                 PreviewWindowController.shared.show(item: store.items[scene.card ?? 0], relativeTo: window)
@@ -291,6 +304,7 @@ enum PanelPicture {
                 let chip = TagChipView(tag: viewModel.tags[viewModel.tags.count - 1], isSelected: false, scrollEdges: .clear)
                 PanelMenu.shared.open(chip.menuEntries(), at: NSPoint(x: 440, y: 280), in: window)
             case "text", "image": viewModel.tags.first { $0.id == (action == "text" ? 2 : 3) }.map(viewModel.selectTag)
+            case "lastTag": viewModel.tags.last.map(viewModel.selectTag)
             case "menu", "submenu":
                 PanelMenu.shared.open(
                     ClipItemMenu.entries(for: .init(
@@ -374,6 +388,15 @@ enum PanelPicture {
             ) else { throw Failure(description: "no key event") }
             NSApp.postEvent(event, atStart: false)
         }
+    }
+
+    private static func pressSelectAll(in window: NSWindow) throws {
+        guard let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: "a", charactersIgnoringModifiers: "a",
+            isARepeat: false, keyCode: KeyCode.a
+        ) else { throw Failure(description: "no key event") }
+        NSApp.postEvent(event, atStart: false)
     }
 
     private static func show(_ view: some View, in window: NSWindow) {
@@ -479,6 +502,10 @@ enum PanelPicture {
 
     private static func searchField(in view: NSView?) -> NoSelectTextField? {
         view.flatMap { ($0 as? NoSelectTextField) ?? $0.subviews.lazy.compactMap { searchField(in: $0) }.first }
+    }
+
+    private static func verticalHistory(in view: NSView?) -> VerticalHistoryStripView? {
+        view.flatMap { ($0 as? VerticalHistoryStripView) ?? $0.subviews.lazy.compactMap { verticalHistory(in: $0) }.first }
     }
 
     /// The scroll view of the horizontal history, in the stack or the strip: the one that bounces sideways only.

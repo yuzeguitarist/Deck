@@ -13,16 +13,23 @@ extension VerticalHistoryRowView {
             let bandH = min(h, 20)
             return (floor((h - bandH) * 0.5), bandH)
         }
-        if hasMulti || currentSelectionNumber != nil {
+        if hasMulti {
             let topY: CGFloat = min(12, max(0, h - 48))
             return (topY, min(h - topY, 48))
         }
         let topY: CGFloat = max(0, min(18, floor((h - 37) * 0.5)))
-        return (topY, min(h - topY, 37))
+        let bottomY = badge == nil ? topY + 37 : max(topY + 37, badgeTop(rowHeight: h) + ItemBadge.height)
+        return (topY, min(h, bottomY) - topY)
+    }
+
+    /// The badge stands in the line of the subtitle, below the date, or in the only line there is.
+    private func badgeTop(rowHeight h: CGFloat) -> CGFloat {
+        let middle = isCompact ? h * 0.5 : (h + 17 + 2) * 0.5
+        return (middle - ItemBadge.height * 0.5).rounded()
     }
 
     var hasMarks: Bool {
-        currentQueuePosition != nil || currentQuickPasteNumber != nil || (currentItem?.isTemporary ?? false)
+        currentQueuePosition != nil || (currentItem?.isTemporary ?? false)
     }
 
     func refreshTextLayers(for item: ClipboardItem) {
@@ -50,11 +57,11 @@ extension VerticalHistoryRowView {
         let trailingLocalX = trailingX - textX
 
         let compact = isCompact
-        let selNum = currentSelectionNumber
+        let badge = badge
+        let badgeTopY = badgeTop(rowHeight: h)
         let queuePos = currentQueuePosition
-        let quickNum = currentQuickPasteNumber
         let showMarks = hasMarks
-        let hasMulti = !compact && Self.hasMultipleImages(item)
+        let hasMulti = showsImageCount(of: item)
         let multiCount = hasMulti ? item.normalizedFilePaths.count : 0
         let (surfaceTopY, surfaceH) = textSurfaceVerticalBand(rowHeight: h, hasMulti: hasMulti)
         let dark = isDarkAppearance
@@ -64,12 +71,14 @@ extension VerticalHistoryRowView {
         let hasCustomTitle = item.displayTitle != nil
         let useSharedImmutable = item.itemType == .image
 
+        let badgeKey = badge?.cacheKey(isDark: dark) ?? ""
+
         let cacheKey: String
         if useSharedImmutable {
             // Content-addressed key (no item.uniqueId): all identical image rows share one Tier A IOSurface.
-            cacheKey = "vi|\(compact ? 1 : 0)|\(dark ? 1 : 0)|\(Int(surfaceW.rounded()))x\(Int(surfaceH.rounded()))@\(Int(scale.rounded()))|\(selNum ?? -1)|\(queuePos ?? -1)|\(quickNum ?? -1)|\(item.isTemporary ? 1 : 0)|\(multiCount)|\(hasCustomTitle ? 1 : 0)|\(titleText)|\(item.appName)|\(dateStr)"
+            cacheKey = "vi|\(compact ? 1 : 0)|\(dark ? 1 : 0)|\(Int(surfaceW.rounded()))x\(Int(surfaceH.rounded()))@\(Int(scale.rounded()))|\(badgeKey)|\(queuePos ?? -1)|\(item.isTemporary ? 1 : 0)|\(multiCount)|\(hasCustomTitle ? 1 : 0)|\(titleText)|\(item.appName)|\(dateStr)"
         } else {
-            cacheKey = "v|\(item.uniqueId)|\(compact ? 1 : 0)|\(dark ? 1 : 0)|\(Int(surfaceW.rounded()))x\(Int(surfaceH.rounded()))@\(Int(scale.rounded()))|\(selNum ?? -1)|\(queuePos ?? -1)|\(quickNum ?? -1)|\(item.isTemporary ? 1 : 0)|\(dateStr)|\(item.displayTitle ?? "")"
+            cacheKey = "v|\(item.uniqueId)|\(compact ? 1 : 0)|\(dark ? 1 : 0)|\(Int(surfaceW.rounded()))x\(Int(surfaceH.rounded()))@\(Int(scale.rounded()))|\(badgeKey)|\(queuePos ?? -1)|\(item.isTemporary ? 1 : 0)|\(dateStr)|\(item.displayTitle ?? "")"
         }
 
         if cacheKey == lastTextCacheKey && textSurfaceLayer.contents != nil {
@@ -124,23 +133,14 @@ extension VerticalHistoryRowView {
                     alignment: .left
                 )
 
-                if let number = selNum {
-                    Self.drawSelectionBadge(
-                        in: ctx,
-                        number: number,
-                        trailingX: trailingLocalX,
-                        trailingWidth: trailingWidth,
-                        centerY: h * 0.5 - surfaceTopY,
-                        dark: dark
-                    )
-                } else if showMarks {
-                    let mark = Self.makeCompactMarksString(queuePosition: queuePos, quickPasteNumber: quickNum, dark: dark)
+                if badge == nil, showMarks {
+                    let mark = Self.makeCompactMarksString(queuePosition: queuePos)
                     CardTextSurfacePool.drawSingleLineAttributed(
                         mark,
                         in: CGRect(x: trailingLocalX, y: ((h - 15) * 0.5).rounded() - surfaceTopY, width: trailingWidth, height: 15),
                         alignment: .right
                     )
-                } else {
+                } else if badge == nil {
                     CardTextSurfacePool.drawSingleLine(
                         dateStr,
                         font: Self.dateFont10,
@@ -163,7 +163,7 @@ extension VerticalHistoryRowView {
                 )
 
                 // Fast path (98%+ rows): plain appName needs zero NSMutableAttributedString allocation.
-                if queuePos == nil && quickNum == nil && !item.isTemporary {
+                if queuePos == nil && !item.isTemporary {
                     if !item.appName.isEmpty {
                         CardTextSurfacePool.drawSingleLine(
                             item.appName,
@@ -177,9 +177,7 @@ extension VerticalHistoryRowView {
                     let sub = Self.makeSubtitleString(
                         for: item,
                         queuePosition: queuePos,
-                        quickPasteNumber: quickNum,
-                        secondaryColor: secondaryColor,
-                        dark: dark
+                        secondaryColor: secondaryColor
                     )
                     CardTextSurfacePool.drawSingleLineAttributed(
                         sub,
@@ -207,17 +205,10 @@ extension VerticalHistoryRowView {
                         alignment: .right
                     )
                 }
+            }
 
-                if let number = selNum {
-                    Self.drawSelectionBadge(
-                        in: ctx,
-                        number: number,
-                        trailingX: trailingLocalX,
-                        trailingWidth: trailingWidth,
-                        centerY: h - 22 - surfaceTopY,
-                        dark: dark
-                    )
-                }
+            if let badge {
+                badge.draw(in: ctx, at: CGPoint(x: trailingLocalX + trailingWidth - badge.size.width, y: badgeTopY - surfaceTopY), on: .glass, isDark: dark)
             }
         }
 
@@ -251,9 +242,7 @@ extension VerticalHistoryRowView {
     static func makeSubtitleString(
         for item: ClipboardItem,
         queuePosition: Int?,
-        quickPasteNumber: Int?,
-        secondaryColor: NSColor,
-        dark: Bool
+        secondaryColor: NSColor
     ) -> NSAttributedString {
         let sub = NSMutableAttributedString()
         let baseAttrs: [NSAttributedString.Key: Any] = [
@@ -272,16 +261,6 @@ extension VerticalHistoryRowView {
                 attributes: [.font: Self.subtitleBoldFont11, .foregroundColor: NSColor.systemOrange]
             ))
         }
-        if let qp = quickPasteNumber {
-            if sub.length > 0 {
-                sub.append(NSAttributedString(string: " • ", attributes: [.font: Self.subtitleDotFont9, .foregroundColor: secondaryColor]))
-            }
-            let qpColor = dark ? Self.quickPasteDarkColor : Self.quickPasteLightColor
-            sub.append(NSAttributedString(
-                string: "#\(qp)",
-                attributes: [.font: Self.subtitleBoldFont11, .foregroundColor: qpColor]
-            ))
-        }
         if item.isTemporary {
             sub.append(NSAttributedString(
                 string: " ⏱",
@@ -291,7 +270,7 @@ extension VerticalHistoryRowView {
         return sub
     }
 
-    static func makeCompactMarksString(queuePosition: Int?, quickPasteNumber: Int?, dark: Bool) -> NSAttributedString {
+    static func makeCompactMarksString(queuePosition: Int?) -> NSAttributedString {
         let mark = NSMutableAttributedString()
         if let q = queuePosition {
             mark.append(NSAttributedString(
@@ -299,49 +278,7 @@ extension VerticalHistoryRowView {
                 attributes: [.font: Self.subtitleBoldFont11, .foregroundColor: NSColor.systemOrange]
             ))
         }
-        if let qp = quickPasteNumber {
-            if mark.length > 0 { mark.append(NSAttributedString(string: " ")) }
-            let qpColor = dark ? Self.quickPasteDarkColor : Self.quickPasteLightColor
-            mark.append(NSAttributedString(
-                string: "#\(qp)",
-                attributes: [.font: Self.subtitleBoldFont11, .foregroundColor: qpColor]
-            ))
-        }
         return mark
-    }
-
-    static func drawSelectionBadge(
-        in ctx: CGContext,
-        number: Int,
-        trailingX: CGFloat,
-        trailingWidth: CGFloat,
-        centerY: CGFloat,
-        dark: Bool
-    ) {
-        let digits = number >= 10 ? 2 : 1
-        let badgeW: CGFloat = digits > 1 ? 24 : 20
-        let badgeH: CGFloat = 20
-        let badgeRect = CGRect(
-            x: trailingX + trailingWidth - badgeW,
-            y: (centerY - badgeH * 0.5).rounded(),
-            width: badgeW,
-            height: badgeH
-        )
-        let pillPath = CGPath(roundedRect: badgeRect, cornerWidth: badgeH * 0.5, cornerHeight: badgeH * 0.5, transform: nil)
-        ctx.saveGState()
-        ctx.setFillColor(dark ? Self.whiteCG : Self.blackCG)
-        ctx.addPath(pillPath)
-        ctx.fillPath()
-        ctx.restoreGState()
-
-        let fg = dark ? Self.badgeDarkTextColor : NSColor.white
-        CardTextSurfacePool.drawSingleLine(
-            "\(number)",
-            font: Self.badgeFont11Semibold,
-            color: fg,
-            in: CGRect(x: badgeRect.minX, y: badgeRect.minY + 3, width: badgeW, height: 14),
-            alignment: .center
-        )
     }
 
     func primaryText(for item: ClipboardItem) -> String {
@@ -376,6 +313,11 @@ extension VerticalHistoryRowView {
             }
             return String(prefix)
         }
+    }
+
+    /// The count stands between the date and the type, where the badge comes.
+    func showsImageCount(of item: ClipboardItem) -> Bool {
+        !isCompact && badge == nil && Self.hasMultipleImages(item)
     }
 
     static func hasMultipleImages(_ item: ClipboardItem) -> Bool {

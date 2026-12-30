@@ -92,7 +92,7 @@ struct ClipItemRowView: View {
             if isCompact {
                 // The marks take the place of the date, so the title keeps its width.
                 if let selectionNumber {
-                    SelectionBadgeView(number: selectionNumber, ring: .clear)
+                    ItemBadgeView(badge: .selected(selectionNumber))
                 } else if hasMarks {
                     HStack(spacing: 4) { rowMarks }
                 } else {
@@ -407,7 +407,7 @@ struct ClipItemRowView: View {
             }
 
             if let selectionNumber {
-                SelectionBadgeView(number: selectionNumber, ring: .clear)
+                ItemBadgeView(badge: .selected(selectionNumber))
             } else {
                 Image(systemName: item.itemType.icon)
                     .font(.system(size: 11))

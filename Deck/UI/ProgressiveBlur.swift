@@ -70,7 +70,7 @@ final class ProgressiveBlurView: NSView {
     private static let unseenRadius: CGFloat = 0.3
     /// The blur grows over two lines of text, or over most of its length where it is short. From there to the edge
     /// it is even, and what stands on the blur stands there.
-    private static let way: CGFloat = 51
+    static let way: CGFloat = 51
     private static let longestShare: CGFloat = 0.75
 
     /// The share of the radius, as alpha: from the first that shows to all of it.

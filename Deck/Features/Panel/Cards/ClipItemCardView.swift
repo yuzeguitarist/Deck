@@ -306,11 +306,10 @@ struct ClipItemCardView: View {
                     )
             }
         }
-        .selectionBadge(selectionNumber, alignment: .bottomTrailing, padding: EdgeInsets(top: 0, leading: 0, bottom: 8, trailing: 10))
         .overlay(alignment: .bottomTrailing) {
-            if selectionNumber == nil, let quickPasteNumber {
-                QuickPasteBadgeView(number: quickPasteNumber)
-                    .padding(QuickPasteBadge.inset)
+            if let badge = ItemBadge(selectionNumber: selectionNumber, quickPasteNumber: quickPasteNumber) {
+                ItemBadgeView(badge: badge)
+                    .padding(ItemBadge.inset)
             }
         }
         .zIndex(quickPasteNumber == nil && selectionNumber == nil ? 0 : 1)
