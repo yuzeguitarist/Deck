@@ -107,13 +107,15 @@ extension DeckClipCommands {
     /// The chat a request names: by id, by the beginning of one, or `last` for the newest.
     static func load(_ request: DeckClipRequest) async throws -> AIConversation {
         let name = try request.requiredString("chat").lowercased()
-        if let id = UUID(uuidString: name) {
-            if let chat = try? await AIService.shared.loadConversation(id: id) { return chat }
+        let id: UUID?
+        if name == "last" {
+            id = await AIService.shared.listConversations(query: "", cursor: nil, limit: 1).items.first?.id
+        } else if let full = UUID(uuidString: name) {
+            id = full
         } else {
-            let newest = await AIService.shared.listConversations(query: "", cursor: nil, limit: 100).items.map(\.id)
-            let matching = name == "last" ? Array(newest.prefix(1)) : newest.filter { $0.uuidString.lowercased().hasPrefix(name) }
-            if matching.count == 1, let chat = try? await AIService.shared.loadConversation(id: matching[0]) { return chat }
+            id = try await AIConversationStore.shared.uniqueID(withPrefix: name)
         }
+        if let id, let chat = try? await AIService.shared.loadConversation(id: id) { return chat }
         throw DeckClipRefusal.notFound(NSLocalizedString("找不到此对话。", comment: "DeckClip: no such chat"))
     }
 

@@ -256,30 +256,16 @@ extension DeckSQLManager {
         #if DEBUG
         if let root = MemOptIsolation.storageRoot {
             stopSecurityScopedAccess()
-            return (root as NSString).appendingPathComponent("Deck")
+            return storagePath(in: root)
         }
         #endif
 
-        var basePath: String
-
-        if DeckUserDefaults.useCustomStorage {
-            if let bookmarkData = DeckUserDefaults.storageBookmark {
-                basePath = resolveSecurityScopedStoragePath(from: bookmarkData)
-                    ?? DeckUserDefaults.customStoragePath
-                    ?? defaultStoragePath()
-            } else if let customPath = DeckUserDefaults.customStoragePath {
-                stopSecurityScopedAccess()
-                basePath = customPath
-            } else {
-                stopSecurityScopedAccess()
-                basePath = defaultStoragePath()
-            }
-        } else {
-            stopSecurityScopedAccess()
-            basePath = defaultStoragePath()
+        let custom = DeckUserDefaults.useCustomStorage
+        if custom, let bookmark = DeckUserDefaults.storageBookmark {
+            return storagePath(in: resolveSecurityScopedStoragePath(from: bookmark) ?? DeckUserDefaults.customStoragePath)
         }
-
-        return (basePath as NSString).appendingPathComponent("Deck")
+        stopSecurityScopedAccess()
+        return storagePath(in: custom ? DeckUserDefaults.customStoragePath : nil)
     }
 
     private nonisolated func resolveSecurityScopedStoragePath(from bookmarkData: Data) -> String? {
@@ -359,9 +345,10 @@ extension DeckSQLManager {
         securityScopedAccessActive = false
     }
     
-    private nonisolated func defaultStoragePath() -> String {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.path
+    nonisolated func storagePath(in customParent: String?) -> String {
+        let parent = customParent ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.path
             ?? (NSHomeDirectory() as NSString).appendingPathComponent("Library/Application Support")
+        return (parent as NSString).appendingPathComponent("Deck")
     }
     
     nonisolated func getStorageDirectory() -> String {

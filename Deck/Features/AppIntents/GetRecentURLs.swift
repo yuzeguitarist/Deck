@@ -13,17 +13,10 @@ struct GetRecentURLs: AppIntent {
         Summary("获取最近 \(\.$count) 条链接")
     }
     
+    @MainActor
     func perform() async throws -> some ReturnsValue<[String]> {
         try await AppIntentSecurityGate.requireAccess()
         let items = await DeckDataStore.shared.fetchRecent(count: count, typeFilter: ["url"])
-        let urls = await MainActor.run {
-            items.compactMap { item -> String? in
-                if let urlString = String(data: item.data, encoding: .utf8) {
-                    return urlString
-                }
-                return item.searchText
-            }
-        }
-        return .result(value: urls)
+        return .result(value: items.compactMap { $0.url?.absoluteString })
     }
 }

@@ -6,19 +6,21 @@ import Foundation
 import SQLite3
 
 extension DeckSQLManager {
-    /// Preserve existing user tag when the new payload is untagged (`-1`).
-    /// This prevents duplicate-copy upserts from silently clearing manual tags.
-    private nonisolated static func mergedTagId(incoming: Int, existing: Int?) -> Int {
-        guard incoming == -1, let existing, existing != -1 else { return incoming }
-        return existing
+    nonisolated enum RowOrder {
+        case keepPosition
+        case insertionOrder
     }
 
-    /// Preserve LAN-received marker when a duplicate `unique_id` upsert supplies `false` (e.g. local re-copy).
-    private nonisolated static func mergedReceivedFromLAN(incoming: Bool, existing: Bool?) -> Bool {
-        incoming || (existing ?? false)
+    /// Metadata that may come from the existing row when the same clip is captured again.
+    nonisolated struct InsertedRow: Sendable {
+        let rowId: Int64
+        let tagId: Int
+        let isTemporary: Bool
+        let customTitle: String?
+        let receivedFromLAN: Bool
     }
 
-    struct InsertPayload: Sendable {
+    nonisolated struct InsertPayload: Sendable {
         let uniqueId: String
         let pasteboardType: String
         let itemType: String
@@ -98,8 +100,8 @@ extension DeckSQLManager {
         )
     }
 
-    private func shouldScheduleSemanticEmbedding(for payload: InsertPayload) -> Bool {
-        if payload.receivedFromLAN,
+    nonisolated func shouldScheduleSemanticEmbedding(for payload: InsertPayload, stored: InsertedRow) -> Bool {
+        if stored.receivedFromLAN,
            payload.pasteboardType == PasteboardType.fileURL.rawValue || payload.itemType == ClipItemType.file.rawValue {
             return false
         }
@@ -123,7 +125,7 @@ extension DeckSQLManager {
     }
 
     func prepareInsertPayload(
-        for item: ClipboardItem, lease: BlobStorage.LifecycleLease?, cipher: HistoryCipher
+        for item: ClipboardItem, lease: BlobStorage.LifecycleLease?, cipher: HistoryCipher, blobStorageID: String? = nil
     ) async -> InsertPayload? {
         let payloadData = item.data
         var dataToStore = payloadData
@@ -137,7 +139,7 @@ extension DeckSQLManager {
             // Offload to BlobStorage's IO queue while preserving the exact insert semantics.
             if let lease, let path = await BlobStorage.shared.storeAsync(
                 data: payloadData,
-                uniqueId: item.uniqueId,
+                uniqueId: blobStorageID ?? item.uniqueId,
                 key: cipher.key,
                 lease: lease
             ) {
@@ -154,7 +156,7 @@ extension DeckSQLManager {
             // Unsupported payloads can be large; offload to blob storage to avoid DB bloat.
             if let lease, let path = await BlobStorage.shared.storeAsync(
                 data: payloadData,
-                uniqueId: item.uniqueId,
+                uniqueId: blobStorageID ?? item.uniqueId,
                 key: cipher.key,
                 lease: lease
             ) {
@@ -164,48 +166,6 @@ extension DeckSQLManager {
         } else if item.itemType == .image && payloadData.count > 50 * 1024 && (previewData?.isEmpty ?? true) {
             previewData = await ClipboardItem.generatePreviewThumbnailDataAsync(from: payloadData, maxSize: 200)
             await log.debug("Pre-generated thumbnail for medium image (\(payloadData.count) bytes)")
-        }
-
-        return makeInsertPayload(
-            for: item,
-            dataToStore: dataToStore,
-            previewData: previewData,
-            blobPath: blobPath,
-            representationData: representationData,
-            cipher: cipher
-        )
-    }
-
-    private func prepareImportPayload(
-        for item: ClipboardItem, lease: BlobStorage.LifecycleLease?, reservations: BlobStorage.ImportNameReservations?,
-        cipher: HistoryCipher, createdBlobPaths: inout [String]
-    ) async -> InsertPayload? {
-        let data = item.data
-        var dataToStore = data
-        var blobPath = item.blobPath
-        var previewData = item.resolvedPreviewData()
-        let representationData = item.resolvedRepresentationData()
-        let isImage = item.itemType == .image
-
-        if (isImage || item.isUnsupported) && data.count > Const.largeBlobThreshold {
-            if let lease, let reservations, let blob = await BlobStorage.shared.storeForImport(
-                data: data,
-                uniqueId: item.uniqueId,
-                key: cipher.key,
-                lease: lease,
-                reservations: reservations
-            ) {
-                if blob.created { createdBlobPaths.append(blob.path) }
-                blobPath = blob.path
-                dataToStore = Data()
-                if isImage, previewData?.isEmpty ?? true {
-                    previewData = await ClipboardItem.generatePreviewThumbnailDataAsync(from: data, maxSize: 200)
-                    await log.debug("Pre-generated thumbnail for large image (\(data.count) bytes) during import")
-                }
-            }
-        } else if isImage, data.count > 50 * 1024, previewData?.isEmpty ?? true {
-            previewData = await ClipboardItem.generatePreviewThumbnailDataAsync(from: data, maxSize: 200)
-            await log.debug("Pre-generated thumbnail for medium image (\(data.count) bytes) during import")
         }
 
         return makeInsertPayload(
@@ -239,7 +199,8 @@ extension DeckSQLManager {
     }
 
     private nonisolated var cachedUpsertClipboardHistorySQL: String {
-        """
+        let tag = "COALESCE(NULLIF(excluded.tag_id, -1), ClipboardHistory.tag_id)"
+        return """
         INSERT INTO ClipboardHistory (
             unique_id,
             type,
@@ -261,6 +222,7 @@ extension DeckSQLManager {
             clipboard_representations
         ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(unique_id) WHERE unique_id <> '' DO UPDATE SET
+            id = CASE WHEN ? THEN excluded.id ELSE ClipboardHistory.id END,
             type = excluded.type,
             item_type = excluded.item_type,
             data = excluded.data,
@@ -268,21 +230,17 @@ extension DeckSQLManager {
             timestamp = excluded.timestamp,
             app_path = excluded.app_path,
             app_name = excluded.app_name,
-            custom_title = excluded.custom_title,
+            custom_title = COALESCE(excluded.custom_title, ClipboardHistory.custom_title),
             source_anchor = excluded.source_anchor,
             search_text = excluded.search_text,
             content_length = excluded.content_length,
-            tag_id = CASE
-                WHEN excluded.tag_id = -1 AND ClipboardHistory.tag_id != -1
-                THEN ClipboardHistory.tag_id
-                ELSE excluded.tag_id
-            END,
+            tag_id = \(tag),
             blob_path = excluded.blob_path,
-            is_temporary = excluded.is_temporary,
+            is_temporary = excluded.is_temporary AND \(tag) <> \(DeckTag.importantTagId),
             is_encrypted = excluded.is_encrypted,
             received_from_lan = MAX(ClipboardHistory.received_from_lan, excluded.received_from_lan),
             clipboard_representations = excluded.clipboard_representations
-        RETURNING id
+        RETURNING id, tag_id, custom_title, received_from_lan, is_temporary
         """
     }
 
@@ -368,10 +326,11 @@ extension DeckSQLManager {
         try bindInt(value ? 1 : 0, to: index, statement: statement, db: db)
     }
 
-    private nonisolated func runCachedUpsert(
+    nonisolated func insertPreparedPayload(
         _ payload: InsertPayload,
+        order: RowOrder = .keepPosition,
         using db: Connection
-    ) throws -> Int64 {
+    ) throws -> InsertedRow {
         let statement = try cachedUpsertStatement(using: db)
         var finalizeAfterReset = false
         defer {
@@ -396,14 +355,28 @@ extension DeckSQLManager {
         try bindInt(payload.contentLength, to: 12, statement: statement, db: db)
         try bindInt(payload.tagId, to: 13, statement: statement, db: db)
         try bindText(payload.blobPath, to: 14, statement: statement, db: db)
-        try bindBool(payload.isTemporary, to: 15, statement: statement, db: db)
+        try bindBool(payload.isTemporary && payload.tagId != DeckTag.importantTagId, to: 15, statement: statement, db: db)
         try bindBool(payload.isEncrypted, to: 16, statement: statement, db: db)
         try bindBool(payload.receivedFromLAN, to: 17, statement: statement, db: db)
         try bindBlob(payload.representationData, to: 18, statement: statement, db: db)
+        try bindBool(order == .insertionOrder, to: 19, statement: statement, db: db)
 
         let rc = sqlite3_step(statement)
         if rc == SQLITE_ROW {
-            return sqlite3_column_int64(statement, 0)
+            let id = sqlite3_column_int64(statement, 0)
+            guard id > 0 else { throw ImportError.insertFailed(payload.uniqueId) }
+            let row = InsertedRow(
+                rowId: id,
+                tagId: Int(sqlite3_column_int64(statement, 1)),
+                isTemporary: sqlite3_column_int(statement, 4) != 0,
+                customTitle: sqlite3_column_text(statement, 2).map { String(cString: $0) },
+                receivedFromLAN: sqlite3_column_int(statement, 3) != 0
+            )
+            // RETURNING precedes the implicit commit, which can still fail.
+            guard sqlite3_step(statement) == SQLITE_DONE else {
+                throw sqliteError(db, operation: "finish clipboard upsert")
+            }
+            return row
         }
         if rc == SQLITE_SCHEMA {
             // Reprepare on next insert, but only after the active statement has
@@ -411,201 +384,6 @@ extension DeckSQLManager {
             finalizeAfterReset = true
         }
         throw sqliteError(db, operation: "execute cached clipboard upsert")
-    }
-
-    nonisolated func insertPreparedPayload(
-        _ payload: InsertPayload,
-        using db: Connection,
-        table: Table
-    ) throws -> (rowId: Int64, usedUpsert: Bool) {
-        // Prefer UPSERT to avoid delete+insert write amplification on hot-path inserts.
-        if supportsUniqueIdUpsert {
-            do {
-                let rowId = try runCachedUpsert(payload, using: db)
-                return (rowId, true)
-            } catch {
-                // Likely reasons:
-                // - SQLite < 3.24 (no UPSERT) / < 3.35 (no RETURNING)
-                // - Unique constraint not present / not matched
-                finalizeCachedStatements()
-                supportsUniqueIdUpsert = false
-                log.debug("UPSERT(unique_id) unavailable, fallback to delete+insert: \(error.localizedDescription)")
-            }
-        }
-
-        let deleteQuery = table.filter(Col.uniqueId == payload.uniqueId)
-        let existingRow = try db.pluck(deleteQuery.select(Col.tagId, Col.receivedFromLan))
-        let existingTagId: Int?
-        let existingReceivedFromLAN: Bool?
-        if let row = existingRow {
-            existingTagId = try row.get(Col.tagId)
-            existingReceivedFromLAN = try row.get(Col.receivedFromLan)
-        } else {
-            existingTagId = nil
-            existingReceivedFromLAN = nil
-        }
-        let mergedTagId = Self.mergedTagId(incoming: payload.tagId, existing: existingTagId)
-        let mergedReceivedFromLAN = Self.mergedReceivedFromLAN(incoming: payload.receivedFromLAN, existing: existingReceivedFromLAN)
-        _ = try db.run(deleteQuery.delete())
-
-        let insert = table.insert(
-            Col.uniqueId <- payload.uniqueId,
-            Col.type <- payload.pasteboardType,
-            Col.itemType <- payload.itemType,
-            Col.data <- payload.data,
-            Col.previewData <- payload.previewData,
-            Col.ts <- payload.timestamp,
-            Col.appPath <- payload.appPath,
-            Col.appName <- payload.appName,
-            Col.customTitle <- payload.customTitle,
-            Col.sourceAnchor <- payload.sourceAnchor,
-            Col.searchText <- payload.searchText,
-            Col.length <- payload.contentLength,
-            Col.tagId <- mergedTagId,
-            Col.blobPath <- payload.blobPath,
-            Col.isTemporary <- payload.isTemporary,
-            Col.isEncrypted <- payload.isEncrypted,
-            Col.receivedFromLan <- mergedReceivedFromLAN,
-            Col.clipboardRepresentations <- payload.representationData
-        )
-
-        return (try db.run(insert), false)
-    }
-
-    func importItemsAtomically(_ items: [ClipboardItem]) async throws -> Int {
-        guard !items.isEmpty else { return 0 }
-        guard !encryptionMigrationInProgress, let cipher = await SecurityService.prepareKey() else { throw ImportError.databaseUnavailable }
-        var createdBlobPaths: [String] = []
-        var storageDirectory: URL?
-        var attemptedInsert = false
-        let payloads: [InsertPayload]
-        let rowIds: [Int64]
-        let previousBlobPaths: [String]
-
-        do {
-            let requiresLease = items.contains { needsBlobLease(for: $0) }
-            let lease = requiresLease ? await BlobStorage.acquireImportLease() : nil
-            if requiresLease, lease == nil, items.contains(where: { $0.blobPath != nil }) {
-                throw ImportError.databaseUnavailable
-            }
-            storageDirectory = lease?.storageDirectory
-            defer { withExtendedLifetime(lease) {} }
-
-            let reservations: BlobStorage.ImportNameReservations?
-            if let lease {
-                let filenames = Set(items.lazy.filter {
-                    ($0.itemType == .image || $0.isUnsupported) && $0.data.count > Const.largeBlobThreshold
-                }.compactMap {
-                    BlobStorage.blobFilename(uniqueId: $0.uniqueId, encrypt: cipher.isEncrypting)
-                })
-                reservations = await BlobStorage.importNameReservations(for: filenames, in: lease.storageDirectory)
-            } else {
-                reservations = nil
-            }
-
-            var prepared: [InsertPayload] = []
-            prepared.reserveCapacity(items.count)
-            for item in items {
-                guard let payload = await prepareImportPayload(
-                    for: item, lease: lease, reservations: reservations, cipher: cipher,
-                    createdBlobPaths: &createdBlobPaths
-                ) else {
-                    throw ImportError.payloadPreparationFailed(item.uniqueId)
-                }
-                prepared.append(payload)
-            }
-            payloads = prepared
-
-            attemptedInsert = true
-            (rowIds, previousBlobPaths) = try await asyncOnDBQueue {
-                guard !self.encryptionMigrationInProgress, cipher.isCurrent,
-                      let db = self.db, let table = self.table,
-                      Self.database(db, matches: lease) else {
-                    throw ImportError.databaseUnavailable
-                }
-
-                return try self.insertPreparedPayloadsInTransaction(
-                    payloads, using: db, table: table, captureBlobPaths: lease != nil
-                )
-            }
-        } catch {
-            // The import's lease is out of scope before attempting cleanup.
-            if let storageDirectory, !createdBlobPaths.isEmpty {
-                _ = await BlobStorage.shared.removeUnreferenced(paths: createdBlobPaths, in: storageDirectory)
-            }
-            if attemptedInsert { handleDBError(error) }
-            throw error
-        }
-
-        invalidateSearchCache()
-        if let storageDirectory, !previousBlobPaths.isEmpty || !createdBlobPaths.isEmpty {
-            var seenIDs: Set<Data> = []
-            let retainedPaths = Set(payloads.reversed().compactMap { payload -> Data? in
-                // Let the live reference check resolve empty IDs: UPSERT appends them,
-                // while legacy delete+insert replaces them.
-                let id = Self.importBlobCleanupID(payload.uniqueId)
-                guard !id.isEmpty, seenIDs.insert(Data(id.utf8)).inserted else { return nil }
-                return payload.blobPath.map { Data($0.utf8) }
-            })
-            let obsoletePaths = (previousBlobPaths + createdBlobPaths).filter { !retainedPaths.contains(Data($0.utf8)) }
-            // The import lease has ended. Recheck current DB references and aliases before deleting.
-            _ = await BlobStorage.shared.removeUnreferenced(paths: obsoletePaths, in: storageDirectory)
-        }
-
-        for (index, rowId) in rowIds.enumerated() where rowId > 0 {
-            await log.debug("Imported item with id: \(rowId)")
-            if shouldScheduleSemanticEmbedding(for: payloads[index]) {
-                scheduleSemanticEmbeddingUpdate(id: rowId, searchText: payloads[index].searchTextPlain)
-            }
-        }
-        return rowIds.count
-    }
-
-    private nonisolated static func importBlobCleanupID(_ id: String) -> String {
-        // Both SQLite binders use nul-terminated text, including the legacy insert path.
-        guard let end = id.utf8.firstIndex(of: 0) else { return id }
-        return String(decoding: id.utf8[..<end], as: UTF8.self)
-    }
-
-    private nonisolated func insertPreparedPayloadsInTransaction(
-        _ payloads: [InsertPayload],
-        using db: Connection,
-        table: Table,
-        captureBlobPaths: Bool = false
-    ) throws -> (rowIds: [Int64], previousBlobPaths: [String]) {
-        var rowIds: [Int64] = []
-        rowIds.reserveCapacity(payloads.count)
-        var previousBlobPaths: [String] = []
-
-        try db.transaction(captureBlobPaths ? .immediate : .deferred) {
-            if captureBlobPaths {
-                let attached = table.select(Col.blobPath).filter(Col.blobPath != nil)
-                let ids = payloads.map { Self.importBlobCleanupID($0.uniqueId) }
-                for chunk in ids.filter({ !$0.isEmpty }).chunked(into: 500) {
-                    // Match the partial unique index's predicate to keep these lookups indexed.
-                    let query = attached.filter(Col.uniqueId != "" && chunk.contains(Col.uniqueId))
-                    previousBlobPaths.append(contentsOf: try db.prepareRowIterator(query).compactMap {
-                        try $0.get(Col.blobPath)
-                    })
-                }
-                if ids.contains("") {
-                    let query = attached.filter(Col.uniqueId == "")
-                    previousBlobPaths.append(contentsOf: try db.prepareRowIterator(query).compactMap {
-                        try $0.get(Col.blobPath)
-                    })
-                }
-            }
-
-            for payload in payloads {
-                let result = try insertPreparedPayload(payload, using: db, table: table)
-                guard result.rowId > 0 else {
-                    throw ImportError.insertFailed(payload.uniqueId)
-                }
-                rowIds.append(result.rowId)
-            }
-        }
-
-        return (rowIds, previousBlobPaths)
     }
 
     func insert(
@@ -631,22 +409,21 @@ extension DeckSQLManager {
             return -1
         }
 
-        let result: (rowId: Int64, usedUpsert: Bool)? = await withDBAsync {
-            guard !self.encryptionMigrationInProgress, cipher.isCurrent else { return (-1, false) }
-            guard let db = self.db, let table = self.table else {
+        let result = await withDBAsync { () throws -> InsertedRow? in
+            guard !self.encryptionMigrationInProgress, cipher.isCurrent else { return nil }
+            guard let db = self.db, self.table != nil else {
                 write?.finish(.databaseFailed)
-                return (-1, false)
+                return nil
             }
-            guard Self.database(db, matches: lease) else { return (-1, false) }
-            if let expectedStorageGeneration, self.currentStorageGeneration != expectedStorageGeneration { return (-1, false) }
-            return try self.insertPreparedPayload(payload, using: db, table: table)
-        }
+            guard Self.database(db, matches: lease) else { return nil }
+            if let expectedStorageGeneration, self.currentStorageGeneration != expectedStorageGeneration { return nil }
+            return try self.insertPreparedPayload(payload, using: db)
+        } ?? nil
 
         guard let result else {
             write?.finish(.databaseFailed)
             return -1
         }
-        guard result.rowId > 0 else { return -1 }
         if let expectedStorageGeneration, currentStorageGeneration != expectedStorageGeneration { return -1 }
 
         // Invalidate only this id in the search cache (cheaper than nuking everything).
@@ -654,8 +431,13 @@ extension DeckSQLManager {
 
         await log.debug("Inserted item with id: \(result.rowId)")
         if let expectedStorageGeneration, currentStorageGeneration != expectedStorageGeneration { return -1 }
+        item.tagId = result.tagId
+        item.isTemporary = result.isTemporary
+        item.customTitle = result.customTitle.flatMap { HistoryCipher.open($0, isSealed: payload.isEncrypted, with: cipher.key) }
+        item.receivedFromLAN = result.receivedFromLAN
+        item.storageBinding = currentItemStorageBinding()
         if scheduleSemanticEmbedding,
-           shouldScheduleSemanticEmbedding(for: payload) {
+           shouldScheduleSemanticEmbedding(for: payload, stored: result) {
             scheduleSemanticEmbeddingUpdate(id: result.rowId, searchText: payload.searchTextPlain)
         }
         write?.finish()
@@ -679,23 +461,23 @@ extension DeckSQLManager {
 
         guard !payloads.isEmpty else { return [] }
 
-        let rowIds: [Int64]? = await withDBAsync {
+        let results: [InsertedRow]? = await withDBAsync { @Sendable [payloads] in
             guard !self.encryptionMigrationInProgress, cipher.isCurrent,
-                  let db = self.db, let table = self.table,
+                  let db = self.db, self.table != nil,
                   Self.database(db, matches: lease) else { return [] }
-            return try self.insertPreparedPayloadsInTransaction(payloads, using: db, table: table).rowIds
-        }
-
-        guard let rowIds else { return [] }
-        invalidateSearchCache(ids: rowIds.filter { $0 > 0 })
-
-        for (index, rowId) in rowIds.enumerated() where rowId > 0 {
-            await log.debug("Inserted item with id: \(rowId)")
-            if shouldScheduleSemanticEmbedding(for: payloads[index]) {
-                scheduleSemanticEmbeddingUpdate(id: rowId, searchText: payloads[index].searchTextPlain)
+            var rows: [InsertedRow] = []
+            try db.transaction {
+                rows = try payloads.map { try self.insertPreparedPayload($0, using: db) }
             }
+            return rows
         }
 
-        return rowIds.filter { $0 > 0 }
+        guard let results else { return [] }
+        let rowIds = results.map(\.rowId)
+        invalidateSearchCache(ids: rowIds)
+        for (payload, row) in zip(payloads, results) where shouldScheduleSemanticEmbedding(for: payload, stored: row) {
+            scheduleSemanticEmbeddingUpdate(id: row.rowId, searchText: payload.searchTextPlain)
+        }
+        return rowIds
     }
 }

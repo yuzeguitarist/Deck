@@ -289,6 +289,41 @@ struct TextTransformerTests {
         #expect(seconds.hasPrefix("2023-11-1"))
     }
 
+    @Test("Unsigned and signed milliseconds can predate the first 13-digit timestamp",
+          arguments: [-946_684_800, 946_684_800, 1_000_000_000])
+    func earlyMilliseconds(seconds: Int) throws {
+        let expected = try #require(run(String(seconds), .timestampToDate))
+        #expect(run(String(seconds * 1000), .timestampToDate) == expected)
+    }
+
+    @Test("Explicit units resolve ambiguous dates and allow fractional timestamps")
+    func explicitTimestampUnits() throws {
+        for seconds in [-1.25, 0, 7.875, 1000000.5] {
+            let expected = try #require(run(String(seconds), .timestampToDate))
+            #expect(run(" \(seconds)s\n", .timestampToDate) == expected)
+            #expect(run("\(seconds * 1000) ms", .timestampToDate) == expected)
+        }
+        #expect(run("1000", .timestampToDate) != run("1000ms", .timestampToDate))
+    }
+
+    @Test("Timestamps must fit the four-digit local calendar year")
+    func timestampBounds() throws {
+        let calendar = Calendar(identifier: .gregorian)
+        let start = Int(try #require(calendar.date(from: DateComponents(year: 1))).timeIntervalSince1970)
+        let end = Int(try #require(calendar.date(from: DateComponents(year: 10000))).timeIntervalSince1970)
+        #expect(run("\(start)", .timestampToDate) == "0001-01-01 00:00:00")
+        #expect(run("\(end - 1)", .timestampToDate) == "9999-12-31 23:59:59")
+        for seconds in [start - 1, end] {
+            #expect(run("\(seconds)s", .timestampToDate) == nil)
+            #expect(run("\(seconds * 1000)", .timestampToDate) == nil)
+            #expect(run("\(seconds * 1000)ms", .timestampToDate) == nil)
+            #expect(run("\(seconds)", .timestampToDate) == run("\(seconds)ms", .timestampToDate))
+        }
+        for input in ["NaN", "inf", "1e308", "ms", "1ss", "3min"] {
+            #expect(run(input, .timestampToDate) == nil)
+        }
+    }
+
     @Test("Non-numeric text is not a timestamp")
     func timestampRejectsText() {
         #expect(run("yesterday", .timestampToDate) == nil)

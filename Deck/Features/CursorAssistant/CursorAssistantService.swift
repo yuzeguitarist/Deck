@@ -14,14 +14,12 @@ enum TriggerMatchResult {
 
 @Observable
 final class CursorAssistantService {
-    static let shared = CursorAssistantService()
+    static let shared = CursorAssistantService(editor: CaretLocator.Editor())
 
     /// Max interval between consecutive trigger key presses (seconds)
     private let tapThreshold: TimeInterval = 0.25
 
     private let requiredTapCount = 3
-
-    private let maxBufferLength = 20
 
     /// Digit keys 1-9 quick select (main keyboard): keyCode -> index
     private static let numberKeyCodeIndex: [CGKeyCode: Int] = [
@@ -75,12 +73,9 @@ final class CursorAssistantService {
 
     var selectedIndex: Int = 0
 
-    private(set) var isShowing: Bool = false
-
-    /// Length of the currently matched trigger word (for deletion)
-    var matchedTriggerWordLength: Int = 0
-
-    var inputBuffer: String = ""
+    private var session: CursorAssistantSession?
+    var isShowing: Bool { session != nil }
+    let editor: any CursorAssistantEditor
 
     private var lastTriggerKeyTime: Date?
 
@@ -106,11 +101,13 @@ final class CursorAssistantService {
 
     var onHide: (() -> Void)?
 
-    var onSelect: ((_ item: ClipboardItem) -> Void)?
+    var onSelect: ((_ item: ClipboardItem, _ focus: CursorAssistantFocus) -> Void)?
 
     var onSelectionChange: ((_ index: Int) -> Void)?
 
-    private init() {}
+    init(editor: any CursorAssistantEditor) {
+        self.editor = editor
+    }
 
     // MARK: - Public Methods
 
@@ -119,7 +116,10 @@ final class CursorAssistantService {
             appChangeObserver = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
             ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.startMonitoring() }
+                MainActor.assumeIsolated {
+                    self?.hide()
+                    self?.startMonitoring()
+                }
             }
         }
         guard !hearsKeys else { return }
@@ -132,10 +132,10 @@ final class CursorAssistantService {
             place: .headInsertEventTap,
             options: .defaultTap,
             eventsOfInterest: Self.eventMask,
-            callback: { proxy, type, event, refcon in
+            callback: { _, type, event, refcon in
                 guard let refcon = refcon else { return Unmanaged.passUnretained(event) }
                 let service = Unmanaged<CursorAssistantService>.fromOpaque(refcon).takeUnretainedValue()
-                return service.handleCGEvent(proxy: proxy, type: type, event: event)
+                return service.handleCGEvent(type: type, event: event)
             },
             userInfo: Unmanaged.passUnretained(self).toOpaque()
         ) else {
@@ -201,33 +201,22 @@ final class CursorAssistantService {
     }
 
     func hide() {
-        guard isShowing else { return }
+        _ = finishSession()
+    }
 
-        isShowing = false
-
-        // Delete the trigger word first (on both cancel and select)
-        let triggerLength = matchedTriggerWordLength
-        if triggerLength > 0 {
-            deleteTriggerWord(length: triggerLength)
-        }
-
+    private func finishSession() -> CursorAssistantFocus? {
+        guard let session else { return nil }
+        self.session = nil
         matchedItems = []
         selectedIndex = 0
-        matchedTriggerWordLength = 0
-        resetState()
-
+        resetTriggerSequence()
         onHide?()
+        return session.finish(in: editor)
     }
 
-    private func resetState() {
-        inputBuffer = ""
+    private func resetTriggerSequence() {
         lastTriggerKeyTime = nil
         tapCount = 0
-    }
-
-    func startCooldown() {
-        cooldownEndTime = Date().addingTimeInterval(cooldownDuration)
-        resetState()
     }
 
     private var isInCooldown: Bool {
@@ -236,45 +225,17 @@ final class CursorAssistantService {
     }
 
     func selectCurrent() {
-        guard isShowing, selectedIndex < matchedItems.count else { return }
-
+        guard matchedItems.indices.contains(selectedIndex) else { return }
         let item = matchedItems[selectedIndex]
-
-        // Save the trigger word length (it is reset after deletion)
-        let triggerLength = matchedTriggerWordLength
-
-        isShowing = false
-        matchedItems = []
-        selectedIndex = 0
-        matchedTriggerWordLength = 0
-        startCooldown()
-        onHide?()
-
-        // Delete the trigger word first, then paste
-        if triggerLength > 0 {
-            deleteTriggerWord(length: triggerLength)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
-                self.onSelect?(item)
-            }
-        } else {
-            onSelect?(item)
-        }
+        guard let target = finishSession() else { return }
+        cooldownEndTime = Date().addingTimeInterval(cooldownDuration)
+        onSelect?(item, target)
     }
 
     /// Pastes an item the person clicked.
     func select(_ index: Int) {
         selectedIndex = index
         selectCurrent()
-    }
-
-    /// Where the person types, or where the pointer is in an app that does not say.
-    private func caretOnScreen() async -> CGRect {
-        let app = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        if AXIsProcessTrusted(), let app, let place = await CaretLocator.locate(in: app),
-           NSScreen.screens.contains(where: { $0.frame.insetBy(dx: -2, dy: -2).contains(place.rect.origin) }) {
-            return place.rect
-        }
-        return CGRect(origin: NSEvent.mouseLocation, size: .zero)
     }
 
     func moveSelection(delta: Int) {
@@ -323,7 +284,7 @@ final class CursorAssistantService {
 
     // MARK: - CGEvent Handler
 
-    private func handleCGEvent(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+    func handleCGEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         // Re-enable the tap if it was disabled
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let tap = eventTap {
@@ -383,27 +344,13 @@ final class CursorAssistantService {
             return Unmanaged.passUnretained(event)
         }
 
-        if type == .keyDown,
-           let chars = extractCharacters(from: event),
-           !chars.isEmpty {
-            appendToBuffer(chars)
-        }
-
         return Unmanaged.passUnretained(event)
     }
 
     /// Handles the trigger key; returns whether it fired
     private func handleTriggerKey() -> Bool {
-        guard !isInCooldown else {
-            lastTriggerKeyTime = nil
-            tapCount = 0
-            return false
-        }
-
-        // Do not trigger inside Deck (checked via this process's active state; cheaper than querying NSWorkspace each time)
-        if NSApp.isActive {
-            lastTriggerKeyTime = nil
-            tapCount = 0
+        guard !isInCooldown, !NSApp.isActive else {
+            resetTriggerSequence()
             return false
         }
 
@@ -413,11 +360,8 @@ final class CursorAssistantService {
             tapCount += 1
 
             if tapCount >= requiredTapCount {
-                lastTriggerKeyTime = nil
-                tapCount = 0
-                DispatchQueue.main.async {
-                    self.triggerAssistant()
-                }
+                resetTriggerSequence()
+                Task { await self.presentAssistant() }
                 return true
             } else {
                 lastTriggerKeyTime = now
@@ -437,28 +381,10 @@ final class CursorAssistantService {
         guard !NSApp.isActive else { return false }
 
         // When coexisting with the triple-press logic, firing the custom shortcut must clear the press-streak state
-        lastTriggerKeyTime = nil
-        tapCount = 0
+        resetTriggerSequence()
 
-        DispatchQueue.main.async {
-            self.triggerAssistant()
-        }
+        Task { await self.presentAssistant() }
         return true
-    }
-
-    private func appendToBuffer(_ chars: String) {
-        let filtered = chars.filter { $0.isLetter || $0.isNumber }
-        guard !filtered.isEmpty else {
-            // Non-alphanumeric characters reset the buffer
-            inputBuffer = ""
-            return
-        }
-
-        inputBuffer.append(filtered.lowercased())
-
-        if inputBuffer.count > maxBufferLength {
-            inputBuffer = String(inputBuffer.suffix(maxBufferLength))
-        }
     }
 
     private func isTriggerKeyDownEvent(keyCode: CGKeyCode, event: CGEvent) -> Bool {
@@ -491,79 +417,48 @@ final class CursorAssistantService {
         return flags
     }
 
-    /// Extract typed characters from a keyDown CGEvent without bridging to NSEvent.
-    ///
-    /// This runs inside the CGEventTap callback, so keep it small and allocation-free.
-    private func extractCharacters(from event: CGEvent) -> String? {
-        var actualLength = 0
-        var buffer = [UniChar](repeating: 0, count: 8)
-        buffer.withUnsafeMutableBufferPointer { ptr in
-            guard let base = ptr.baseAddress else { return }
-            event.keyboardGetUnicodeString(maxStringLength: ptr.count, actualStringLength: &actualLength, unicodeString: base)
-        }
-        guard actualLength > 0 else { return nil }
-        return String(utf16CodeUnits: buffer, count: actualLength)
-    }
-
     // MARK: - Assistant Logic
 
-    private func triggerAssistant() {
-        Task { @MainActor in
-            matchedTriggerWordLength = 0
+    func presentAssistant() async {
+        guard !isShowing, let focus = editor.focus else { return }
+        let session = CursorAssistantSession(focus: focus, trigger: findMatchingResult(at: focus))
 
-            // Step 1: check the in-memory buffer
-            var matchResult = findMatchingResult()
+        var items: [ClipboardItem]
+        // Recent items are limited to 5; the template library must show all entries (#138), with a cap to guard against extreme data sizes.
+        var displayLimit = 5
 
-            // Step 2: if the buffer has no match, try reading on-screen context (AX API fallback)
-            if matchResult == nil {
-                if let screenText = CaretLocator.textBeforeCaret(length: 10) {
-                    matchResult = findMatchingResult(from: screenText)
-                    if matchResult != nil {
-                        await log.debug("CursorAssistant: Matched via screen context reading: '\(screenText)'")
-                    }
-                }
-            }
-
-            var items: [ClipboardItem]
-            // Recent items are limited to 5; the template library must show all entries (#138), with a cap to guard against extreme data sizes.
-            var displayLimit = 5
-
-            switch matchResult {
-            case .templateLibrary(let libraryId):
-                guard let library = TemplateLibraryService.shared.getLibrary(byId: libraryId) else {
-                    await log.debug("CursorAssistant: Template library not found")
-                    matchedTriggerWordLength = 0
-                    return
-                }
-                let templateItems = TemplateLibraryService.shared.getItems(for: library)
-                items = templateItems.map { $0.toClipboardItem() }
-                displayLimit = 200
-                await log.debug("CursorAssistant: Matched template library '\(library.name)' with \(items.count) items")
-
-            case .types(let types):
-                items = await findMatchingItems(types: types)
-
-            case nil:
-                items = await findMatchingItems(types: [])
-            }
-
-            guard !items.isEmpty else {
-                await log.debug("CursorAssistant: No matching items found")
-                matchedTriggerWordLength = 0
+        switch session.trigger?.result {
+        case .templateLibrary(let libraryId):
+            guard let library = TemplateLibraryService.shared.getLibrary(byId: libraryId) else {
+                await log.debug("CursorAssistant: Template library not found")
                 return
             }
+            let templateItems = TemplateLibraryService.shared.getItems(for: library)
+            items = templateItems.map { $0.toClipboardItem() }
+            displayLimit = 200
+            await log.debug("CursorAssistant: Matched template library '\(library.name)' with \(items.count) items")
 
-            items = Array(items.prefix(displayLimit))
+        case .types(let types):
+            items = await findMatchingItems(types: types)
 
-            let caret = await caretOnScreen()
-
-            matchedItems = items
-            selectedIndex = 0
-            isShowing = true
-
-            onShow?(items, caret)
-
-            await log.debug("CursorAssistant: Showing \(items.count) items at \(caret), trigger word length: \(matchedTriggerWordLength)")
+        case nil:
+            items = await findMatchingItems(types: [])
         }
+
+        guard !items.isEmpty else {
+            await log.debug("CursorAssistant: No matching items found")
+            return
+        }
+
+        items = Array(items.prefix(displayLimit))
+
+        let caret = await editor.position(in: focus.application)
+        guard !isShowing, session.isCurrent(in: editor) else { return }
+
+        matchedItems = items
+        selectedIndex = 0
+        self.session = session
+
+        onShow?(items, caret)
     }
 }

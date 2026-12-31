@@ -57,12 +57,43 @@ final class DataExportService {
     
     // MARK: - Export Format
     
-    nonisolated struct ExportData: Codable, Sendable {
-        let version: Int
-        let exportDate: Date
-        let items: [ExportItem]
+    nonisolated struct Archive: Decodable {
+        static let version = 1
+        private enum CodingKeys: CodingKey { case version, exportDate, items }
+        private enum ItemKeys: CodingKey { case uniqueId }
+
+        struct Entry {
+            let uniqueId: String
+            let decoder: Decoder
+
+            func read() throws -> ExportItem { try ExportItem(from: decoder) }
+        }
+
+        let entries: [Entry]
+
+        init(from decoder: Decoder) throws {
+            let root = try decoder.container(keyedBy: CodingKeys.self)
+            guard try root.decode(Int.self, forKey: .version) == Self.version else { throw ExportError.invalidFormat }
+            _ = try root.decode(Date.self, forKey: .exportDate)
+            var items = try root.nestedUnkeyedContainer(forKey: .items)
+            var index: [Entry] = []
+            index.reserveCapacity(items.count ?? 0)
+            while !items.isAtEnd {
+                let row = try items.superDecoder()
+                let id = try row.container(keyedBy: ItemKeys.self).decode(String.self, forKey: .uniqueId)
+                index.append(Entry(uniqueId: id, decoder: row))
+            }
+            // Backups list the newest row first. SQLite assigns the larger row ID to the later insert.
+            entries = index.reversed()
+        }
+
+        static func read(from url: URL) throws -> Archive {
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            return try decoder.decode(Archive.self, from: Data(contentsOf: url, options: .mappedIfSafe))
+        }
     }
-    
+
     nonisolated struct ExportItem: Codable, Sendable {
         let uniqueId: String
         let type: String
@@ -232,7 +263,7 @@ final class DataExportService {
         encoder.dateEncodingStrategy = .iso8601
 
         let dateString = Date().ISO8601Format()
-        let header = #"{"version":1,"exportDate":"\#(dateString)","items":["#
+        let header = #"{"version":\#(Archive.version),"exportDate":"\#(dateString)","items":["#
         guard let headerData = header.data(using: .utf8) else {
             throw ExportError.invalidFormat
         }
@@ -332,24 +363,7 @@ final class DataExportService {
             }
 
             do {
-                let importedCount = try await Task.detached(priority: .utility) {
-                    // Check the file size; use memory mapping for large files to avoid copying
-                    let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
-                    let fileSize = (attrs[.size] as? NSNumber)?.int64Value ?? (attrs[.size] as? Int64) ?? 0
-                    let isLargeFile = fileSize > 50 * 1024 * 1024  // > 50MB
-
-                    let decoder = JSONDecoder()
-                    decoder.dateDecodingStrategy = .iso8601
-                    
-                    if isLargeFile {
-                        await log.info("Importing large file (\(fileSize / 1024 / 1024) MB) using streaming parser + batched DB import")
-                        return try await Self.parseLargeExportFileStreamingImport(from: url, decoder: decoder)
-                    }
-
-                    let data = try Data(contentsOf: url)
-                    let exportData = try decoder.decode(ExportData.self, from: data)
-                    return try await Self.importExportItems(exportData.items)
-                }.value
+                let importedCount = try await DeckSQLManager.shared.importArchive(from: url)
 
                 await DeckDataStore.shared.loadInitialData()
 
@@ -364,206 +378,6 @@ final class DataExportService {
         }
     }
 
-    /// Stream-parse a large export file and commit rows in batches (F8: avoid holding all `ExportItem` in memory).
-    private static func parseLargeExportFileStreamingImport(from url: URL, decoder: JSONDecoder, sqlImportBatchSize: Int = 200) async throws -> Int {
-        enum ParseState {
-            case seekingItemsKey
-            case seekingArrayStart
-            case readingItems
-            case done
-        }
-
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-
-        let itemsKey = Data(#""items""#.utf8)
-        let openBrace = UInt8(ascii: "{")
-        let closeBrace = UInt8(ascii: "}")
-        let openBracket = UInt8(ascii: "[")
-        let closeBracket = UInt8(ascii: "]")
-        let quote = UInt8(ascii: "\"")
-        let backslash = UInt8(ascii: "\\")
-
-        let chunkSize = 64 * 1024
-        let maxObjectBytes = 200 * 1024 * 1024
-        let logProgressEvery = 500
-
-        var buffer = Data()
-        var bufferStart = 0
-        var state: ParseState = .seekingItemsKey
-        var objectBuffer = Data()
-        var inString = false
-        var isEscaped = false
-        var depth = 0
-        var pendingBatch: [ExportItem] = []
-        var totalImported = 0
-        var parsedObjectCount = 0
-        var reachedEOF = false
-
-        func compactBufferIfNeeded(force: Bool = false) {
-            guard bufferStart > 0 else { return }
-            if force || bufferStart >= chunkSize || bufferStart * 2 >= buffer.count {
-                buffer.removeSubrange(..<bufferStart)
-                bufferStart = 0
-            }
-        }
-
-        while !reachedEOF || bufferStart < buffer.count {
-            if !reachedEOF && (buffer.count - bufferStart) < chunkSize {
-                let chunk = try handle.read(upToCount: chunkSize) ?? Data()
-                if chunk.isEmpty {
-                    reachedEOF = true
-                } else {
-                    buffer.append(chunk)
-                }
-            }
-
-            var madeProgress = false
-
-            switch state {
-            case .seekingItemsKey:
-                let available = buffer[bufferStart...]
-                if let range = available.range(of: itemsKey) {
-                    bufferStart = range.upperBound
-                    state = .seekingArrayStart
-                    compactBufferIfNeeded()
-                    madeProgress = true
-                } else if available.count > itemsKey.count {
-                    bufferStart = buffer.count - (itemsKey.count - 1)
-                    compactBufferIfNeeded(force: true)
-                    madeProgress = true
-                }
-
-            case .seekingArrayStart:
-                let available = buffer[bufferStart...]
-                if let idx = available.firstIndex(of: openBracket) {
-                    bufferStart = idx + 1
-                    state = .readingItems
-                    compactBufferIfNeeded()
-                    madeProgress = true
-                } else if available.count > 1 {
-                    bufferStart = buffer.count - 1
-                    compactBufferIfNeeded(force: true)
-                    madeProgress = true
-                }
-
-            case .readingItems:
-                var cursor = bufferStart
-                while cursor < buffer.count {
-                    let byte = buffer[cursor]
-                    if depth == 0 {
-                        if byte == openBrace {
-                            depth = 1
-                            inString = false
-                            isEscaped = false
-                            objectBuffer.removeAll(keepingCapacity: true)
-                            objectBuffer.append(byte)
-                            if objectBuffer.count > maxObjectBytes { throw ExportError.invalidFormat }
-                        } else if byte == closeBracket {
-                            state = .done
-                            cursor += 1
-                            break
-                        }
-                    } else {
-                        objectBuffer.append(byte)
-                        if objectBuffer.count > maxObjectBytes { throw ExportError.invalidFormat }
-                        if inString {
-                            if isEscaped {
-                                isEscaped = false
-                            } else if byte == backslash {
-                                isEscaped = true
-                            } else if byte == quote {
-                                inString = false
-                            }
-                        } else {
-                            if byte == quote {
-                                inString = true
-                            } else if byte == openBrace {
-                                depth += 1
-                            } else if byte == closeBrace {
-                                depth -= 1
-                                if depth == 0 {
-                                    let exportItem = try decoder.decode(ExportItem.self, from: objectBuffer)
-                                    objectBuffer.removeAll(keepingCapacity: true)
-                                    pendingBatch.append(exportItem)
-                                    parsedObjectCount += 1
-
-                                    if pendingBatch.count >= sqlImportBatchSize {
-                                        let mapped = pendingBatch.map(Self.clipboardItem(from:))
-                                        totalImported += try await DeckSQLManager.shared.importItemsAtomically(mapped)
-                                        pendingBatch.removeAll(keepingCapacity: true)
-                                    }
-
-                                    if parsedObjectCount % logProgressEvery == 0 {
-                                        await MainActor.run {
-                                            log.debug("Import streaming progress: parsed \(parsedObjectCount), committed \(totalImported)")
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    cursor += 1
-                }
-
-                if cursor > bufferStart {
-                    bufferStart = cursor
-                    compactBufferIfNeeded()
-                    madeProgress = true
-                }
-
-            case .done:
-                break
-            }
-
-            if state == .done {
-                break
-            }
-
-            if reachedEOF && !madeProgress {
-                break
-            }
-        }
-
-        if state != .done || depth != 0 || inString {
-            throw ExportError.invalidFormat
-        }
-
-        if !pendingBatch.isEmpty {
-            let mapped = pendingBatch.map(Self.clipboardItem(from:))
-            totalImported += try await DeckSQLManager.shared.importItemsAtomically(mapped)
-        }
-
-        return totalImported
-    }
-
-    private static func clipboardItem(from exportItem: ExportItem) -> ClipboardItem {
-        // For large images, insert handles blob offload automatically
-        ClipboardItem(
-            pasteboardType: PasteboardType(exportItem.type),
-            data: exportItem.data,
-            previewData: exportItem.previewData,
-            timestamp: exportItem.timestamp,
-            appPath: exportItem.appPath,
-            appName: exportItem.appName,
-            customTitle: exportItem.customTitle,
-            sourceAnchor: exportItem.sourceAnchor,
-            searchText: exportItem.searchText,
-            contentLength: exportItem.contentLength,
-            tagId: exportItem.tagId,
-            isTemporary: exportItem.isTemporary ?? false,
-            receivedFromLAN: exportItem.receivedFromLAN ?? false,
-            uniqueId: exportItem.uniqueId,
-            representationData: exportItem.representationData
-        )
-    }
-
-    private static func importExportItems(_ exportItems: [ExportItem]) async throws -> Int {
-        guard !exportItems.isEmpty else { return 0 }
-        let items = exportItems.map(Self.clipboardItem(from:))
-        return try await DeckSQLManager.shared.importItemsAtomically(items)
-    }
-    
     private func formatDate(_ date: Date) -> String {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd_HHmmss"

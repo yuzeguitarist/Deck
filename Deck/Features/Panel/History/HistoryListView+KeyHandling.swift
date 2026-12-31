@@ -284,7 +284,7 @@ extension HistoryListView {
             // Only handle if no modifier keys (except shift) are pressed
             let modifiers = event.modifierFlags.intersection([.command, .control, .option])
             if modifiers.isEmpty,
-               KeyCode.specialKeyMap[event.keyCode] == nil,
+               KeyboardShortcut.specialKeyLabel(for: event) == nil,
                let chars = event.characters,
                !chars.isEmpty {
                 guard let char = chars.first else { return nil }

@@ -19,7 +19,7 @@ final class CursorAssistantController {
         let service = CursorAssistantService.shared
         service.onShow = { [weak self] items, caret in self?.show(items, at: caret) }
         service.onHide = { [weak self] in self?.hide() }
-        service.onSelect = { [weak self] item in self?.paste(item) }
+        service.onSelect = { [weak self] item, focus in self?.paste(item, at: focus) }
         service.onSelectionChange = { [weak self] index in self?.viewModel.selectedIndex = index }
     }
 
@@ -57,10 +57,18 @@ final class CursorAssistantController {
         }
     }
 
-    private func paste(_ item: ClipboardItem) {
-        guard ClipboardService.shared.paste(item, asPlainText: false) else { return }
+    private func paste(_ item: ClipboardItem, at focus: CursorAssistantFocus) {
+        let clipboard = ClipboardService.shared
+        guard let app = NSRunningApplication(processIdentifier: focus.application),
+              clipboard.paste(item, asPlainText: false, deferBookkeeping: true),
+              let revision = clipboard.lastPastedChangeCount else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-            ClipboardService.shared.simulatePaste()
+            guard CursorAssistantService.shared.editor.focus == focus,
+                  clipboard.pasteboard.changeCount == revision,
+                  clipboard.simulatePaste(item: item, targetApplication: app) else { return }
+            clipboard.commitQueuedPasteBookkeeping(
+                for: item, pastedAsRecognizedText: false, recordInHistory: true, expectedChangeCount: revision
+            )
         }
     }
 

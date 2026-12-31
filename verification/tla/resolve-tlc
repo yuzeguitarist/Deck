@@ -1,0 +1,25 @@
+#!/bin/bash
+# Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+set -euo pipefail
+
+# The TLA+ project republishes the jar at the release URL. Its editor repository
+# also distributes TLC, where a commit identifies one exact build.
+commit=96ad1f0b73619c56909928f4e1c2d7437060b8b3
+sha256=c953c663948041f6b198935952233aacc09bef81784c929acb26eae07bedc72c
+cache="${DECK_TOOLS:-$HOME/Library/Caches/deck-tools}"
+jar="$cache/tla2tools-$commit-$sha256.jar"
+
+verify() {
+    echo "$sha256  $1" | shasum -a 256 -c --quiet >&2
+}
+
+if ! { [ -f "$jar" ] && verify "$jar"; }; then
+    mkdir -p "$cache"
+    tmp="$(mktemp "$cache/tla2tools.XXXXXX")"
+    trap 'rm -f "$tmp"' EXIT
+    curl -fsSL --retry 3 -o "$tmp" \
+        "https://raw.githubusercontent.com/tlaplus/vscode-tlaplus/$commit/tools/tla2tools.jar"
+    verify "$tmp"
+    mv -f "$tmp" "$jar"
+fi
+printf '%s\n' "$jar"

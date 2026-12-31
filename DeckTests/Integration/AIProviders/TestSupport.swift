@@ -56,6 +56,8 @@ struct ClipboardItem {
 
 /// Keeps what would be logged out of the test's output.
 actor SilentLog {
+    func debug(_: String) {}
+    func warn(_: String) {}
     func error(_: String) {}
 }
 let log = SilentLog()

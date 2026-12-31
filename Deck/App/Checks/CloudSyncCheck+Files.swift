@@ -18,7 +18,10 @@ extension CloudSyncCheck {
         ]
         try await settle()
         for (id, name, type) in sent {
-            try await eventually("\(name) of the phone is there", seconds: 30) { try await self.row(id) != nil }
+            try await eventually("\(name) of the phone is saved and shown", seconds: 30) {
+                guard let row = try await self.row(id) else { return false }
+                return self.store.items.contains { $0.id == row.id && $0.uniqueId == id }
+            }
             let file = received.folder(of: id).appendingPathComponent(name)
             let item = store.items.first { $0.uniqueId == id }
             try await expect(

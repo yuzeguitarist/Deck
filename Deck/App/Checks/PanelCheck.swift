@@ -44,6 +44,11 @@ enum PanelCheck {
         DeckUserDefaults.pasteDirectly = false
         DeckUserDefaults.contextAwareEnabled = false
         let run = environment["DECK_MEMOPT_RUN"]
+        if run == "history-edits" {
+            MainWindowController.isStaged = true
+            try await historyEdits(manager)
+            return try finish()
+        }
         if run == "shortcuts" || run == "undo" {
             MainWindowController.isStaged = true
             panel.viewController.reduceMotionOverride = false
@@ -277,7 +282,7 @@ enum PanelCheck {
         NSApp.postEvent(event, atStart: false)
     }
 
-    private static func textView(in view: NSView?) -> NSTextView? {
+    static func textView(in view: NSView?) -> NSTextView? {
         (view as? NSTextView) ?? view?.subviews.lazy.compactMap { textView(in: $0) }.first
     }
 
@@ -610,7 +615,7 @@ enum PanelCheck {
         guard let id = old.id else { return }
         await manager.updateItemTag(id: id, tagId: 7)
         old.updateTag(7)
-        expect(await store.replaceText(of: old, with: "Item 5: changed"), "the edit is not saved")
+        expect(await store.replaceText(of: old, with: "Item 5: changed") != nil, "the edit is not saved")
         try await settle(1_000)
         try await open(.horizontal)
         let new = try item(5)

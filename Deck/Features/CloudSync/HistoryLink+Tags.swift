@@ -51,7 +51,7 @@ extension HistoryLink {
     @MainActor private static func save(_ outcome: TagIdentities.Outcome, _ identities: TagIdentities, replacing before: Tags) -> Bool {
         guard tags() == before else { return false }
         if identities != before.identities { DeckUserDefaults.tagIdentities = identities }
-        guard outcome.local != before.tags else { return true }
+        guard outcome.local != before.tags || !outcome.cleared.isEmpty else { return true }
 
         DeckUserDefaults.userTags = outcome.local.map { DeckTag(id: $0.id, name: $0.name, colorIndex: $0.color, isSystem: false) }
         DeckUserDefaults.tagDisplayOrder = TagIdentities.arranging(

@@ -10,12 +10,8 @@ struct HistoryListView: View {
     @State var selectedId: ClipboardItem.ID?
     @State var showPreviewId: ClipboardItem.ID?
     @State var isPreviewOpen: Bool = false  // Track if preview was manually opened
-    /// Context-aware reordered snapshot.
-    ///
-    /// IMPORTANT: Do not keep this as a mirror of `dataStore.items` when reordering is disabled.
-    /// If `orderedItems` shares the same storage with `dataStore.items`, every pagination append
-    /// can trigger an expensive Copy-on-Write full-buffer copy, spiking CPU and peak memory.
-    @State var orderedItems: [ClipboardItem] = []
+    /// Keep a second array only when context ranking is active, so pagination can append in place.
+    @State var rankedHistory: DeckDataStore.HistorySnapshot?
     @State var contextSnapshot: ContextAwareService.RankingSnapshot?
     @State var workspaceObserver: NSObjectProtocol?
     @State var interaction = HistoryListInteractionState()
@@ -85,12 +81,9 @@ struct HistoryListView: View {
         if dataStore.lastChangeType == .listTail || dataStore.lastChangeType == .loadPrevious {
             return dataStore.items
         }
-        if DeckUserDefaults.contextAwareEnabled {
-            // Fallback: if the synchronous refresh has not finished, use the original list.
-            // If the context snapshot is stale, do not show the previous context's order, to avoid a jump on the first frame.
-            guard contextSnapshot != nil,
-                  interaction.appliedSearchPublication == dataStore.searchPublicationSerial else { return dataStore.items }
-            return orderedItems.isEmpty ? dataStore.items : orderedItems
+        if DeckUserDefaults.contextAwareEnabled, let rankedHistory, !rankedHistory.items.isEmpty,
+           rankedHistory.searchPublication == dataStore.searchPublicationSerial {
+            return rankedHistory.items
         }
         return dataStore.items
     }
@@ -122,6 +115,7 @@ struct HistoryListView: View {
     }
     
     var body: some View {
+        let preview = showPreviewId.flatMap { id in dataStore.items.first { $0.id == id } }
         Group {
             // Bottom bar:
             // - Vertical mode: queue bar and action bar are mutually exclusive (same slot)
@@ -186,7 +180,7 @@ struct HistoryListView: View {
                 updateAdaptiveInitialPageSizeHint()
                 reevaluateAutomaticPagingIfNeeded()
             } else {
-                orderedItems = []
+                rankedHistory = nil
                 contextSnapshot = nil
                 interaction.lastVisibleRange = nil
                 clearMarks()
@@ -220,9 +214,9 @@ struct HistoryListView: View {
         .onChange(of: dataStore.historySelectionUpdate) { _, _ in
             handleItemsChanged()
         }
-        .onChange(of: showPreviewId) { _, newId in
-            if let id = newId, let item = dataStore.items.first(where: { $0.id == id }) {
-                PreviewWindowController.shared.show(item: item, relativeTo: MainWindowController.shared.window)
+        .onChange(of: preview.map(ObjectIdentifier.init)) { _, _ in
+            if let preview {
+                PreviewWindowController.shared.show(item: preview, relativeTo: MainWindowController.shared.window)
             } else if PreviewWindowController.isInitialized {
                 PreviewWindowController.shared.hide()
             }

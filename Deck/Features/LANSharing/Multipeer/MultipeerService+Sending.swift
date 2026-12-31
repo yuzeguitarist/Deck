@@ -5,15 +5,6 @@ import Foundation
 @preconcurrency import MultipeerConnectivity
 
 extension MultipeerService {
-    private func exportTagMetadata(for item: ClipboardItem, overrideTag: DeckTag?) -> (name: String, colorHex: String)? {
-        if let overrideTag {
-            return (overrideTag.name, overrideTag.colorHex)
-        }
-        let allTags = DeckTag.systemTags + DeckUserDefaults.userTags
-        guard let tag = allTags.first(where: { $0.id == item.tagId }) else { return nil }
-        return (tag.name, tag.colorHex)
-    }
-
     // MARK: - Sending
 
     func sendItem(_ item: ClipboardItem, to peer: PeerDevice) async -> Bool {
@@ -42,7 +33,7 @@ extension MultipeerService {
 
         let peerName = peer.displayName
         let targetPeerID = UncheckedSendable(peer.id)
-        let tagMeta = exportTagMetadata(for: item, overrideTag: tagOverride)
+        let tagMeta = DeckTag.sharedMetadata(for: item, overrideTag: tagOverride)
         let pasteboardTypeRaw = item.pasteboardType.rawValue
         let itemTypeRaw = item.itemType.rawValue
         let isFileURLPayload = item.pasteboardType == .fileURL
@@ -110,8 +101,6 @@ extension MultipeerService {
 
         let peerName = peer.displayName
         let targetPeerID = UncheckedSendable(peer.id)
-        let groupName = tag.name
-        let groupColor = tag.colorHex
         let itemCount = items.count
         let itemPayloadSnapshots: [GroupItemPayload] = items.map { item in
             GroupItemPayload(
@@ -132,8 +121,7 @@ extension MultipeerService {
             replayTracker: replayTracker,
             peerName: peerName,
             targetPeerID: targetPeerID,
-            groupName: groupName,
-            groupColor: groupColor,
+            tag: tag.sharedTag,
             itemCount: itemCount,
             itemPayloadSnapshots: itemPayloadSnapshots
         )
@@ -177,7 +165,7 @@ extension MultipeerService {
         replayTracker: ReplayTracker,
         peerName: String,
         targetPeerID: UncheckedSendable<MCPeerID>,
-        tagMeta: (name: String, colorHex: String)?,
+        tagMeta: LANSharedTag?,
         pasteboardTypeRaw: String,
         itemTypeRaw: String,
         dataSnapshot: Data,
@@ -243,10 +231,8 @@ extension MultipeerService {
                             timestamp: timestamp,
                             appName: appName,
                             isEncrypted: isEncrypted,
-                            tagName: tagMeta?.name,
-                            tagColor: tagMeta?.colorHex,
                             protocolVersion: LANProtocolV3.multipeerProtocolVersion
-                        )
+                        ).tagged(tagMeta)
 
                         let manifestData = try encodeManifestWireData(manifest, sessionKeys: sessionKeys, replayTracker: replayTracker)
                         do {
@@ -308,10 +294,8 @@ extension MultipeerService {
                             timestamp: timestamp,
                             appName: appName,
                             isEncrypted: isEncrypted,
-                            tagName: tagMeta?.name,
-                            tagColor: tagMeta?.colorHex,
                             protocolVersion: LANProtocolV3.multipeerProtocolVersion
-                        )
+                        ).tagged(tagMeta)
 
                         let manifestData = try encodeManifestWireData(manifest, sessionKeys: sessionKeys, replayTracker: replayTracker)
                         do {
@@ -348,10 +332,8 @@ extension MultipeerService {
                         contentLength: contentLength,
                         timestamp: timestamp,
                         appName: appName,
-                        tagName: tagMeta?.name,
-                        tagColor: tagMeta?.colorHex,
                         protocolVersion: LANProtocolV3.multipeerProtocolVersion
-                    )
+                    ).tagged(tagMeta)
 
                     let payloadJSON = try JSONEncoder().encode(payload)
                     let wireData: Data
@@ -399,8 +381,7 @@ extension MultipeerService {
         replayTracker: ReplayTracker,
         peerName: String,
         targetPeerID: UncheckedSendable<MCPeerID>,
-        groupName: String,
-        groupColor: String,
+        tag: LANSharedTag,
         itemCount: Int,
         itemPayloadSnapshots: [GroupItemPayload]
     ) async -> Bool {
@@ -409,8 +390,7 @@ extension MultipeerService {
             payloadQueue.async {
                 do {
                     let groupPayload = GroupTransferPayload(
-                        groupName: groupName,
-                        groupColor: groupColor,
+                        tag: tag,
                         items: itemPayloadSnapshots,
                         protocolVersion: LANProtocolV3.multipeerProtocolVersion
                     )
@@ -443,7 +423,7 @@ extension MultipeerService {
                     }
 
                     try sessionBox.value.send(wireData, toPeers: [targetPeerID.value], with: .reliable)
-                    log.info("Sent group '\(groupName)' with \(itemCount) items to \(peerName)")
+                    log.info("Sent group '\(tag.name)' with \(itemCount) items to \(peerName)")
                     continuation.resume(returning: true)
                 } catch {
                     log.error("Failed to send group: \(error)")

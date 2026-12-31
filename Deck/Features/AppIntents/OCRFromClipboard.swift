@@ -14,8 +14,8 @@ struct OCRFromClipboard: AppIntent {
             return .result(value: String(localized: "找不到图片。"))
         }
 
-        if !item.searchText.isEmpty && item.searchText != "图片" {
-            return .result(value: item.searchText)
+        if let text = item.ocrTextForImage {
+            return .result(value: text)
         }
 
         guard let imageData = item.resolvedData() else {

@@ -39,7 +39,10 @@ final class CloudSyncCheck {
         try await check.privateClips()
         try await check.receiving()
         try await check.tags()
+        try await check.reassignedTag()
+        try await check.restoringExistingClips()
         try await check.dataOfClips()
+        try await check.revisedOriginal()
         try await check.files()
         try await check.bothAtOnce()
         try await check.replays()
@@ -52,6 +55,8 @@ final class CloudSyncCheck {
         try await check.stoppingWhileWriting()
         try await check.protection()
         try await check.nearby()
+        try await check.sharedHistory()
+        try await check.sharedTagIdentity()
         guard check.problems.isEmpty else {
             for problem in check.problems { print("CLOUD_SYNC_PROBLEM \(problem)") }
             throw Failure(description: "\(check.problems.count) problems")
@@ -867,7 +872,7 @@ final class CloudSyncCheck {
         try await expect(isSorted(store.items), "the panel is out of order \(moment)")
     }
 
-    private func openPanel() async throws {
+    func openPanel() async throws {
         store.setPanelActive(true)
         await store.loadInitialData()
     }
@@ -907,54 +912,9 @@ final class CloudSyncCheck {
 
     // MARK: History
 
-    nonisolated static func id(_ text: String) -> String { Data(text.utf8).sha256Hex }
-
-    private func clip(
-        _ text: String, age: Int64, title: String? = nil, type: PasteboardType = .string, itemType: ClipItemType = .text, tagId: Int = -1,
-        isTemporary: Bool = false
-    ) -> ClipboardItem {
-        ClipboardItem(
-            pasteboardType: type, data: Data(text.utf8), previewData: nil, timestamp: now - age, appPath: "/System/Applications/Notes.app",
-            appName: "Notes", customTitle: title, searchText: text, contentLength: (text as NSString).length, tagId: tagId,
-            isTemporary: isTemporary, itemType: itemType)
-    }
-
-    @discardableResult
-    func save(
-        _ text: String, age: Int64, title: String? = nil, type: PasteboardType = .string, itemType: ClipItemType = .text, tagId: Int = -1,
-        isTemporary: Bool = false
-    ) async throws -> String {
-        let item = clip(text, age: age, title: title, type: type, itemType: itemType, tagId: tagId, isTemporary: isTemporary)
-        guard await database.insert(item: item) > 0 else { throw Failure(description: "a clip was not stored") }
-        return item.uniqueId
-    }
-
-    private func save(picture: Data, age: Int64) async throws -> String {
-        let item = ClipboardItem(
-            pasteboardType: .png, data: picture, previewData: nil, timestamp: now - age, appPath: "", appName: "", searchText: "",
-            contentLength: picture.count, itemType: .image)
-        guard await database.insert(item: item) > 0 else { throw Failure(description: "a picture was not stored") }
-        return item.uniqueId
-    }
-
-    /// Noise, which does not compress well.
-    static func png(side: Int) -> Data {
-        var bytes = [UInt8](repeating: 255, count: side * side * 4)
-        var value = UInt32(side)
-        for index in bytes.indices where index % 4 != 3 {
-            value = value &* 1_664_525 &+ 1_013_904_223
-            bytes[index] = UInt8(truncatingIfNeeded: value >> 24)
-        }
-        let image = CGImage(
-            width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-            provider: CGDataProvider(data: Data(bytes) as CFData)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
-        return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])!
-    }
-
     func row(_ id: String) async throws -> HistoryRowState? { try await database.historyStates([id])[id] }
 
-    private func historyRecords() async throws -> [HistoryRecord] { try await database.historyRecords(before: nil, limit: 10_000).records }
+    func historyRecords() async throws -> [HistoryRecord] { try await database.historyRecords(before: nil, limit: 10_000).records }
 
     func historyTexts() async throws -> [String] { try await historyRecords().map(\.text) }
 

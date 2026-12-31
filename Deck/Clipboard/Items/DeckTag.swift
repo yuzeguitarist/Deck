@@ -9,6 +9,7 @@ struct DeckTag: Identifiable, Equatable, Codable {
     var isSystem: Bool
 
     nonisolated static let importantTagId: Int = -2
+    nonisolated static let autoDeleteTagIds = [-1, HistoryRecord.sensitiveTagId]
     
     static let colorPalette: [Color] = [
         .gray.opacity(0.8),
@@ -55,7 +56,15 @@ struct DeckTag: Identifiable, Equatable, Codable {
     }
 
     static func colorIndex(from hex: String) -> Int {
-        return Int(hex) ?? 0
+        min(max(Int(hex) ?? 0, 0), colorPalette.count - 1)
+    }
+
+    var sharedTag: LANSharedTag {
+        LANSharedTag(name: name, colorHex: colorHex, role: isImportant ? .important : .personal)
+    }
+
+    static func sharedMetadata(for item: ClipboardItem, overrideTag: DeckTag? = nil) -> LANSharedTag? {
+        (overrideTag ?? assignableTags.first(where: { $0.id == item.tagId }))?.sharedTag
     }
     
     var typeFilter: [String]? {
@@ -102,6 +111,10 @@ struct DeckTag: Identifiable, Equatable, Codable {
         self.isSystem = isSystem
     }
     
+    static var important: DeckTag {
+        DeckTag(id: importantTagId, name: String(localized: "重要"), color: .red, isSystem: true)
+    }
+
     /// System tags with localized names.
     static var systemTags: [DeckTag] {
         [
@@ -109,7 +122,7 @@ struct DeckTag: Identifiable, Equatable, Codable {
             DeckTag(id: 2, name: String(localized: "文本"), color: .blue, isSystem: true),
             DeckTag(id: 3, name: String(localized: "图片"), color: .green, isSystem: true),
             DeckTag(id: 4, name: String(localized: "文件"), color: .purple, isSystem: true),
-            DeckTag(id: DeckTag.importantTagId, name: String(localized: "重要"), color: .red, isSystem: true)
+            important
         ]
     }
 

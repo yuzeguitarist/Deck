@@ -212,6 +212,38 @@ extension MemOptBenchmark {
         guard await wait(5, { !store.canUndoPanelDeletion }), !store.undoPanelDeletion(select: { _ in }) else {
             throw BenchError("undo could resurrect a consumed clip by its row number")
         }
+        // The panel can remove a clip between a paste or a timer and its delayed deletion.
+        // What went into the undo copy governs whether that operation may consume it.
+        var samples = all.dropFirst(6).makeIterator()
+        for (paste, protected) in [(true, false), (false, false), (true, true), (false, true)] {
+            guard let clip = samples.next(), let row = clip.historyRowID else { throw BenchError("missing undo owner") }
+            if paste {
+                guard await manager.updateItemTemporary(id: row.id, isTemporary: true) else {
+                    throw BenchError("could not mark the undo fixture as Temporary")
+                }
+                clip.isTemporary = true
+            }
+            if protected {
+                if paste { await manager.updateItemTemporary(id: row.id, isTemporary: false) }
+                guard await manager.updateItemTag(id: row.id, tagId: DeckTag.importantTagId) else {
+                    throw BenchError("could not promote the undo fixture")
+                }
+            }
+            store.deleteFromPanel([clip], confirmPermanent: { false }, beforeRemoval: {})
+            await store.panelEdits.tail?.value
+            guard store.canUndoPanelDeletion else { throw BenchError("missing delayed deletion snapshot") }
+            if paste {
+                await store.deleteAfterPaste(row, item: clip)
+            } else {
+                await store.deleteForSmartRule(row)
+            }
+            let allowed = store.undoPanelDeletion { _ in }
+            await store.panelEdits.tail?.value
+            let restored = await manager.fetchRow(uniqueId: clip.uniqueId) != nil
+            guard allowed == protected, restored == protected else {
+                throw BenchError("delayed deletion and undo disagreed (paste=\(paste), protected=\(protected))")
+            }
+        }
         print("MEMOPT_UNDO_PAGES bulk=\(ids.count) page=\(Const.pageSize)")
     }
 

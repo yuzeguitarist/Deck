@@ -11,6 +11,7 @@ import Foundation
 //   far the history has followed the replica. The place is stored with the rows, so a history that
 //   is lost or restored from a backup goes on from where it was.
 // - `SyncWaiting`: clips of other devices that cannot be shown yet.
+// - `SyncOriginals`: which copy supplied a row's data. Copies can keep the same clip id.
 //
 // The triggers exist only while sync is on.
 extension DeckSQLManager {
@@ -39,6 +40,7 @@ extension DeckSQLManager {
             );
             INSERT INTO SyncControl(applying) SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM SyncControl);
             CREATE TABLE IF NOT EXISTS SyncWaiting(unique_id TEXT PRIMARY KEY) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS SyncOriginals(history_id INTEGER PRIMARY KEY, version TEXT NOT NULL);
             """)
         if syncRecorder != nil { try installSyncTriggers(in: db) }
     }
@@ -72,6 +74,7 @@ extension DeckSQLManager {
                     try db.execute("""
                         DELETE FROM SyncOutbox;
                         DELETE FROM SyncWaiting;
+                        DELETE FROM SyncOriginals;
                         UPDATE SyncControl SET replica = '', sequence = 0, complete = 0;
                         """)
                 }
@@ -104,6 +107,10 @@ extension DeckSQLManager {
     nonisolated func installSyncTriggers(in db: Connection) throws {
         try db.transaction(.immediate) {
             try dropSyncTriggers(in: db)
+            try db.execute("""
+                CREATE TRIGGER SyncOriginals_delete AFTER DELETE ON ClipboardHistory
+                BEGIN DELETE FROM SyncOriginals WHERE history_id = OLD.id; END
+                """)
             for trigger in Self.syncTriggers {
                 let row = trigger.operation == .delete ? "OLD" : "NEW"
                 try db.execute("""
@@ -122,6 +129,7 @@ extension DeckSQLManager {
     }
 
     private nonisolated func dropSyncTriggers(in db: Connection) throws {
+        try db.execute("DROP TRIGGER IF EXISTS SyncOriginals_delete")
         for trigger in Self.syncTriggers { try db.execute("DROP TRIGGER IF EXISTS \(trigger.name)") }
     }
 

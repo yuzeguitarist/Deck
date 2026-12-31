@@ -109,8 +109,7 @@ final class AIService {
         return try await AIModelOverride.$current.withValue(AIModelChoice(provider: chat.provider, model: chat.model)) {
             let compactor = compactor(for: provider, instructions: standingInstructions(for: provider.providerType), tools: defaultTools())
             guard let compacted = try await compactor.summarized(chat, focus: focus ?? "") else { return nil }
-            try await conversationStore.saveConversation(compacted, replacing: revision)
-            return compacted
+            return try await conversationStore.saveConversation(compacted, replacing: revision)
         }
     }
 
@@ -185,7 +184,7 @@ final class AIService {
                 conversation.messages[last].content.context = nil
                 conversation.messages[last].content.context = await messageContext(in: conversation)
             }
-            try await conversationStore.saveConversation(conversation)
+            conversation = try await conversationStore.saveConversation(conversation)
             continuation.yield(.conversationUpdated(conversation))
             if let boundary, isNew { continuation.yield(.compactCompleted(boundary)) }
         }

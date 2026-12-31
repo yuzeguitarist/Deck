@@ -28,7 +28,7 @@ final class TextEditorWindow: NSObject, NSWindowDelegate {
         place: ((NSSize) -> NSPoint)? = nil, level: NSWindow.Level = .normal,
         save: @escaping (String) async -> Bool, onClose: (() -> Void)? = nil
     ) {
-        if let window, model?.isChanged == true {
+        if let window, model?.canClose == false {
             // Unsaved changes stay until the person decides about them.
             window.makeKeyAndOrderFront(nil)
             NSSound.beep()
@@ -70,10 +70,7 @@ final class TextEditorWindow: NSObject, NSWindowDelegate {
         } else {
             window.center()
         }
-        model.close = { [weak self, weak window] in
-            self?.model = nil
-            window?.close()
-        }
+        model.close = { [weak window] in window?.close() }
         self.window = window
         self.model = model
         self.onClose = onClose
@@ -103,13 +100,14 @@ final class TextEditorWindow: NSObject, NSWindowDelegate {
     @discardableResult
     func closeIfUnchanged() -> Bool {
         guard let window else { return true }
-        guard model?.isChanged != true else { return false }
+        guard model?.canClose != false else { return false }
         window.close()
         return true
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard let model, model.isChanged, !model.isSaving else { return true }
+        guard let model, !model.canClose else { return true }
+        guard !model.isSaving else { return false }
         let alert = NSAlert()
         alert.messageText = NSLocalizedString("你要保存对此文本所做的更改吗？", comment: "Text editor: question before closing with unsaved changes")
         alert.informativeText = NSLocalizedString("如果不保存，你更改的内容将会丢失。", comment: "Text editor: what happens to unsaved changes")
@@ -142,22 +140,23 @@ final class TextEditorWindow: NSObject, NSWindowDelegate {
 @MainActor
 @Observable
 private final class TextEditorModel {
-    let original: String
+    private(set) var savedText: String
     private let save: (String) async -> Bool
     @ObservationIgnored weak var textView: NSTextView?
     @ObservationIgnored var close: (() -> Void)?
     private(set) var canSave = false
     private(set) var isSaving = false
-    private(set) var isChanged = false
+    private var isChanged = false
+    var canClose: Bool { !isChanged && !isSaving }
 
     init(original: String, save: @escaping (String) async -> Bool) {
-        self.original = original
+        self.savedText = original
         self.save = save
     }
 
     func textDidChange() {
         guard let text = textView?.string else { return }
-        isChanged = text.utf16.count != original.utf16.count || text != original
+        isChanged = text.utf8.count != savedText.utf8.count || !text.utf8.elementsEqual(savedText.utf8)
         canSave = isChanged && text.contains { !$0.isWhitespace }
     }
 
@@ -178,7 +177,9 @@ private final class TextEditorModel {
                 }
                 return
             }
-            close?()
+            savedText = text
+            textDidChange()
+            if canClose { close?() }
         }
     }
 }
@@ -305,8 +306,8 @@ private struct PlainTextEditor: NSViewRepresentable {
         // The text starts at the same distance from the edge as the icon below it.
         textView.textContainer?.lineFragmentPadding = 0
         textView.textContainerInset = NSSize(width: 20, height: 20)
-        textView.string = model.original
-        textView.textStorage?.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: (model.original as NSString).length))
+        textView.string = model.savedText
+        textView.textStorage?.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: (model.savedText as NSString).length))
         textView.setSelectedRange(NSRange(location: 0, length: 0))
         textView.scrollRangeToVisible(NSRange(location: 0, length: 0))
         model.textView = textView

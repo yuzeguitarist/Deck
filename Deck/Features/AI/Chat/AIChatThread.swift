@@ -48,10 +48,7 @@ final class AIChatThread {
     var isEmpty: Bool { items.isEmpty }
 
     /// What the chat is about, once it has been named.
-    var name: String? {
-        guard let title = conversation?.title, title != NSLocalizedString("新对话", comment: "Default AI conversation title") else { return nil }
-        return title
-    }
+    var name: String? { conversation?.resolvedTitle }
 
     /// The last message of the person, which can be edited.
     var lastMessage: AIChatSentMessage? {
@@ -78,7 +75,7 @@ final class AIChatThread {
         guard let id = conversation?.id, !isAnswering else { return true }
         guard let saved = try? await service.loadConversation(id: id) else { return false }
         guard !isAnswering, saved.id == conversation?.id else { return true }
-        let isSame = saved.messages.map(\.id) == conversation?.messages.map(\.id) && saved.title == conversation?.title
+        let isSame = saved.messages.map(\.id) == conversation?.messages.map(\.id) && saved.resolvedTitle == conversation?.resolvedTitle
             && saved.compactBoundaries.map(\.id) == conversation?.compactBoundaries.map(\.id)
         if !isSame { show(saved) }
         return true

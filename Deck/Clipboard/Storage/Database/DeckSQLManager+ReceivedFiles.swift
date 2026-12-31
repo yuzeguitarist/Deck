@@ -17,8 +17,8 @@ extension DeckSQLManager {
         guard !clipIDs.isEmpty, let storage = databaseStorageDirectory(db) else { return }
         var gone = Set(clipIDs)
         for ids in Array(gone).chunked(into: 500) {
-            let rows = Table("ClipboardHistory").select(Col.uniqueId).filter(Col.uniqueId != "" && ids.contains(Col.uniqueId))
-            guard let kept = try? db.prepareRowIterator(rows).map({ try $0.get(Col.uniqueId) }) else { return }
+            let rows = Table("ClipboardHistory").filter(ids.contains(Col.uniqueId))
+            guard let kept = try? fileClipIDs(rows, using: db) else { return }
             gone.subtract(kept)
         }
         ReceivedFiles(storage: storage.path).remove(gone)

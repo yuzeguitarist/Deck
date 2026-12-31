@@ -170,28 +170,10 @@ extension StorageSettingsView {
         }
     }
     
-    func switchBackToDefaultStorage() {
-        let oldStoragePath = DeckDataStore.shared.getStoragePath()
-        let defaultPath = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.path
-            ?? NSHomeDirectory()
-        let newStoragePath = (defaultPath as NSString).appendingPathComponent("Deck")
-        do {
-            try migrateDatabase(from: oldStoragePath, to: newStoragePath, forceOverwrite: true)
-            applyStorageSelection(useCustomStorage: false, customPath: nil, bookmark: nil)
-            DeckDataStore.shared.reinitializeStorage()
-            refreshStorageInfo(force: true)
-        } catch {
-            useCustomStorage = true
-            showStorageMigrationError(error)
-        }
+    func openStorageFolder() {
+        NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: currentStoragePath)
     }
 
-    func openStorageFolder() {
-        let path = currentStoragePath
-        let url = URL(fileURLWithPath: path)
-        NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: url.path)
-    }
-    
     func selectFolder() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
@@ -200,91 +182,72 @@ extension StorageSettingsView {
         panel.canCreateDirectories = true
         panel.prompt = NSLocalizedString("选择", comment: "Select button")
 
-        if panel.runModal() == .OK, let url = panel.url {
-            let oldStoragePath = DeckDataStore.shared.getStoragePath()
-            let previousUseCustomStorage = DeckUserDefaults.useCustomStorage
-            let previousCustomPath = DeckUserDefaults.customStoragePath
-            let previousBookmark = DeckUserDefaults.storageBookmark
+        guard panel.runModal() == .OK, let url = panel.url else {
+            useCustomStorage = DeckUserDefaults.useCustomStorage
+            return
+        }
+        switchStorage(to: url)
+    }
 
+    private static func confirmOpeningHistory() -> Bool {
+        let alert = NSAlert()
+        alert.messageText = StorageMigrationError.existingHistory.localizedDescription
+        alert.informativeText = NSLocalizedString(
+            "当前记录会保留在原位置，两份记录不会合并。若要复制当前记录，请取消并选择一个空文件夹，或先将目标位置的 Deck 文件夹移到别处。",
+            comment: "Storage: how to keep or copy the current history"
+        )
+        alert.addButton(withTitle: NSLocalizedString("取消", comment: "Cancel"))
+        alert.addButton(withTitle: NSLocalizedString("打开", comment: "Open"))
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    func switchStorage(to folder: URL?, confirmOpening: @MainActor () -> Bool = StorageSettingsView.confirmOpeningHistory) {
+        defer { useCustomStorage = DeckUserDefaults.useCustomStorage }
+        do {
+            if let folder { try beginScopedAccess(to: folder) }
+            defer { folder?.stopAccessingSecurityScopedResource() }
+            let bookmark = try folder?.bookmarkData(
+                options: .withSecurityScope,
+                includingResourceValuesForKeys: nil,
+                relativeTo: nil
+            )
+            let destination = DeckSQLManager.shared.storagePath(in: folder?.path)
             do {
-                let bookmarkData = try url.bookmarkData(
-                    options: .withSecurityScope,
-                    includingResourceValuesForKeys: nil,
-                    relativeTo: nil
-                )
-
-                try beginScopedAccess(to: url)
-                defer { url.stopAccessingSecurityScopedResource() }
-
-                let newBasePath = (url.path as NSString).appendingPathComponent("Deck")
-
-                try migrateDatabase(from: oldStoragePath, to: newBasePath)
-
-                applyStorageSelection(useCustomStorage: true, customPath: url.path, bookmark: bookmarkData)
-                DeckDataStore.shared.reinitializeStorage()
-                refreshStorageInfo(force: true)
-            } catch {
-                applyStorageSelection(
-                    useCustomStorage: previousUseCustomStorage,
-                    customPath: previousCustomPath,
-                    bookmark: previousBookmark
-                )
-                log.error("Failed to switch storage folder: \(error)")
-                showStorageMigrationError(error)
+                try migrateDatabase(from: currentStoragePath, to: destination)
+            } catch StorageMigrationError.existingHistory {
+                guard confirmOpening() else { return }
             }
+
+            DeckUserDefaults.customStoragePath = folder?.path
+            DeckUserDefaults.storageBookmark = bookmark
+            DeckUserDefaults.useCustomStorage = folder != nil
+            customPath = folder?.path ?? ""
+            DeckDataStore.shared.reinitializeStorage()
+            refreshStorageInfo(force: true)
+        } catch {
+            log.error("Failed to switch storage folder: \(error)")
+            showStorageMigrationError(error)
         }
     }
 
-    /// Migrates the database files.
-    /// - Parameter forceOverwrite: overwrite an existing target (used when switching back from external storage)
-    func migrateDatabase(from oldPath: String, to newPath: String, forceOverwrite: Bool = false) throws {
+    /// Publishes a new history only after its database and files are ready. Existing histories are never replaced.
+    func migrateDatabase(from oldPath: String, to newPath: String) throws {
         let fm = FileManager.default
-
-        if !fm.fileExists(atPath: newPath) {
-            do {
-                try fm.createDirectory(atPath: newPath, withIntermediateDirectories: true)
-            } catch {
-                throw StorageMigrationError.createDirectoryFailed(error)
-            }
-        }
-
-        let oldDBPath = (oldPath as NSString).appendingPathComponent("Deck.sqlite3")
-        let newDBPath = (newPath as NSString).appendingPathComponent("Deck.sqlite3")
-        let oldWalPath = oldDBPath + "-wal"
-
-        guard fm.fileExists(atPath: oldDBPath) else {
-            throw StorageMigrationError.sourceDatabaseMissing(oldDBPath)
-        }
-
-        let needsMigration: Bool
-        if !fm.fileExists(atPath: newDBPath) {
-            needsMigration = true
-        } else if forceOverwrite {
-            // Force overwrite: compare modification times, including the WAL file timestamp
-            let oldAttrs = try? fm.attributesOfItem(atPath: oldDBPath)
-            let oldWalAttrs = try? fm.attributesOfItem(atPath: oldWalPath)
-            let newAttrs = try? fm.attributesOfItem(atPath: newDBPath)
-            let oldDate = oldAttrs?[.modificationDate] as? Date ?? Date.distantPast
-            let oldWalDate = oldWalAttrs?[.modificationDate] as? Date ?? Date.distantPast
-            let newDate = newAttrs?[.modificationDate] as? Date ?? Date.distantPast
-            // Use the newer of the source DB and WAL
-            let latestOldDate = max(oldDate, oldWalDate)
-            needsMigration = latestOldDate > newDate
-            if needsMigration {
-                log.info("Source database is newer (db: \(oldDate), wal: \(oldWalDate)), will overwrite destination")
-            }
-        } else {
-            needsMigration = false
-        }
-
-        guard needsMigration else {
-            log.info("No migration needed - destination already exists or is up to date")
-            return
-        }
+        let manager = DeckSQLManager.shared
         let source = URL(fileURLWithPath: oldPath, isDirectory: true)
         let destination = URL(fileURLWithPath: newPath, isDirectory: true)
         guard source.resolvingSymlinksInPath().standardizedFileURL != destination.resolvingSymlinksInPath().standardizedFileURL else {
             return
+        }
+
+        let original = manager.databasePaths(for: oldPath).dbPath
+        let target = manager.databasePaths(for: newPath)
+        guard !fm.fileExists(atPath: target.dbPath) else { throw StorageMigrationError.existingHistory }
+        guard fm.fileExists(atPath: original) else { throw StorageMigrationError.sourceDatabaseMissing(original) }
+        do {
+            try fm.createDirectory(at: destination, withIntermediateDirectories: true)
+        } catch {
+            throw StorageMigrationError.createDirectoryFailed(error)
         }
         guard let sourceLease = BlobStorage.LifecycleLease.acquire(in: source, operation: LOCK_EX | LOCK_NB),
               let destinationLease = BlobStorage.LifecycleLease.acquire(in: destination, operation: LOCK_EX | LOCK_NB) else {
@@ -292,144 +255,57 @@ extension StorageSettingsView {
         }
         defer { withExtendedLifetime((sourceLease, destinationLease)) {} }
 
-        // Run a WAL checkpoint before copying so all transactions are on disk
-        if fm.fileExists(atPath: oldWalPath) {
-            let checkpointOK = DeckSQLManager.checkpointWAL(at: oldDBPath)
-            guard checkpointOK else {
-                throw StorageMigrationError.walCheckpointFailed
-            }
+        let originalBlobs = manager.blobsDirectoryPath(for: oldPath)
+        let folders = [URL(fileURLWithPath: originalBlobs).lastPathComponent] + ReceivedFiles.folderNames
+        let sidecars = ["-wal", "-shm", "-journal"].map { target.dbPath + $0 }
+        let backups = [target.backupPath, manager.recoveryBlobsBackupPath(for: target.backupPath)]
+        let assets = folders.map { destination.appendingPathComponent($0).path }
+        if let conflict = (sidecars + backups + assets).first(where: fm.fileExists(atPath:)) {
+            throw StorageMigrationError.migrationFailed(CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: conflict]))
+        }
+        if fm.fileExists(atPath: original + "-wal"), !DeckSQLManager.checkpointWAL(at: original) {
+            throw StorageMigrationError.walCheckpointFailed
         }
 
-        // Remember every moved file/folder immediately so partial move failures restore cleanly without deleting live sidecars (S06).
-        let backupSuffix = ".backup-\(UUID().uuidString)"
-        let backupPath = newDBPath + backupSuffix
-        let walBackupPath = newDBPath + "-wal" + backupSuffix
-        let shmBackupPath = newDBPath + "-shm" + backupSuffix
-        var backedUpFiles: [(original: String, backup: String)] = []
-        var copiedMainDB = false
-        var backedUpFolders: [(original: String, backup: String)] = []
-        var copiedFolders: [String] = []
-
+        var installed: [URL] = []
         do {
-            // If the target exists, back up the main DB and any sidecars, recording each move immediately.
-            if fm.fileExists(atPath: newDBPath) {
-                try? fm.removeItem(atPath: backupPath)
-                try fm.moveItem(atPath: newDBPath, toPath: backupPath)
-                backedUpFiles.append((original: newDBPath, backup: backupPath))
-                try? fm.removeItem(atPath: walBackupPath)
-                try? fm.removeItem(atPath: shmBackupPath)
-                if fm.fileExists(atPath: newDBPath + "-wal") {
-                    try fm.moveItem(atPath: newDBPath + "-wal", toPath: walBackupPath)
-                    backedUpFiles.append((original: newDBPath + "-wal", backup: walBackupPath))
-                }
-                if fm.fileExists(atPath: newDBPath + "-shm") {
-                    try fm.moveItem(atPath: newDBPath + "-shm", toPath: shmBackupPath)
-                    backedUpFiles.append((original: newDBPath + "-shm", backup: shmBackupPath))
-                }
-                log.info("Existing database backed up")
+            let stage = destination.appendingPathComponent(".migration-\(UUID().uuidString)", isDirectory: true)
+            try fm.createDirectory(at: stage, withIntermediateDirectories: false)
+            defer { try? fm.removeItem(at: stage) }
+            let database = URL(fileURLWithPath: manager.databasePaths(for: stage.path).dbPath)
+            try fm.copyItem(atPath: original, toPath: database.path)
+            var copied: [URL] = []
+            for name in folders {
+                let folder = source.appendingPathComponent(name)
+                guard fm.fileExists(atPath: folder.path) else { continue }
+                let copy = stage.appendingPathComponent(name)
+                try fm.copyItem(at: folder, to: copy)
+                copied.append(copy)
             }
 
-            try fm.copyItem(atPath: oldDBPath, toPath: newDBPath)
-            copiedMainDB = true
-            log.info("Database migrated from \(oldDBPath) to \(newDBPath)")
-
-            let oldBlobsPath = (oldPath as NSString).appendingPathComponent("Blobs")
-            let newBlobsPath = (newPath as NSString).appendingPathComponent("Blobs")
-            if fm.fileExists(atPath: oldBlobsPath) {
-                if fm.fileExists(atPath: newBlobsPath) {
-                    let blobsBackupPath = newBlobsPath + backupSuffix
-                    try fm.moveItem(atPath: newBlobsPath, toPath: blobsBackupPath)
-                    backedUpFolders.append((original: newBlobsPath, backup: blobsBackupPath))
-                }
-                try fm.copyItem(atPath: oldBlobsPath, toPath: newBlobsPath)
-                copiedFolders.append(newBlobsPath)
-                log.info("Blobs folder migrated")
-
-                guard DeckSQLManager.updateBlobPaths(
-                    inDatabaseAt: newDBPath,
-                    oldBlobsPath: oldBlobsPath,
-                    newBlobsPath: newBlobsPath
-                ) else {
-                    throw NSError(domain: "DeckStorageMigration", code: -1, userInfo: [
-                        NSLocalizedDescriptionKey: "Failed to update blob paths in migrated database"
-                    ])
-                }
+            if fm.fileExists(atPath: originalBlobs),
+               !DeckSQLManager.updateBlobPaths(inDatabaseAt: database.path, oldBlobsPath: originalBlobs,
+                                               newBlobsPath: manager.blobsDirectoryPath(for: newPath)) {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            guard DeckSQLManager.moveReceivedPaths(inDatabaseAt: database.path, from: oldPath, to: newPath) else {
+                throw CocoaError(.fileWriteUnknown)
             }
 
-            // Files from other devices, which clips name by their paths.
-            for folder in ReceivedFiles.folderNames {
-                let oldFolder = (oldPath as NSString).appendingPathComponent(folder)
-                let newFolder = (newPath as NSString).appendingPathComponent(folder)
-                guard fm.fileExists(atPath: oldFolder) else { continue }
-                if fm.fileExists(atPath: newFolder) {
-                    let folderBackupPath = newFolder + backupSuffix
-                    try fm.moveItem(atPath: newFolder, toPath: folderBackupPath)
-                    backedUpFolders.append((original: newFolder, backup: folderBackupPath))
-                }
-                try fm.copyItem(atPath: oldFolder, toPath: newFolder)
-                copiedFolders.append(newFolder)
+            for entry in copied + [database] {
+                let path = destination.appendingPathComponent(entry.lastPathComponent)
+                try fm.moveItem(at: entry, to: path)
+                installed.append(path)
             }
-            guard DeckSQLManager.moveReceivedPaths(inDatabaseAt: newDBPath, from: oldPath, to: newPath) else {
-                throw NSError(domain: "DeckStorageMigration", code: -2, userInfo: [
-                    NSLocalizedDescriptionKey: "Failed to update received file paths in migrated database"
-                ])
-            }
-
-            for entry in backedUpFiles {
-                try? fm.removeItem(atPath: entry.backup)
-            }
-            for entry in backedUpFolders {
-                try? fm.removeItem(atPath: entry.backup)
-            }
-            Task(priority: .utility) {
-                await StorageMaintenanceService.shared.invalidateActiveSnapshot()
-            }
-
-            // Note: the original database is not deleted; the user removes it manually after testing
-            log.info("Original database preserved at: \(oldDBPath)")
-
         } catch {
-            log.error("Failed to migrate database: \(error)")
-
-            for copied in copiedFolders {
-                try? fm.removeItem(atPath: copied)
-            }
-            for entry in backedUpFolders.reversed() {
-                if fm.fileExists(atPath: entry.original) {
-                    try? fm.removeItem(atPath: entry.original)
-                }
-                if fm.fileExists(atPath: entry.backup) {
-                    try? fm.moveItem(atPath: entry.backup, toPath: entry.original)
-                }
-            }
-
-            // Remove only newly created DB artifacts before restoring any original files moved to backups.
-            if copiedMainDB {
-                try? fm.removeItem(atPath: newDBPath)
-                if backedUpFiles.contains(where: { $0.original == newDBPath + "-wal" }) {
-                    try? fm.removeItem(atPath: newDBPath + "-wal")
-                }
-                if backedUpFiles.contains(where: { $0.original == newDBPath + "-shm" }) {
-                    try? fm.removeItem(atPath: newDBPath + "-shm")
-                }
-            }
-            if !backedUpFiles.isEmpty {
-                log.info("Restoring database files from backup...")
-                for entry in backedUpFiles.reversed() {
-                    if fm.fileExists(atPath: entry.original) {
-                        try? fm.removeItem(atPath: entry.original)
-                    }
-                    if fm.fileExists(atPath: entry.backup) {
-                        try? fm.moveItem(atPath: entry.backup, toPath: entry.original)
-                    }
-                }
-                log.info("Database files restored from backup")
-            }
-
+            for path in installed.reversed() { try? fm.removeItem(at: path) }
             throw StorageMigrationError.migrationFailed(error)
         }
+        Task(priority: .utility) {
+            await StorageMaintenanceService.shared.invalidateActiveSnapshot()
+        }
     }
-    
+
     func clearAllData() {
         // Require authentication if security mode is enabled
         if isSecurityEnabled {

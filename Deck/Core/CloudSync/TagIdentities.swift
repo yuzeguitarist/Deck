@@ -109,7 +109,7 @@ nonisolated struct TagIdentities: Codable, Sendable, Equatable {
 
         let arrivals = remote.filter { tag in self.local(for: tag.id) == nil && !removed.contains(tag.id) }
         for tag in arrivals.sorted(by: Self.isBefore) {
-            let number = freeLocal
+            let number = Self.nextLocal(after: entries.map(\.local).max())
             entries.append(Entry(local: number, global: tag.id))
             tags.append((tag, number))
         }
@@ -142,8 +142,8 @@ nonisolated struct TagIdentities: Codable, Sendable, Equatable {
         }
     }
 
-    private var freeLocal: Int {
-        let number = max(entries.map(\.local).max() ?? 0, Self.lowestLocal - 1) + 1
+    static func nextLocal(after last: Int?) -> Int {
+        let number = max(last ?? 0, lowestLocal - 1) + 1
         return number == HistoryRecord.sensitiveTagId ? number + 1 : number
     }
 

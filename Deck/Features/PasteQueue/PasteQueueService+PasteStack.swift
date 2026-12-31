@@ -159,16 +159,7 @@ extension PasteQueueService {
             || ruleActions.contains(where: { if case .markSensitive = $0 { return true }; return false })
         let effectiveIsEphemeral = event.isEphemeral || isMarkedSensitive
 
-        var itemToEnqueue = event.item
-        if let transformName = ruleActions.compactMap({ action -> String? in
-            if case .transform(let typeName) = action { return typeName }
-            return nil
-        }).first,
-           itemToEnqueue.pasteboardType == .string,
-           let transformType = TransformType.fromStableCode(transformName) ?? TransformType(rawValue: transformName),
-           let transformedText = TextTransformer.shared.transform(itemToEnqueue.searchText, type: transformType) {
-            itemToEnqueue = DeckDataStore.shared.makeTransformedItem(from: itemToEnqueue, newText: transformedText)
-        }
+        let itemToEnqueue = SmartRuleService.shared.transformForStack(event.item, actions: ruleActions)
 
         let now = ProcessInfo.processInfo.systemUptime
         let fingerprint = Self.contentFingerprint(for: itemToEnqueue)

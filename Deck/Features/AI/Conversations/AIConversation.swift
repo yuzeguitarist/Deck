@@ -44,7 +44,12 @@ nonisolated struct AIConversation: Codable, Sendable, Identifiable {
     }
 
     var id: UUID
-    var title: String
+    /// Only an unnamed chat is waiting for its first words. The placeholder is display text.
+    private(set) var resolvedTitle: String?
+    var title: String {
+        get { resolvedTitle ?? Self.defaultTitle }
+        set { resolvedTitle = newValue }
+    }
     var createdAt: Date
     var updatedAt: Date
     var provider: AIProviderType
@@ -63,7 +68,7 @@ nonisolated struct AIConversation: Codable, Sendable, Identifiable {
 
     init(
         id: UUID = UUID(),
-        title: String = AIConversation.defaultTitle,
+        title: String? = nil,
         createdAt: Date = Date(),
         updatedAt: Date = Date(),
         provider: AIProviderType,
@@ -73,7 +78,7 @@ nonisolated struct AIConversation: Codable, Sendable, Identifiable {
         toolResultsSentFrom: Int = 0
     ) {
         self.id = id
-        self.title = title
+        self.resolvedTitle = title
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.provider = provider
@@ -92,6 +97,7 @@ nonisolated struct AIConversation: Codable, Sendable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case id
         case title
+        case hasTitle
         case createdAt
         case updatedAt
         case provider
@@ -104,7 +110,11 @@ nonisolated struct AIConversation: Codable, Sendable, Identifiable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
-        title = try container.decode(String.self, forKey: .title)
+        let savedTitle = try container.decode(String.self, forKey: .title)
+        // Earlier files used the displayed placeholder to encode an unnamed chat.
+        let hasTitle = try container.decodeIfPresent(Bool.self, forKey: .hasTitle)
+            ?? (!savedTitle.isEmpty && savedTitle != Self.defaultTitle)
+        resolvedTitle = hasTitle ? savedTitle : nil
         createdAt = try container.decode(Date.self, forKey: .createdAt)
         updatedAt = try container.decode(Date.self, forKey: .updatedAt)
         provider = try container.decode(AIProviderType.self, forKey: .provider)
@@ -120,6 +130,7 @@ nonisolated struct AIConversation: Codable, Sendable, Identifiable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(id, forKey: .id)
         try container.encode(title, forKey: .title)
+        try container.encode(resolvedTitle != nil, forKey: .hasTitle)
         try container.encode(createdAt, forKey: .createdAt)
         try container.encode(updatedAt, forKey: .updatedAt)
         try container.encode(provider, forKey: .provider)
@@ -234,23 +245,19 @@ nonisolated struct AIConversation: Codable, Sendable, Identifiable {
     }
 
     private mutating func refreshTitleIfNeeded() {
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let shouldRefresh = trimmed.isEmpty || trimmed == Self.defaultTitle
-        guard shouldRefresh else { return }
+        guard resolvedTitle == nil else { return }
 
         // A picture without a word is named by what was said about it.
         let texts = [AIMessageRole.user, .assistant].compactMap { role in messages.first { $0.role == role && $0.isVisibleToUser }?.content.text }
-        if let nextTitle = texts.lazy.map(Self.makeTitle(from:)).first(where: { !$0.isEmpty && $0 != Self.defaultTitle }) {
-            title = nextTitle
-        }
+        resolvedTitle = texts.lazy.compactMap(Self.makeTitle(from:)).first
     }
 
     /// The first line that says something, cut at a word.
-    static func makeTitle(from userText: String) -> String {
+    private static func makeTitle(from userText: String) -> String? {
         let line = userText.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .first { !$0.isEmpty }
-        guard let line else { return Self.defaultTitle }
+        guard let line else { return nil }
         let limit = 40
         guard line.count > limit else { return line }
         let cut = line.prefix(limit)
