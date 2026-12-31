@@ -85,9 +85,9 @@ extension AppDelegate {
                 ? NSLocalizedString("替换当前附近配对？", comment: "Nearby sync: alert title before replacing an existing pairing")
                 : NSLocalizedString("与显示此配对码的设备同步？", comment: "Pairing link: title")
             alert.informativeText = alreadyPaired
-                ? NSLocalizedString(
-                    "此 Mac 已与其他附近设备配对。打开新配对链接会替换当前配对密钥，导致仅通过附近同步的现有设备断开连接。若要将新设备加入现有设备组，请在此 Mac 上显示二维码，并在新设备上扫描或打开链接。仅当配对码显示在你自己的设备上时才继续。",
-                    comment: "Pairing link: warning when already paired"
+                ? String(
+                    localized: "此 Mac 已与其他附近设备配对。打开新配对链接会替换当前配对密钥，导致仅通过附近同步的现有设备断开连接。若要将新设备加入现有设备组，请在此 Mac 上点按“\(NearbySyncSettingsSection.showCodeTitle)”，并在新设备上扫描或打开链接。仅当配对码显示在你自己的设备上时才继续。",
+                    comment: "Pairing link: warning when already paired. The placeholder is the Show Code button title."
                 )
                 : NSLocalizedString(
                     "剪贴板历史和标签会与该设备同步，并打开“与附近的设备同步”。仅当配对码显示在你自己的设备上时才继续。",
