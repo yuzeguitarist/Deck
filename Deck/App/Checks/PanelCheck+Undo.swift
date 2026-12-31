@@ -107,20 +107,24 @@ extension PanelCheck {
         let slot = views(of: HorizontalHistoryCardView.self, in: clip).first { $0.item?.id == target }?.frame
             ?? views(of: VerticalHistoryRowView.self, in: clip).first { $0.currentItem?.id == target }?.frame
         guard let slot else { throw Failure(description: "missing focused slot") }
-        let offset = layout == .horizontal ? CGPoint(x: slot.minX / 2, y: 0) : CGPoint(x: 0, y: slot.minY / 2)
-        let origin = clip.constrainBoundsRect(NSRect(origin: offset, size: clip.bounds.size)).origin
-        clip.scroll(to: origin)
-        try await settle()
-        guard layout == .horizontal ? slot.maxX <= clip.bounds.maxX : slot.maxY <= clip.bounds.maxY else {
-            throw Failure(description: "the third slot is outside the viewport")
+        // A document resize must also preserve positions between backing pixels.
+        for shift in [0, 0.5 / window.backingScaleFactor] {
+            let offset = layout == .horizontal ? CGPoint(x: slot.minX / 2 + shift, y: 0) : CGPoint(x: 0, y: slot.minY / 2 + shift)
+            let origin = clip.constrainBoundsRect(NSRect(origin: offset, size: clip.bounds.size)).origin
+            clip.scroll(to: origin)
+            try await settle()
+            guard clip.bounds.origin == origin else { throw Failure(description: "the viewport did not reach \(origin)") }
+            guard layout == .horizontal ? slot.maxX <= clip.bounds.maxX : slot.maxY <= clip.bounds.maxY else {
+                throw Failure(description: "the third slot is outside the viewport")
+            }
+            try await press(KeyCode.delete, "\u{7F}")
+            await store.panelEdits.tail?.value
+            expect(clip.bounds.origin == origin, "\(layout) recentered a visible neighbour on delete")
+            try await press(UInt16(kVK_ANSI_Z), "z", .command)
+            await store.panelEdits.tail?.value
+            expect(clip.bounds.origin == origin, "\(layout) recentered a visible clip on undo")
+            expect(viewModel.focusedHistoryItemID == target, "the restored clip lost focus")
         }
-        try await press(KeyCode.delete, "\u{7F}")
-        await store.panelEdits.tail?.value
-        expect(clip.bounds.origin == origin, "\(layout) recentered a visible neighbour on delete")
-        try await press(UInt16(kVK_ANSI_Z), "z", .command)
-        await store.panelEdits.tail?.value
-        expect(clip.bounds.origin == origin, "\(layout) recentered a visible clip on undo")
-        expect(viewModel.focusedHistoryItemID == target, "the restored clip lost focus")
 
         try await press(KeyCode.e, "e", .control)
         let tail = store.items.last?.id
