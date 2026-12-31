@@ -23,6 +23,7 @@ extension DeckDataStore {
     }
 
     private func handleMemoryPressure(_ event: DispatchSource.MemoryPressureEvent) {
+        panelEdits.discardUndo()
         // Only drop UI items when panel is not active to avoid breaking the visible UI.
         if !isPanelActive && (event.contains(.warning) || event.contains(.critical)) {
             releaseMemory()
@@ -249,6 +250,7 @@ extension DeckDataStore {
         } else {
             isPanelPresenting = false
             isPanelActive = false
+            panelEdits.discardUndo()
             SemanticSearchService.shared.setPanelActive(active)
             cancelPreparedSnapshot()
             trimForInactivePanel()
@@ -335,6 +337,7 @@ extension DeckDataStore {
     }
 
     func cancelInFlightTasksForReset() {
+        panelEdits.discardUndo()
         historyResetSerial &+= 1
         captureCountRefresh?.task.cancel()
         captureCountRefresh = nil

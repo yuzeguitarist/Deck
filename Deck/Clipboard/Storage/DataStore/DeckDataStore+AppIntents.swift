@@ -98,10 +98,6 @@ extension DeckDataStore {
     }
 
     func deleteItemById(id: Int64, isUpkeep: Bool = false) async {
-        let rowItem = items.first(where: { $0.id == id })
-        guard let deleted = await sqlManager.delete(id: id, isUpkeep: isUpkeep) else { return }
-        applyHistoryCount(await readHistoryCount())
-        removeFromLoadedItems(id: id)
-        await removeDeletedAttachments(deleted, lanItem: rowItem)
+        _ = await deleteOutsidePanel(.row(id), isUpkeep: isUpkeep)
     }
 }

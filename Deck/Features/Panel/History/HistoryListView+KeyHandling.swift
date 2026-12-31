@@ -373,6 +373,10 @@ extension HistoryListView {
             return event
         }
 
+        if commandKey == "z", !vm.isShowingDeleteConfirm, undoDeletion() {
+            return nil
+        }
+
         if hasOnlyControlModifier(event) {
             switch event.keyCode {
             case KeyCode.a:

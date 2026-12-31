@@ -43,11 +43,16 @@ enum PanelCheck {
         // Without direct pasting the panel writes to the clipboard and leaves the keys of other apps alone.
         DeckUserDefaults.pasteDirectly = false
         DeckUserDefaults.contextAwareEnabled = false
-        if environment["DECK_MEMOPT_RUN"] == "shortcuts" {
+        let run = environment["DECK_MEMOPT_RUN"]
+        if run == "shortcuts" || run == "undo" {
             MainWindowController.isStaged = true
             panel.viewController.reduceMotionOverride = false
-            try await rapidToggles()
-            try await reopening()
+            if run == "shortcuts" {
+                try await rapidToggles()
+                try await reopening()
+            }
+            _ = try await fill(manager)
+            try await undoDeletion(manager)
             return try finish()
         }
         let folder = output.isEmpty ? nil : URL(fileURLWithPath: output, isDirectory: true)
@@ -259,13 +264,17 @@ enum PanelCheck {
     }
 
     static func press(_ code: UInt16, _ characters: String, _ modifiers: NSEvent.ModifierFlags = []) async throws {
+        try postKey(code, characters, modifiers)
+        try await settle()
+    }
+
+    static func postKey(_ code: UInt16, _ characters: String, _ modifiers: NSEvent.ModifierFlags = []) throws {
         guard let window = panel.window, let event = NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters,
             isARepeat: false, keyCode: code
         ) else { throw Failure(description: "the panel takes no keys") }
         NSApp.postEvent(event, atStart: false)
-        try await settle()
     }
 
     private static func textView(in view: NSView?) -> NSTextView? {

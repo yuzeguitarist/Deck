@@ -4650,4 +4650,87 @@ theorem offNeedsNoKey (once : ∀ value plain, key.opens value = some plain → 
 
 end HistoryConversion
 
+namespace HistoryDeletion
+
+-- Each entry is one whole gesture, oldest first. The new gesture has already reserved its bytes.
+def retained (room : Nat) : List Nat → List Nat
+  | [] => []
+  | cost :: rest =>
+      if cost + rest.sum ≤ room then cost :: rest else retained room rest
+
+/-- The writer drops the shortest possible oldest prefix. No larger suffix fits. -/
+theorem maximalSuffix (room : Nat) (old : List Nat) :
+    (retained room old).sum ≤ room ∧
+      ∃ n, n ≤ old.length ∧ retained room old = old.drop n ∧
+        ∀ k, k < n → room < (old.drop k).sum := by
+  induction old with
+  | nil => exact ⟨by simp [retained], 0, by simp [retained]⟩
+  | cons cost rest ih =>
+    rw [retained]
+    split
+    · rename_i fits
+      exact ⟨by simpa using fits, 0, by simp⟩
+    · rename_i full
+      obtain ⟨bound, n, length, kept, earlier⟩ := ih
+      refine ⟨bound, n+1, by simpa, by simpa, ?_⟩
+      intro k h
+      cases k with
+      | zero => simpa using Nat.lt_of_not_ge full
+      | succ k => simpa using earlier k (by omega)
+
+/-- After one accepted deletion the stack fits. Undo takes that exact entry and keeps the suffix. -/
+theorem recordAndUndo (limit cost : Nat) (fits : cost ≤ limit) (old : List Nat) :
+    let remaining := retained (limit - cost) old
+    let saved := remaining ++ [cost]
+    saved.sum ≤ limit ∧ saved.getLast? = some cost ∧ saved.dropLast = remaining := by
+  have bound := (maximalSuffix (limit - cost) old).1
+  simp
+  omega
+
+-- SQL keeps a row's position, identity and stored bytes together. A live row has priority on
+-- either key, even if a copy made in the meantime has different metadata.
+structure Clip where
+  row : Nat
+  identity : String
+  contents : List UInt8
+  deriving DecidableEq
+
+def apart (a b : Clip) : Bool := a.row != b.row && a.identity != b.identity
+
+def restore (live saved : List Clip) : List Clip :=
+  live ++ saved.filter (fun x => live.all (apart x))
+
+theorem preserveKeys (live saved : List Clip)
+    (present : live.Pairwise (fun a b => apart a b = true))
+    (past : saved.Pairwise (fun a b => apart a b = true)) :
+    (restore live saved).Pairwise (fun a b => apart a b = true) := by
+  apply List.pairwise_append.mpr
+  refine ⟨present, past.filter _, ?_⟩
+  intro a ha b hb
+  have ok := List.all_eq_true.mp (List.mem_filter.mp hb).2 a ha
+  simpa [apart, ne_comm] using ok
+
+/-- With no intervening change, even an arbitrary multi-selection round trips exactly.
+    Membership of full rows determines the displayed order by the existing timestamp and row ID. -/
+theorem roundTrip (rows : List Clip) (selected : Clip → Bool)
+    (unique : ∀ a ∈ rows, ∀ b ∈ rows, a ≠ b → apart a b = true) (clip : Clip) :
+    clip ∈ restore (rows.filter (fun x => !selected x)) (rows.filter selected) ↔ clip ∈ rows := by
+  simp only [restore, List.mem_append, List.mem_filter, List.all_eq_true]
+  constructor
+  · rintro (h | h)
+    · exact h.1
+    · exact h.1.1
+  · intro h
+    cases chosen : selected clip with
+    | false => exact Or.inl ⟨h, rfl⟩
+    | true =>
+      refine Or.inr ⟨⟨h, rfl⟩, ?_⟩
+      intro b hb
+      apply unique clip h b hb.1
+      intro equal
+      subst b
+      simp [chosen] at hb
+
+end HistoryDeletion
+
 end DeckVerification

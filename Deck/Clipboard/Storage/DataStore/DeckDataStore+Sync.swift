@@ -53,7 +53,7 @@ extension DeckDataStore {
         // A page that is loading now was read before the change.
         for _ in 0..<50 where isLoading { try? await Task.sleep(for: .milliseconds(20)) }
 
-        removeSynced(Set(result.deleted))
+        removeFromHistory(Set(result.deleted))
         if sourcesChanged { replaceSources(saved) }
         let shown = update(with: saved)
         recentItemsCache = Array(merging(shown, into: recentItemsCache, hasNewer: false, hasOlder: totalCount > recentItemsCache.count)
@@ -78,14 +78,19 @@ extension DeckDataStore {
         }
     }
 
-    private func removeSynced(_ ids: Set<Int64>) {
+    func removeFromHistory(_ ids: Set<Int64>, localChange: ChangeType? = nil) {
         func isRemoved(_ item: ClipboardItem) -> Bool { item.id.map(ids.contains) ?? false }
         recentItemsCache.removeAll(where: isRemoved)
         presentationLiveInserts.removeAll(where: isRemoved)
         searchResultsCache.removeAll(where: isRemoved)
         searchResultOrder.removeAll(where: ids.contains)
+        for id in ids {
+            searchTitleOverrides[id] = nil
+            searchTextOverrides[id] = nil
+        }
         guard items.contains(where: isRemoved) else { return }
-        markSynced(listWasEmpty: false)
+        if let localChange { lastChangeType = localChange }
+        else { markSynced(listWasEmpty: false) }
         items.removeAll(where: isRemoved)
     }
 
@@ -114,7 +119,7 @@ extension DeckDataStore {
         return saved.compactMap { shown[$0.uniqueId] }
     }
 
-    private func merging(_ changed: [ClipboardItem], into list: [ClipboardItem], hasNewer: Bool, hasOlder: Bool) -> [ClipboardItem] {
+    func merging(_ changed: [ClipboardItem], into list: [ClipboardItem], hasNewer: Bool, hasOlder: Bool) -> [ClipboardItem] {
         var window = HistoryWindow(items: list, hasNewer: hasNewer, hasOlder: hasOlder) { item in
             .init(timestamp: item.timestamp, id: item.id ?? 0)
         }

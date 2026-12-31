@@ -48,7 +48,8 @@ extension DeckSQLManager {
         _ query: Table,
         using db: Connection,
         isUpkeep: Bool,
-        canBeginDeletion: (@Sendable () -> Bool)? = nil
+        canBeginDeletion: (@Sendable () -> Bool)? = nil,
+        beforeDeleting: (_ fileIDs: [String]) throws -> Int? = { _ in nil }
     ) throws -> DeletionResult {
         let paths = query.select(Col.blobPath).filter(Col.blobPath != nil)
             .order(Col.ts.desc, Col.id.desc)
@@ -64,11 +65,13 @@ extension DeckSQLManager {
                 storageDirectory = databaseStorageDirectory(db)
             }
             files = try fileClipIDs(query, using: db)
+            let expected = try beforeDeleting(files)
             // Acquiring the writer transaction or reading the selected paths may have outlasted the request.
             guard canBeginDeletion?() != false else { throw CancellationError() }
             count = isUpkeep
                 ? try keepingToThisMac(db) { try db.run(query.delete()) }
                 : try db.run(query.delete())
+            if let expected, count != expected { throw CancellationError() }
         }
         removeReceivedFiles(of: files, using: db)
         return DeletionResult(count: count, blobPaths: blobPaths, storageDirectory: storageDirectory)

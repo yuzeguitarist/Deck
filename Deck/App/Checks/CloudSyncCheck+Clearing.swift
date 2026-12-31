@@ -4,8 +4,91 @@
 import DeckSync
 import Foundation
 
-// The person clears the history.
+// Deleting and bringing back clips across devices.
 extension CloudSyncCheck {
+    func undoDeletion() async throws {
+        let named = try await save("panel undo", age: 12, title: "Keep my name")
+        try await settle()
+        await store.loadInitialData()
+        for delivered in [true, false] {
+            guard let target = store.items.first(where: { $0.uniqueId == named }) else { throw Failure(description: "missing undo target") }
+            store.deleteFromPanel([target], confirmPermanent: { false }, beforeRemoval: {})
+            await store.panelEdits.tail?.value
+            try await expect(try await row(named) == nil, "the panel did not delete the clip")
+            if delivered {
+                try await settle()
+                try await expect(try await phoneClip(named) == nil, "the phone did not get the panel delete")
+            }
+            store.undoPanelDeletion { _ in }
+            await store.panelEdits.tail?.value
+            try await settle()
+            let copy = try await phoneClip(named)
+            try await expect(try await row(named)?.id == target.id, "undo changed the clip's identity")
+            try await expect(copy?.title == "Keep my name" && copy?.used == Date(timeIntervalSince1970: TimeInterval(target.timestamp)),
+                             "the phone lost the name or original time on undo, delivered=\(delivered)")
+            try await expectQuiet("after undo, delivered=\(delivered)")
+        }
+
+        // The Mac has written the delete to its replica but is offline for the whole undo.
+        guard let target = store.items.first(where: { $0.uniqueId == named }) else { throw Failure(description: "missing offline target") }
+        store.deleteFromPanel([target], confirmPermanent: { false }, beforeRemoval: {})
+        await store.panelEdits.tail?.value
+        try await history.sendOutbox()
+        try await expect(try await phoneClip(named) != nil, "the offline phone changed")
+        store.undoPanelDeletion { _ in }
+        await store.panelEdits.tail?.value
+        try await history.sendOutbox()
+        try await settle()
+        try await expect(try await phoneClip(named)?.title == "Keep my name", "reconnect lost the undone deletion")
+
+        // A copy received from the phone since the delete owns its row and its name.
+        store.deleteFromPanel([target], confirmPermanent: { false }, beforeRemoval: {})
+        await store.panelEdits.tail?.value
+        try await settle()
+        try await phoneCopies("panel undo", title: "Phone copy")
+        try await settle()
+        let newer = try await row(named)
+        store.undoPanelDeletion { _ in }
+        await store.panelEdits.tail?.value
+        try await settle()
+        try await expect(newer?.id != target.id && newer?.title == "Phone copy", "no newer copy reached the Mac")
+        try await expect(try await row(named)?.id == newer?.id, "undo replaced the phone's new copy")
+        try await expect(try await phoneClip(named)?.title == "Phone copy", "undo replaced the phone's new name")
+        try await expectQuiet("after undo with a newer phone copy")
+    }
+
+    func undoPayloads(_ originals: [String: Data]) async throws {
+        let sensitive = try await save("private during undo", age: 1, tagId: HistoryRecord.sensitiveTagId)
+        let temporary = try await save("temporary during undo", age: 1, isTemporary: true)
+        try await settle()
+        let ids = Set(originals.keys).union([temporary, sensitive])
+        let selected = await store.fetchItems(ids: try await database.historyStates(Array(ids)).values.map(\.id))
+        guard selected.count == ids.count else { throw Failure(description: "missing clips for undo with originals") }
+        let source = HistoryBlobSource(store: database)
+        var before: [String: Clip] = [:]
+        for id in originals.keys { before[id] = try await phoneClip(id) }
+        store.deleteFromPanel(selected, confirmPermanent: { false }, beforeRemoval: {})
+        await store.panelEdits.tail?.value
+        try await settle()
+        for id in ids {
+            try await expect(try await phoneClip(id) == nil, "a deleted or private clip is on the phone")
+            try await expect(try await source.blob(for: id) == nil, "a deleted original can still be fetched")
+        }
+        store.undoPanelDeletion { _ in }
+        await store.panelEdits.tail?.value
+        try await settle()
+        for (id, bytes) in originals {
+            let clip = try await phoneClip(id)
+            try await expect(clip != nil && clip == before[id], "a clip on the phone lost metadata after undo")
+            try await expect(try Self.bytes(await source.blob(for: id)) == bytes, "undo lost an original for the phone")
+        }
+        for id in [sensitive, temporary] {
+            try await expect(try await row(id) != nil, "a private clip did not come back here")
+            try await expect(try await phoneClip(id) == nil, "undo made a private clip public")
+        }
+        try await expectQuiet("after undo with originals")
+    }
+
     /// Clearing the history deletes every clip on the phone, also one that upkeep took from this Mac
     /// before, but not one that is copied afterwards, here or on the phone, also before this Mac
     /// hears of it.

@@ -34,6 +34,7 @@ final class CloudSyncCheck {
         try await check.copying()
         try await check.editing()
         try await check.deleting()
+        try await check.undoDeletion()
         try await check.upkeep()
         try await check.privateClips()
         try await check.receiving()
@@ -428,6 +429,8 @@ final class CloudSyncCheck {
             try await expect(try Self.bytes(await source.blob(for: id)) == image, "the data of a picture is wrong")
         }
         try await expect(try await phoneClip(severalID) == nil, "several files left the Mac")
+        guard let richBlob else { throw Failure(description: "no formatted text for undo") }
+        try await undoPayloads([longID: Data(long.utf8), rich.uniqueId: richBlob, imageID: image, fileID: image])
 
         // To the Mac: the data comes a moment after the clip.
         let other = Self.png(side: 300)

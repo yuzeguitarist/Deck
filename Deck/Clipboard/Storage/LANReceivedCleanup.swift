@@ -80,16 +80,8 @@ nonisolated enum LANReceivedCleanup {
         let rootURL = URL(fileURLWithPath: receivedRootPath(underStorageDirectory: resolvedStorage), isDirectory: true)
             .resolvingSymlinksInPath()
             .standardizedFileURL
-        let rootPrefix = rootURL.path.hasSuffix("/") ? rootURL.path : rootURL.path + "/"
-
         for raw in paths {
-            let candidateURL = URL(fileURLWithPath: raw).standardizedFileURL
-            let resolvedParent = candidateURL.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
-            let resolvedCandidate = resolvedParent.appendingPathComponent(candidateURL.lastPathComponent).standardizedFileURL
-            guard resolvedCandidate.path.hasPrefix(rootPrefix),
-                  resolvedCandidate.path != rootURL.path else {
-                continue
-            }
+            guard let resolvedCandidate = artifact(raw, under: rootURL) else { continue }
             guard fm.fileExists(atPath: resolvedCandidate.path) else { continue }
             do {
                 try fm.removeItem(atPath: resolvedCandidate.path)
@@ -100,6 +92,13 @@ nonisolated enum LANReceivedCleanup {
             }
             pruneEmptyParents(fromDeletedPath: resolvedCandidate.path, stoppingAt: rootURL.path)
         }
+    }
+
+    static func artifact(_ path: String, under root: URL) -> URL? {
+        let url = URL(fileURLWithPath: path).standardizedFileURL
+        let parent = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+        let candidate = parent.appendingPathComponent(url.lastPathComponent).standardizedFileURL
+        return candidate.path.hasPrefix(root.path + "/") ? candidate : nil
     }
 
     // MARK: - Private

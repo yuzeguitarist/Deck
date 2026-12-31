@@ -764,10 +764,6 @@ final class DeckViewModel {
         }
     }
     
-    func deleteItem(_ item: ClipboardItem) {
-        DeckDataStore.shared.deleteItem(item)
-    }
-
     func consumeTemporaryItemIfNeeded(_ item: ClipboardItem) {
         guard item.isTemporary else { return }
         let uniqueId = item.uniqueId
