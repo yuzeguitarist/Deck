@@ -74,6 +74,39 @@ extension MemOptBenchmark {
             failures.append("history order changed across a timestamp tie")
         }
 
+        // A file can be edited in place after its identities have been indexed.
+        // Never apply one row's content under another row's reservation.
+        do {
+            let copy = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: copy) }
+            try FileManager.default.copyItem(at: url, to: copy)
+            let archive = try DataExportService.Archive.read(from: copy)
+            guard let first = archive.entries.first,
+                  let position = try Data(contentsOf: copy).range(of: Data(first.uniqueId.utf8)) else {
+                throw BenchError("missing indexed clip")
+            }
+            // The quote after the page boundary belongs to a string, as do the closing braces.
+            var framed = Data(#"{"extra":[{"items":[]}],"it\u0065ms":[{"note":""#.utf8)
+            framed.append(Data(repeating: UInt8(ascii: "a"), count: Int(getpagesize()) - framed.count - 1))
+            framed.append(contentsOf: #"\"}]}", "#.utf8)
+            let row = try JSONEncoder().encode(first.read())
+            framed.append(row.dropFirst())
+            framed.append(contentsOf: #"],"version":1,"exportDate":"2026-01-03T02:03:04Z"}"#.utf8)
+            let split = copy.appendingPathExtension("json")
+            defer { try? FileManager.default.removeItem(at: split) }
+            try framed.write(to: split)
+            let indexed = try DataExportService.Archive.read(from: split)
+            guard indexed.entries.count == 1, try indexed.entries.first?.read().uniqueId == first.uniqueId else {
+                throw BenchError("a string crossing a read boundary changed the row index")
+            }
+
+            let writer = try FileHandle(forWritingTo: copy)
+            try writer.seek(toOffset: UInt64(position.lowerBound))
+            try writer.write(contentsOf: Data(repeating: UInt8(ascii: "x"), count: position.count))
+            try writer.close()
+            if (try? first.read()) != nil { failures.append("a changed archive identity was accepted") }
+        }
+
         let survivor = "present before a failed import"
         await store.clearAll()
         try await save(survivor, at: timestamp)

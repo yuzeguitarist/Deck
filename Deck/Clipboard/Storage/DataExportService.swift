@@ -57,43 +57,6 @@ final class DataExportService {
     
     // MARK: - Export Format
     
-    nonisolated struct Archive: Decodable {
-        static let version = 1
-        private enum CodingKeys: CodingKey { case version, exportDate, items }
-        private enum ItemKeys: CodingKey { case uniqueId }
-
-        struct Entry {
-            let uniqueId: String
-            let decoder: Decoder
-
-            func read() throws -> ExportItem { try ExportItem(from: decoder) }
-        }
-
-        let entries: [Entry]
-
-        init(from decoder: Decoder) throws {
-            let root = try decoder.container(keyedBy: CodingKeys.self)
-            guard try root.decode(Int.self, forKey: .version) == Self.version else { throw ExportError.invalidFormat }
-            _ = try root.decode(Date.self, forKey: .exportDate)
-            var items = try root.nestedUnkeyedContainer(forKey: .items)
-            var index: [Entry] = []
-            index.reserveCapacity(items.count ?? 0)
-            while !items.isAtEnd {
-                let row = try items.superDecoder()
-                let id = try row.container(keyedBy: ItemKeys.self).decode(String.self, forKey: .uniqueId)
-                index.append(Entry(uniqueId: id, decoder: row))
-            }
-            // Backups list the newest row first. SQLite assigns the larger row ID to the later insert.
-            entries = index.reversed()
-        }
-
-        static func read(from url: URL) throws -> Archive {
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-            return try decoder.decode(Archive.self, from: Data(contentsOf: url, options: .mappedIfSafe))
-        }
-    }
-
     nonisolated struct ExportItem: Codable, Sendable {
         let uniqueId: String
         let type: String
