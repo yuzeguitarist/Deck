@@ -10,10 +10,15 @@ extension HistoryListView {
             initialLoadingView
         } else if SecurityService.shared.needsAccess {
             keyAccessView
-        } else if dataStore.items.isEmpty {
-            emptyStateView
         } else {
-            scrollContent
+            ZStack {
+                if dataStore.items.isEmpty {
+                    emptyStateView
+                } else {
+                    scrollContent
+                }
+            }
+            .animation(activeHistoryEdit?.animated == true ? .easeInOut(duration: Const.hideDuration) : nil, value: activeHistoryEdit?.id)
         }
     }
 

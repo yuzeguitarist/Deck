@@ -790,7 +790,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         // Activate + key before animating, to avoid the "panel shows but doesn't have focus yet" stall.
         ignoreResignUntil = ProcessInfo.processInfo.systemUptime + resignIgnoreIntervalAfterPresent
         activateApp()
-        makeKeyAndOrderFront(win)
+        win.makeKeyAndOrderFront(nil)
 
         // Keep this for fullscreen/Space edge cases.
         win.orderFrontRegardless()
@@ -814,7 +814,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
                     self.activateApp()
                 }
                 if !win.isKeyWindow {
-                    self.makeKeyAndOrderFront(win)
+                    win.makeKeyAndOrderFront(nil)
                 }
 
                 if self.vm.focusArea != .search {
@@ -828,13 +828,6 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
 
             self.applyPendingPresentation()
         }
-    }
-
-    private func makeKeyAndOrderFront(_ win: NSWindow) {
-        #if DEBUG
-        if Self.isStaged { return }
-        #endif
-        win.makeKeyAndOrderFront(nil)
     }
 
     private func activateApp() {

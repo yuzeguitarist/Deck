@@ -534,8 +534,7 @@ extension HistoryListView {
         let newId = items[newIndex].id
         interaction.lastSelectionWasRepeating = isRepeating
         if extending {
-            extendSelection(to: items[newIndex], asRange: true)
-            interaction.suppressNextSelectionScroll = false
+            extendSelection(to: items[newIndex], asRange: true, scrolls: true)
         } else {
             clearMarks()
             selectedId = newId

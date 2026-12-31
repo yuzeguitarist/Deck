@@ -8,7 +8,7 @@ extension HistoryListView {
     func deleteItem(_ item: ClipboardItem) {
         let selection = vm.selection(around: item)
         let ids = Set(selection.compactMap(\.id))
-        guard !ids.isEmpty, ids.isDisjoint(with: horizontallyBlurringItemIDs) else { return }
+        guard !ids.isEmpty else { return }
         let count = selection.count
         if DeckUserDefaults.deleteConfirmation || count > 1 {
             guard confirmDeletion(count: count) else { return }
@@ -23,24 +23,35 @@ extension HistoryListView {
 
     /// Keep a selection that moved meanwhile. Otherwise prefer the next visible neighbour.
     private func removeFromList(_ ids: Set<Int64>) async {
+        let publication = dataStore.searchPublicationSerial
+        if !reduceMotion {
+            let views = vm.layoutMode == .horizontal
+                ? interaction.historyStrip?.visibleViews(for: ids)
+                : interaction.verticalStrip?.visibleViews(for: ids)
+            await HistoryEditAnimation.fadeOut(views ?? [])
+        }
+        guard dataStore.isPanelActive, dataStore.searchPublicationSerial == publication else { return }
         let visible = displayItems.compactMap(\.id)
         guard let last = visible.lastIndex(where: ids.contains) else { return }
+        var edit = HistoryEdit(publication: publication, animated: !reduceMotion, removing: visible[last])
         let remaining = { (id: Int64) in !ids.contains(id) }
         if let selected = selectedId ?? nil, ids.contains(selected) {
             clearMarks()
             let next: Int64? = visible[last...].first(where: remaining) ?? visible[..<last].last(where: remaining)
-            selectedId = next.map(Optional.some)
-            syncPreviewWithSelection(selectedId)
+            if let next { edit.selection = [next] }
+            focusAfterEdit(next)
         }
-        guard vm.layoutMode == .horizontal else { return }
-        await animateHorizontalRemoval(
-            blur: { horizontallyBlurringItemIDs.formUnion(ids) },
-            fade: { horizontallyFadingItemIDs.formUnion(ids) },
-            collapse: { horizontallyCollapsingItemIDs.formUnion(ids) }
-        )
-        horizontallyBlurringItemIDs.subtract(ids)
-        horizontallyFadingItemIDs.subtract(ids)
-        horizontallyCollapsingItemIDs.subtract(ids)
+        historyEdit = edit
+    }
+
+    /// The native strips include the reveal in their new layout, before calculating the slide.
+    private func focusAfterEdit(_ id: Int64?) {
+        let target = id.map(Optional.some)
+        if selectedId != target {
+            interaction.positionedSelectionID = vm.layoutMode == .vertical || Self.usesHistoryStrip ? id : nil
+            selectedId = target
+        }
+        syncPreviewWithSelection(target)
     }
 
     func undoDeletion() -> Bool {
@@ -50,18 +61,21 @@ extension HistoryListView {
                 vm.cancelPendingSearch()
                 vm.onSearchChanged(debounceInput: false)
                 vm.flushPendingSearch()
-                interaction.restoredSelection = (dataStore.searchSerial, ids)
+                let edit = HistoryEdit(publication: dataStore.searchSerial, animated: !reduceMotion, selection: ids)
+                historyEdit = edit
+                interaction.restoredSelection = edit
             } else {
+                let edit = HistoryEdit(publication: dataStore.searchPublicationSerial, animated: !reduceMotion, selection: ids)
+                historyEdit = edit
                 refreshDisplayItems(allowSelectionRepair: false)
-                selectRestored(ids)
+                selectRestored(edit)
             }
         }
     }
 
     @discardableResult
-    func selectRestored(_ ids: [Int64]) -> Bool {
-        let loaded = Set(dataStore.items.compactMap(\.id))
-        let visible = ids.filter(loaded.contains)
+    func selectRestored(_ edit: HistoryEdit) -> Bool {
+        let visible = edit.visibleSelection(in: dataStore.items)
         guard let focus = visible.last else { return false }
         clearMarks()
         interaction.isSelectionAutomatic = false
@@ -70,9 +84,7 @@ extension HistoryListView {
             interaction.markAnchor = focus
             interaction.marksBeforeAnchor = Array(visible.dropLast())
         }
-        selectedId = focus
-        requestScrollToSelection()
-        syncPreviewWithSelection(selectedId)
+        focusAfterEdit(focus)
         return true
     }
 
