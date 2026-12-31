@@ -8,6 +8,9 @@ struct ModifierDoubleTap {
     /// Nobody lets go of a key sooner. Software that sends shortcuts does.
     private static let shortestPress: CGEventTimestamp = 20 * NSEC_PER_MSEC
 
+    /// "Orbt". Orbit puts it on the changes of modifier keys that it used to open its ring.
+    private static let orbitMark: Int64 = 0x4F72_6274
+
     private struct Press {
         let key: CGEventFlags
         let code: Int
@@ -28,6 +31,7 @@ struct ModifierDoubleTap {
         let flags = event.flags
         let previous = previousFlags
         previousFlags = flags
+        guard event.getIntegerValueField(.eventSourceUserData) != Self.orbitMark else { return cancel() }
         let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
         let key: CGEventFlags
         switch code {
