@@ -23,6 +23,7 @@ extension DeckDataStore {
         }
 
         var cleanedAfterMigrate = true
+        panelEdits.discardUndo()
         let success = await sqlManager.migrateEncryption(encrypt: encrypt, using: key) { [weak self] migrationKey in
             guard let self else { return false }
             cleanedAfterMigrate = await HistoryThumbnailStore.removeAllAndWait()
@@ -81,35 +82,55 @@ extension DeckDataStore {
     ) async -> Bool {
         let trimmed = uniqueId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
+        return await deleteOutsidePanel(.clip(trimmed), isUpkeep: isUpkeep, canBeginDeletion: canBeginDeletion)
+    }
 
-        if let item = items.first(where: { $0.uniqueId == trimmed }) {
-            guard let id = item.id else {
-                await log.warn("deleteItemByUniqueId: missing id for uniqueId=\(trimmed)")
-                return false
+    enum DeletionTarget {
+        case row(Int64)
+        case clip(String)
+
+        func matches(_ id: Int64?, _ uniqueId: String) -> Bool {
+            switch self {
+            case .row(let row): id == row
+            case .clip(let key): uniqueId == key
             }
-
-            guard let deleted = await sqlManager.delete(
-                id: id,
-                isUpkeep: isUpkeep,
-                canBeginDeletion: canBeginDeletion
-            ) else { return false }
-
-            applyHistoryCount(await readHistoryCount())
-            removeFromLoadedItems(id: id)
-
-            await removeDeletedAttachments(deleted, lanItem: item)
-            return true
         }
+    }
 
-        guard let deleted = await sqlManager.delete(
-            filter: Col.uniqueId == trimmed,
-            isUpkeep: isUpkeep,
-            canBeginDeletion: canBeginDeletion
-        ) else { return false }
-        applyHistoryCount(await readHistoryCount())
-        items.removeAll { $0.uniqueId == trimmed }
-        await removeDeletedAttachments(deleted)
-        return true
+    /// Once a rule, a paste or another client deletes a clip, undo must not bring it back,
+    /// even if the panel already removed the row. A rejected request leaves undo intact.
+    func deleteOutsidePanel(
+        _ target: DeletionTarget, item: ClipboardItem? = nil, isUpkeep: Bool = false,
+        canBeginDeletion: (@Sendable () -> Bool)? = nil
+    ) async -> Bool {
+        let generation = item?.storageBinding?.storageGeneration ?? sqlManager.currentStorageGeneration
+        let allowed: @Sendable () -> Bool = { [sqlManager] in
+            sqlManager.currentStorageGeneration == generation && canBeginDeletion?() != false
+        }
+        var committed = false
+        await panelEdits.submit { [self] _ in
+            let matches: (ClipboardItem) -> Bool = { target.matches($0.id, $0.uniqueId) }
+            let loaded = item ?? items.first(where: matches) ?? recentItemsCache.first(where: matches)
+            // A visible clip can already have an identity while its database column still awaits backfill.
+            let address = loaded?.id.map(DeletionTarget.row) ?? target
+            let deletion: DeckSQLManager.DeletionResult?
+            switch address {
+            case .row(let id):
+                deletion = await sqlManager.delete(id: id, isUpkeep: isUpkeep, canBeginDeletion: allowed)
+            case .clip(let key):
+                deletion = await sqlManager.delete(filter: Col.uniqueId == key, isUpkeep: isUpkeep, canBeginDeletion: allowed)
+            }
+            guard let deletion else { return }
+            committed = true
+            let count = await readHistoryCount()
+            if generation == sqlManager.currentStorageGeneration {
+                applyHistoryCount(count)
+                if case .row(let id) = address { removeFromHistory([id], localChange: .update) }
+            }
+            await removeDeletedAttachments(deletion, lanItem: loaded)
+            panelEdits.history.discard { $0.selection.contains { target.matches($0.id, $0.uniqueId) } }
+        }.value
+        return committed
     }
 
     func removeDeletedAttachments(_ deletion: DeckSQLManager.DeletionResult, lanItem: ClipboardItem? = nil) async {
@@ -275,6 +296,7 @@ extension DeckDataStore {
                 return
             }
             item.id = itemId
+            item.storageBinding = sqlManager.currentItemStorageBinding()
 
             let isImage = switch item.itemType {
             case .image: true
@@ -370,81 +392,15 @@ extension DeckDataStore {
         updateRecentItemsCache(with: cacheTarget)
     }
 
-    func removeFromLoadedItems(id: Int64) {
-        items.removeAll { $0.id == id }
-        searchResultsCache.removeAll { $0.id == id }
-        searchResultOrder.removeAll { $0 == id }
-        searchTitleOverrides[id] = nil
-        searchTextOverrides[id] = nil
-    }
-
     func deleteItem(_ item: ClipboardItem) {
         guard let id = item.id else {
             log.warn("deleteItem: item.id is nil, cannot delete")
             return
         }
 
-        let lanItem = item.pasteboardType == .fileURL ? item : nil
         log.info("deleteItem: deleting item with id=\(id)")
         Task {
-            guard let deleted = await sqlManager.delete(id: id) else { return }
-
-            applyHistoryCount(await readHistoryCount())
-            removeFromLoadedItems(id: id)
-            await log.info("deleteItem: item removed from memory, remaining count=\(items.count)")
-
-            await removeDeletedAttachments(deleted, lanItem: lanItem)
-        }
-    }
-
-    /// Deletes several items and takes them out of the list in one step.
-    func deleteItems(_ deleted: [ClipboardItem]) {
-        Task {
-            let candidates = deleted.compactMap { item -> (id: Int64, lanItem: ClipboardItem?)? in
-                guard let id = item.id else { return nil }
-                return (id, item.pasteboardType == .fileURL ? item : nil)
-            }
-            guard !candidates.isEmpty else { return }
-
-            var attachments: [DeckSQLManager.DeletionResult] = []
-            var deletedIds: [Int64] = []
-            deletedIds.reserveCapacity(candidates.count)
-            var lanItems: [ClipboardItem] = []
-
-            for chunk in candidates.chunked(into: 900) {
-                let chunkIds = chunk.map(\.id)
-                guard let result = await sqlManager.delete(filter: chunkIds.contains(Col.id)) else { continue }
-                deletedIds.append(contentsOf: chunkIds)
-                attachments.append(result)
-                for entry in chunk {
-                    if let lanItem = entry.lanItem {
-                        lanItems.append(lanItem)
-                    }
-                }
-            }
-            guard !deletedIds.isEmpty else { return }
-
-            applyHistoryCount(await readHistoryCount())
-            lastChangeType = .update
-            let removed = Set(deletedIds)
-            items.removeAll { $0.id.map(removed.contains) ?? false }
-            searchResultsCache.removeAll { $0.id.map(removed.contains) ?? false }
-            searchResultOrder.removeAll { removed.contains($0) }
-            for id in deletedIds {
-                searchTitleOverrides[id] = nil
-                searchTextOverrides[id] = nil
-            }
-            for result in attachments {
-                await removeDeletedAttachments(result)
-            }
-            for lanItem in lanItems {
-                let paths = lanItem.normalizedFilePaths
-                if !paths.isEmpty {
-                    await Task.detached(priority: .utility) {
-                        LANReceivedCleanup.removeArtifactsForDeletedClipboardItem(paths: paths)
-                    }.value
-                }
-            }
+            _ = await deleteOutsidePanel(.row(id), item: item)
         }
     }
 

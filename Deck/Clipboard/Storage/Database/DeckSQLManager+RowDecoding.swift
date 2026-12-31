@@ -298,16 +298,15 @@ extension DeckSQLManager: ClipboardItemStorageHost {
             && fields.previewLength <= 256 * 1024
         let hasDeferredReps = decoded.representations == nil && decoded.hasRepresentations
         let hasDeferredFull = !dataIsFull && blobPath == nil
-        if fields.previewLength > 0 || hasPlaintextPreviewGen || hasDeferredReps || hasDeferredFull {
-            item.attachStorageBinding(
-                currentItemStorageBinding(),
-                hasPreview: fields.previewLength > 0,
-                hasPlaintextPreviewGeneration: hasPlaintextPreviewGen,
-                hasDeferredRepresentations: hasDeferredReps,
-                hasDeferredFullData: hasDeferredFull,
-                isEncrypted: shouldDecrypt
-            )
-        }
+        // Even a fully loaded clip belongs to the history it came from. Row numbers can be reused after a switch.
+        item.attachStorageBinding(
+            currentItemStorageBinding(),
+            hasPreview: fields.previewLength > 0,
+            hasPlaintextPreviewGeneration: hasPlaintextPreviewGen,
+            hasDeferredRepresentations: hasDeferredReps,
+            hasDeferredFullData: hasDeferredFull,
+            isEncrypted: shouldDecrypt
+        )
 
         let textInput = loadFullData || decoded.preparedText ? nil : item.deferredTextInput()
         if decoded.textSample != nil || textInput != nil {

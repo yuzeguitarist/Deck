@@ -118,6 +118,7 @@ extension MemOptBenchmark {
             throw BenchError("panel did not publish the same first page after database reopen")
         }
         print("MEMOPT_DEFERRED rows=\(items.count) deferred=\(deferred) resident_text_bytes=\(residentBytes) full_text_bytes=\(fullBytes)")
+        try await checkHistoryUndo(manager, largeID: largeId, original: original)
     }
 
     /// Main-thread time spent turning the first list page into items for each panel

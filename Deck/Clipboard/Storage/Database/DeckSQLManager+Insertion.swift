@@ -496,7 +496,7 @@ extension DeckSQLManager {
                 let filenames = Set(items.lazy.filter {
                     ($0.itemType == .image || $0.isUnsupported) && $0.data.count > Const.largeBlobThreshold
                 }.compactMap {
-                    BlobStorage.shared.importBlobFilename(uniqueId: $0.uniqueId, encrypt: cipher.isEncrypting)
+                    BlobStorage.blobFilename(uniqueId: $0.uniqueId, encrypt: cipher.isEncrypting)
                 })
                 reservations = await BlobStorage.importNameReservations(for: filenames, in: lease.storageDirectory)
             } else {

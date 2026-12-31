@@ -46,9 +46,22 @@ extension HistoryListView {
                 .font(.headline)
                 .foregroundStyle(.secondary)
 
-            Text(LocalizedStringKey(subtitleKey))
-                .font(.subheadline)
-                .foregroundStyle(.tertiary)
+            if dataStore.canUndoPanelDeletion {
+                Button {
+                    vm.focusArea = .history
+                    _ = undoDeletion()
+                } label: {
+                    HStack(spacing: Const.space8) {
+                        Text("撤销删除")
+                        Text(verbatim: "⌘Z").foregroundStyle(.secondary)
+                    }
+                }
+                .controlSize(.small)
+            } else {
+                Text(LocalizedStringKey(subtitleKey))
+                    .font(.subheadline)
+                    .foregroundStyle(.tertiary)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

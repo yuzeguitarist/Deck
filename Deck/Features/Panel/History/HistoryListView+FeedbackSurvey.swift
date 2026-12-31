@@ -16,18 +16,14 @@ extension HistoryListView {
         }
         guard !isFeedbackSurveyCardBlurring else { return }
 
-        runHorizontalSlotRemovalAnimation(
-            setBlurred: { isFeedbackSurveyCardBlurring = $0 },
-            setFading: { isFeedbackSurveyCardFading = $0 },
-            setCollapsing: { isFeedbackSurveyCardCollapsing = $0 },
-            shouldContinue: { isFeedbackSurveyCardBlurring },
-            commit: { commitFeedbackSurveyHide() },
-            rollback: {
-                isFeedbackSurveyCardBlurring = false
-                isFeedbackSurveyCardFading = false
-                isFeedbackSurveyCardCollapsing = false
-            }
-        )
+        Task {
+            await animateHorizontalRemoval(
+                blur: { isFeedbackSurveyCardBlurring = true },
+                fade: { isFeedbackSurveyCardFading = true },
+                collapse: { isFeedbackSurveyCardCollapsing = true }
+            )
+            commitFeedbackSurveyHide()
+        }
     }
 
     func commitFeedbackSurveyHide() {

@@ -127,6 +127,7 @@ final class DeckDataStore {
     @ObservationIgnored
     var searchWriterMapNeedsTrim = false
     let sqlManager = DeckSQLManager.shared
+    @ObservationIgnored let panelEdits = PanelHistoryEdits()
     /// Follows the history to its new protection, while the old key still exists.
     @ObservationIgnored
     var encryptionChanged: (() async -> Void)?

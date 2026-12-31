@@ -10,7 +10,6 @@ struct HistoryListView: View {
     @State var selectedId: ClipboardItem.ID?
     @State var showPreviewId: ClipboardItem.ID?
     @State var isPreviewOpen: Bool = false  // Track if preview was manually opened
-    @State var itemToDelete: ClipboardItem?
     /// Context-aware reordered snapshot.
     ///
     /// IMPORTANT: Do not keep this as a mirror of `dataStore.items` when reordering is disabled.
@@ -250,7 +249,6 @@ struct HistoryListView: View {
                 workspaceObserver = nil
             }
             resetPreviewState()
-            itemToDelete = nil
             vm.focusedHistoryItemID = nil
             vm.isShowingDeleteConfirm = false
         }

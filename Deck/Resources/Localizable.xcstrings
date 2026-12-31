@@ -51939,6 +51939,53 @@
         }
       }
     },
+    "撤销删除" : {
+      "comment" : "Button in an empty history list to undo the last deletion",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Löschen widerrufen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Undo Deletion"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Annuler la suppression"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "削除を取り消す"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "삭제 실행 취소"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "撤销删除"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "還原刪除"
+          }
+        }
+      }
+    },
     "撰写提交信息" : {
       "comment" : "Deck CLI: example of a question for the AI about piped text",
       "localizations" : {
@@ -65588,6 +65635,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此模型支援的思考強度：%@"
+          }
+        }
+      }
+    },
+    "此次删除无法撤销，也会清除之前的撤销记录。" : {
+      "comment" : "History deletion cannot be undone",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Löschvorgang ist endgültig. Auch frühere Löschvorgänge können danach nicht mehr rückgängig gemacht werden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This deletion is permanent. You’ll also lose the option to undo earlier deletions."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette suppression est définitive. Vous ne pourrez plus annuler les suppressions précédentes."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この削除は取り消せません。以前の削除も取り消せなくなります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이번 삭제는 취소할 수 없으며 이전 삭제도 더 이상 취소할 수 없습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此次删除无法撤销，也会清除之前的撤销记录。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此次刪除無法還原，也會清除先前的還原記錄。"
           }
         }
       }

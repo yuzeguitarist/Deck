@@ -17,6 +17,35 @@ nonisolated struct HistoryWindow<Item> {
     let hasOlder: Bool
     let place: (Item) -> Place
 
+    /// The two neighbours left at the ends after removing a selection. An end that is still
+    /// here may grow back to its original extent. An end on a different page must stay put.
+    struct Edges {
+        let newest: Int64?
+        let oldest: Int64?
+    }
+
+    func edges(removing ids: Set<Int64>) -> Edges {
+        let kept = { (item: Item) in !ids.contains(place(item).id) }
+        return Edges(newest: items.first(where: kept).map(place)?.id, oldest: items.last(where: kept).map(place)?.id)
+    }
+
+    mutating func restore(_ saved: [Item], at edges: Edges?) {
+        let first = items.first.map(place)
+        let last = items.last.map(place)
+        let upperBound = hasNewer && edges?.newest != first?.id ? first : nil
+        let lowerBound = hasOlder && edges?.oldest != last?.id ? last : nil
+        let loaded = Set(items.map { place($0).id })
+        let visible = saved.filter { item in
+            let key = place(item)
+            if let upperBound, upperBound < key { return false }
+            if let lowerBound, key < lowerBound { return false }
+            return !loaded.contains(key.id)
+        }
+        guard !visible.isEmpty else { return }
+        items.append(contentsOf: visible)
+        items.sort { place($0) > place($1) }
+    }
+
     /// Puts a clip where its time belongs, and takes it from where it was. A place outside the
     /// window is left to loading, which finds the clip there. The window ends where it ended
     /// before, so a clip at an end stays when only what it says changes.

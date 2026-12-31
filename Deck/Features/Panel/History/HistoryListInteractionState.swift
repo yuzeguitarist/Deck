@@ -37,7 +37,7 @@ final class HistoryListInteractionState {
     var lastVimKeyCode: UInt16 = 0
     var lastVimKeyTime: Date = .distantPast
     var suppressNextSelectionScroll = false
-    var suppressNextItemsChangeSelection = false
+    var restoredSelection: (publication: UInt64, ids: [Int64])?
     var lastVisibleRange: ClosedRange<Int>?
 
     func resetRoutedScroll() {
