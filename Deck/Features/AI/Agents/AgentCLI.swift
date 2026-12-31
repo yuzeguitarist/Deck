@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Finding the command-line tools that carry the user's AI plans, running them with a clean
 // environment, and opening their sign-in in Terminal.

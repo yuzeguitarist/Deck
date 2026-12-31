@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // A turn of a Deck chat taken apart for a command-line agent: Deck's standing instructions, the
 // context of this turn, the conversation before it, the new message, and what the turn's text is

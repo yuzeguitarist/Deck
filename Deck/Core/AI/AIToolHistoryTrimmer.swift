@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 /// Makes room in the history of an answer that calls many tools, by taking out what the earliest of
 /// them returned. The model can call them again.

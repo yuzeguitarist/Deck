@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Model lists and sign-in identities as each provider reports them.
 // Nothing here runs a process or opens a connection: callers hand over what they read.

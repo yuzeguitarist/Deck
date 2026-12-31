@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Runs a chat's turn on an agent session: picks the session, sends the turn, carries the agent's
 // text and Deck's tool calls into the chat's stream, and says why a turn ended without an answer.

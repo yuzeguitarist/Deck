@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Runs the scripts the AI writes to work with several tools at once. Each runs in macOS's JavaScript
 // shell, in a process that ends with it, inside a sandbox without files and network. The script asks

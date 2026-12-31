@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Chat on the user's Claude, Cursor or Google AI plan, through that plan's own command-line agent.
 // Each chat keeps a session with its agent, and Deck's tools reach the agent as an MCP server. A

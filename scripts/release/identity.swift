@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Prints a certificate of the keychain with its private key and the certificates that issued it, as a
 // password-protected PKCS #12 file in Base64. macOS asks before it hands out the key.

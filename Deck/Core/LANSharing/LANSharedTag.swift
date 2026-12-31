@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 /// v3 shares a display name and palette index. The role, when present, identifies
 /// the built-in tag independently of the sender's language and the person's tags.

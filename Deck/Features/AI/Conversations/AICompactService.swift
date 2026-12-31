@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Keeps long chats within a model's context. What tools returned a while ago goes first; when that is
 // not enough, the earlier part of the chat is summarized and only the newest turns stay as they were.

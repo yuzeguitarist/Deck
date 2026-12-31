@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Newline-delimited JSON, the framing both agent protocols use: a byte stream split into lines,
 // and JSON objects written and read as single lines.

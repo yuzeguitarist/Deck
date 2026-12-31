@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 /// A block of a Markdown text. Lists and quotes are not containers: each of their blocks says how
 /// deep it is in them, which is what drawing them needs.

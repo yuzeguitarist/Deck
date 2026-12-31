@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // FrodoKEM-1344-AES from the library of its authors, as one file. The matrix comes from AES of
 // CommonCrypto, which uses the instructions of the processor.

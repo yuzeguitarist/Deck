@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 #if DEBUG
 // A long session with the panel (DECK_MEMOPT_SCENARIO=panel DECK_MEMOPT_RUN=soak): opens it again and again over a

@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // The socket deckclip connects to. Only the deckclip inside this app, run by the same person, gets a
 // connection; each then proves that it knows Deck's token (DeckClipHandshake).

@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // The agent sessions behind Deck's chats. A chat keeps its agent running between turns and stops
 // it after a while without one; the next turn then continues the agent's saved session in a new

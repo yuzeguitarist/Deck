@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 #if DEBUG
 // What Deck costs while it waits in the menu bar (DECK_MEMOPT_SCENARIO=resident).

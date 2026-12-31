@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // One deckclip at Deck's socket. It proves itself, then sends requests; several can run at once, and
 // each is answered by any number of events and one result. What still runs when it hangs up is

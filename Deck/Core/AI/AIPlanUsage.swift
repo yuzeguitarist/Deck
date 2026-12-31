@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // How much of a plan's allowance is used, read from what each provider reports:
 // Claude Code's answer to a usage request, the ChatGPT usage endpoint, and the

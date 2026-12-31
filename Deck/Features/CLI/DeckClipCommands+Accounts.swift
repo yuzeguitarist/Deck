@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // The AI accounts and the chosen model, as settings has them. deckclip keeps none of this itself:
 // it shows what Deck says, changes it through AIAccountStore like settings does, and is told when it

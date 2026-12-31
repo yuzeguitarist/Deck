@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Runs a script the AI wrote, in a process of its own that can do nothing but compute. Tools are
 // asked for on standard output, one JSON object a line, and answered on standard input.

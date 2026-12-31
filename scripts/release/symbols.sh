@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+# Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 # Fetches the debug symbols of a release, for reading its crash reports.
 #

@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 /// Estimates how many tokens a model counts, without its tokenizer. Rather a little too many than too
 /// few: a chat shortened early still works, one sent too long does not.

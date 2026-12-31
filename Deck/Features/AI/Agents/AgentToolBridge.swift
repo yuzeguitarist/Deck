@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Deck's side of the MCP server that a command-line agent starts to reach Deck's tools. The bundled
 // deckclip runs that server and passes each call on over Deck's local socket; here the call is

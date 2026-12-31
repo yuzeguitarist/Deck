@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 #if DEBUG
 // Isolated 120Hz Paste Stack HUD motion benchmark (DECK_MEMOPT_SCENARIO=paste-queue-motion).

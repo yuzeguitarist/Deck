@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 /// A clock that never goes back and never gives a time twice, also when the clock of the
 /// device is wrong or is set back. What was seen from other devices counts as the past.

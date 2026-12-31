@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+# Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 """Sign and verify Deck release artifacts with Ed25519 (deck-update-v1).
 
 Canonical message signed by Ed25519:

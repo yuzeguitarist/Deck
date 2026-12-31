@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 /// Inline Markdown: a text cut into runs of one style each. Emphasis follows CommonMark's delimiter
 /// runs, except that `*` only looks at white space around it, so that `**“重点”**是` works in text

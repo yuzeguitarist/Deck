@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
 import SwiftUI
@@ -102,7 +102,7 @@ struct AboutSettingsView: View {
                 }
             }
 
-            Text(Bundle.main.object(forInfoDictionaryKey: "NSHumanReadableCopyright") as? String ?? "Copyright © 2024–2026 Yuze Pan.")
+            Text(Bundle.main.object(forInfoDictionaryKey: "NSHumanReadableCopyright") as? String ?? "Copyright © 2024–2027 Yuze Pan.")
                 .font(.system(size: 11))
                 .foregroundStyle(SettingsColors.textTertiary)
                 .frame(maxWidth: .infinity)

@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Claude Code holding one chat: started once with Deck's MCP server as its only tools, then given
 // each turn on its input, so a follow-up starts answering at once. A model change goes to the
