@@ -135,14 +135,21 @@ extension PanelCheck {
               standard.resolvingSymlinksInPath().path.hasPrefix(home.path + "/") else {
             throw Failure(description: "default folder is not isolated")
         }
+        let records = SQLite.Table("ClipboardHistory")
+        let captured = records.filter(Col.id == capturedID)
+        let reader = try Connection(manager.databasePaths(for: source).dbPath, readonly: true)
+        try reader.execute("BEGIN")
+        let prior = try reader.pluck(captured)?.get(Col.customTitle)
+        let title = UUID().uuidString
+        await manager.updateCustomTitle(id: capturedID, customTitle: title)
         for folder in [parent, standard] {
             let destination = folder.appendingPathComponent("Deck").path
             try settings.migrateDatabase(from: source, to: destination)
             let db = URL(fileURLWithPath: manager.databasePaths(for: destination).dbPath)
-            let records = SQLite.Table("ClipboardHistory")
             do {
                 let copy = try Connection(db.path)
                 expect(try copy.scalar(records.count) == 2, "the current history did not reach an empty destination")
+                expect(try copy.pluck(captured)?.get(Col.customTitle) == title, "migration skipped a committed WAL edit")
                 _ = manager.registerStaticVec(on: copy, role: "other history")
                 try copy.run(records.filter(Col.id == capturedID).delete())
             }
@@ -153,6 +160,8 @@ extension PanelCheck {
             let reopened = try Connection(db.path, readonly: true)
             expect(try reopened.scalar(records.count) == 1, "copying replaced the other history")
         }
+        expect(try reader.pluck(captured)?.get(Col.customTitle) == prior, "migration disturbed the active reader")
+        try reader.execute("COMMIT")
         let usage = await StorageSettingsView.calculateStorageSizeOffMain(path: settings.currentStoragePath)
         expect(await StorageSettingsView.calculateStorageSizeOffMain(path: source) == usage, "the other history changed the reported size")
 
@@ -170,7 +179,6 @@ extension PanelCheck {
         expect(manager.currentStorageGeneration != generation, "opening the default history did not reload")
         let other = try Connection(manager.databasePaths(for: standard.appendingPathComponent("Deck").path).dbPath)
         let current = try Connection(manager.databasePaths(for: source).dbPath)
-        let records = SQLite.Table("ClipboardHistory")
         expect(try other.scalar(records.count) == 1 && current.scalar(records.count) == 2, "opening modified one of the histories")
     }
 

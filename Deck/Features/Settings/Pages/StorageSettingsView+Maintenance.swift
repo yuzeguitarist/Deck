@@ -263,9 +263,6 @@ extension StorageSettingsView {
         if let conflict = (sidecars + backups + assets).first(where: fm.fileExists(atPath:)) {
             throw StorageMigrationError.migrationFailed(CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: conflict]))
         }
-        if fm.fileExists(atPath: original + "-wal"), !DeckSQLManager.checkpointWAL(at: original) {
-            throw StorageMigrationError.walCheckpointFailed
-        }
 
         var installed: [URL] = []
         do {
@@ -273,7 +270,7 @@ extension StorageSettingsView {
             try fm.createDirectory(at: stage, withIntermediateDirectories: false)
             defer { try? fm.removeItem(at: stage) }
             let database = URL(fileURLWithPath: manager.databasePaths(for: stage.path).dbPath)
-            try fm.copyItem(atPath: original, toPath: database.path)
+            try manager.writeStorageSnapshot(to: database, under: sourceLease)
             var copied: [URL] = []
             for name in folders {
                 let folder = source.appendingPathComponent(name)
@@ -290,6 +287,11 @@ extension StorageSettingsView {
             }
             guard DeckSQLManager.moveReceivedPaths(inDatabaseAt: database.path, from: oldPath, to: newPath) else {
                 throw CocoaError(.fileWriteUnknown)
+            }
+
+            // Only the staged database file moves. Include any WAL from rewriting its paths.
+            if fm.fileExists(atPath: database.path + "-wal"), !DeckSQLManager.checkpointWAL(at: database.path) {
+                throw StorageMigrationError.walCheckpointFailed
             }
 
             for entry in copied + [database] {
