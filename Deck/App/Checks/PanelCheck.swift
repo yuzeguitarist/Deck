@@ -46,6 +46,9 @@ enum PanelCheck {
         let run = environment["DECK_MEMOPT_RUN"]
         if run == "shortcuts" || run == "undo" || run == "history-motion" {
             MainWindowController.isStaged = true
+            guard let window = panel.window, !window.canBecomeKey, !window.canBecomeMain else {
+                throw Failure(description: "a staged history panel could take keyboard focus")
+            }
             panel.viewController.reduceMotionOverride = false
             if run == "shortcuts" {
                 try await rapidToggles()

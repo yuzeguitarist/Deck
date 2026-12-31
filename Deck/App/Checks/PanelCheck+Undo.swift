@@ -249,6 +249,7 @@ extension PanelCheck {
             defer { reply.invalidate() }
             try await press(KeyCode.delete, "\u{7F}")
             await store.panelEdits.tail?.value
+            expect(panel.window?.isKeyWindow == false, "closing the confirmation gave the staged panel keyboard focus")
         }
         try await open(.horizontal)
         viewModel.focusArea = .history
