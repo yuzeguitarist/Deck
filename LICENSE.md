@@ -2,7 +2,7 @@
 
 Version 2026-12-21.1. Applies to revisions containing this version under Section 14.
 
-Copyright © 2024–2026 Yuze Pan. All rights reserved, except as this license expressly provides.
+Copyright © 2024–2027 Yuze Pan. All rights reserved, except as this license expressly provides.
 
 This license has two parts. Part A contains the terms of Yuze Pan (the "Licensor"). Part B reproduces
 the PolyForm Strict License 1.0.0 without change. Together they are the Deck License. Compiled versions
