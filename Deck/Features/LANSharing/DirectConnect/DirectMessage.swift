@@ -61,7 +61,7 @@ nonisolated struct DirectHandshakeAccept: Codable, Sendable {
 
 // MARK: - Transfer Payloads (v3)
 
-nonisolated struct DirectTransferPayload: Codable, Sendable {
+nonisolated struct DirectTransferPayload: LANItemTagPayload {
     let type: String
     let itemType: String
     let data: Data
@@ -69,14 +69,15 @@ nonisolated struct DirectTransferPayload: Codable, Sendable {
     let contentLength: Int
     let timestamp: Int64
     let appName: String
-    let tagName: String?
-    let tagColor: String?
+    var tagName: String?
+    var tagColor: String?
+    var tagRole: LANSharedTag.Role?
     let protocolVersion: Int
     let minimumSupportedProtocolVersion: Int
     let appVersion: String
 }
 
-nonisolated struct DirectStreamStartPayload: Codable, Sendable {
+nonisolated struct DirectStreamStartPayload: LANItemTagPayload {
     let kind: String            // "stream_start"
     let transferId: String      // UUID string
     let role: String            // "data" | "archive"
@@ -86,8 +87,9 @@ nonisolated struct DirectStreamStartPayload: Codable, Sendable {
     let contentLength: Int
     let timestamp: Int64
     let appName: String
-    let tagName: String?
-    let tagColor: String?
+    var tagName: String?
+    var tagColor: String?
+    var tagRole: LANSharedTag.Role?
     let totalBytes: Int64
     let protocolVersion: Int
     let minimumSupportedProtocolVersion: Int

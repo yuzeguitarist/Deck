@@ -52,7 +52,7 @@ extension DeckDataStore {
             let count = await readHistoryCount()
             if isCurrent(), sqlManager.currentStorageGeneration == generation {
                 if let snapshot {
-                    panelEdits.history.record(.init(snapshot: snapshot, selection: selection, window: edges), bytes: snapshot.bytes)
+                    panelEdits.history.record(.init(snapshot: snapshot, selection: ids, window: edges), bytes: snapshot.bytes)
                 } else {
                     panelEdits.history.clear()
                 }
@@ -61,7 +61,6 @@ extension DeckDataStore {
             guard sqlManager.currentStorageGeneration == generation else { return }
             applyHistoryCount(count)
             removeFromHistory(removed, localChange: hasNewerDataBeforeCurrentWindow ? .loadPrevious : .update)
-            if preparedSnapshot != nil || isPreparingInitialPresentation { retryPreparedPresentation() }
         }
     }
 
@@ -92,7 +91,7 @@ extension DeckDataStore {
             }
             guard isCurrent(), isPanelActive else { return }
             let returned = Set(restored)
-            select(batch.selection.map(\.id).filter(returned.contains))
+            select(batch.selection.filter(returned.contains))
         }
         return true
     }

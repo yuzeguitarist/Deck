@@ -123,9 +123,9 @@ extension ClipboardItem {
             // BlobStorage.load() handles decryption automatically
             return BlobStorage.shared.load(path: blobPath)
         }
-        if itemType == .image, pasteboardType == .fileURL, let path = primaryFilePath {
+        if itemType == .image, pasteboardType == .fileURL {
+            guard let path = primaryFilePath else { return nil }
             let fileURL = URL(fileURLWithPath: path)
-            guard FileManager.default.fileExists(atPath: fileURL.path) else { return loadFullData() }
             if let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
                let fileSize = attrs[.size] as? NSNumber,
                fileSize.intValue > Self.maxImageDataSize {

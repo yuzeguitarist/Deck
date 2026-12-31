@@ -6,75 +6,90 @@ import Foundation
 import SQLite3
 
 extension DeckSQLManager {
-    /// - Parameter isUpkeep: Nobody asked for it, so the clip stays on the person's other devices.
-    func delete(
-        filter: SQLite.Expression<Bool>,
-        isUpkeep: Bool = false,
-        canBeginDeletion: (@Sendable () -> Bool)? = nil
-    ) async -> DeletionResult? {
-        let result = await delete(filter: filter, id: nil, isUpkeep: isUpkeep, canBeginDeletion: canBeginDeletion)
-        if let result {
-            await log.debug("Deleted \(result.count) items")
-        }
-        return result
+    /// The deletion decision uses the committed row, whether live or held by an undo gesture.
+    nonisolated struct DeletionState: Sendable {
+        let id: Int64
+        let uniqueId: String
+        let tagId: Int
+        let isTemporary: Bool
     }
 
-    private func delete(
-        filter: SQLite.Expression<Bool>,
-        id: Int64?,
-        isUpkeep: Bool,
-        canBeginDeletion: (@Sendable () -> Bool)?
+    nonisolated func deletionState(_ row: Row) throws -> DeletionState {
+        let id = try row.get(Col.id)
+        let stored = try row.get(Col.uniqueId)
+        return try DeletionState(
+            id: id, uniqueId: stored.isEmpty ? pendingUniqueIdBackfill[id] ?? stored : stored,
+            tagId: row.get(Col.tagId), isTemporary: row.get(Col.isTemporary)
+        )
+    }
+
+    /// - Parameter isUpkeep: Nobody asked for it, so the clip stays on the person's other devices.
+    func delete(
+        filter: @escaping @Sendable (DeckSQLManager) -> SQLite.Expression<Bool>,
+        eligible: (@Sendable (DeletionState) -> Bool)? = nil,
+        isUpkeep: Bool = false,
+        canBeginDeletion: (@Sendable () -> Bool)? = nil
     ) async -> DeletionResult? {
         let result = await withDBAsync { () throws -> DeletionResult? in
             guard canBeginDeletion?() != false, let db = self.db, let table = self.table else { return nil }
             do {
-                return try Self.deleteRows(
-                    table.filter(filter),
-                    using: db,
-                    isUpkeep: isUpkeep,
-                    canBeginDeletion: canBeginDeletion
-                )
+                let query = table.filter(filter(self))
+                return try self.deleteRows(query, using: db, isUpkeep: isUpkeep, canBeginDeletion: canBeginDeletion) {
+                    guard let eligible else { return nil }
+                    let rows = try db.prepareRowIterator(query.select(Col.id, Col.uniqueId, Col.tagId, Col.isTemporary))
+                    var count = 0
+                    while let row = try rows.failableNext() {
+                        guard try eligible(self.deletionState(row)) else { throw CancellationError() }
+                        count += 1
+                    }
+                    return count
+                }
             } catch is CancellationError {
                 return nil
             }
         } ?? nil
         if let result, result.count > 0 {
-            invalidateSearchCache(ids: id.map { [$0] })
+            invalidateSearchCache(ids: Array(result.ids))
+            await log.debug("Deleted \(result.count) items")
         }
         return result
     }
 
-    static nonisolated func deleteRows(
+    nonisolated func deleteRows(
         _ query: Table,
         using db: Connection,
         isUpkeep: Bool,
         canBeginDeletion: (@Sendable () -> Bool)? = nil,
-        beforeDeleting: (_ fileIDs: [String]) throws -> Int? = { _ in nil }
+        beforeDeleting: () throws -> Int? = { nil }
     ) throws -> DeletionResult {
-        let paths = query.select(Col.blobPath).filter(Col.blobPath != nil)
-            .order(Col.ts.desc, Col.id.desc)
-        var count = 0
+        let deletion = query.delete()
+        var ids = Set<Int64>()
         var blobPaths: [String] = []
-        var storageDirectory: URL?
         var files: [String] = []
 
-        // Keep the selected paths and the deletion on the same writer transaction.
-        try db.transaction(.immediate) {
-            blobPaths = try db.prepareRowIterator(paths).compactMap { try $0.get(Col.blobPath) }
-            if !blobPaths.isEmpty {
-                storageDirectory = databaseStorageDirectory(db)
+        // Only rows actually removed by this statement can leave the caches or release files.
+        func remove() throws {
+            let rows = try db.prepareRowIterator(
+                deletion.template + " RETURNING id, blob_path, CASE WHEN type = ? THEN unique_id END AS file_id",
+                bindings: deletion.bindings + [PasteboardType.fileURL.rawValue]
+            )
+            let fileID = SQLite.Expression<String?>("file_id")
+            while let row = try rows.failableNext() {
+                ids.insert(try row.get(Col.id))
+                if let path = try row.get(Col.blobPath) { blobPaths.append(path) }
+                if let file = try row.get(fileID), !file.isEmpty { files.append(file) }
             }
-            files = try fileClipIDs(query, using: db)
-            let expected = try beforeDeleting(files)
-            // Acquiring the writer transaction or reading the selected paths may have outlasted the request.
-            guard canBeginDeletion?() != false else { throw CancellationError() }
-            count = isUpkeep
-                ? try keepingToThisMac(db) { try db.run(query.delete()) }
-                : try db.run(query.delete())
-            if let expected, count != expected { throw CancellationError() }
         }
-        removeReceivedFiles(of: files, using: db)
-        return DeletionResult(count: count, blobPaths: blobPaths, storageDirectory: storageDirectory)
+        try db.transaction(.immediate) {
+            let expected = try beforeDeleting()
+            // Acquiring the writer transaction or snapshotting rows may have outlasted the request.
+            guard canBeginDeletion?() != false else { throw CancellationError() }
+            if isUpkeep { try Self.keepingToThisMac(db, remove) } else { try remove() }
+            if let expected, ids.count != expected { throw CancellationError() }
+        }
+        for id in ids { pendingUniqueIdBackfill[id] = nil }
+        Self.removeReceivedFiles(of: files, using: db)
+        return DeletionResult(ids: ids, blobPaths: blobPaths, storageDirectory: blobPaths.isEmpty ? nil : Self.databaseStorageDirectory(db))
     }
 
     static nonisolated func databaseStorageDirectory(_ db: Connection) -> URL? {
@@ -126,25 +141,24 @@ extension DeckSQLManager {
         isUpkeep: Bool = false,
         canBeginDeletion: (@Sendable () -> Bool)? = nil
     ) async -> DeletionResult? {
-        let result = await delete(filter: Col.id == id, id: id, isUpkeep: isUpkeep, canBeginDeletion: canBeginDeletion)
-        if let result, result.count > 0 {
-            await log.debug("Deleted item with id \(id): \(result.count) rows")
-        }
-        return result
+        await delete(filter: { _ in Col.id == id }, isUpkeep: isUpkeep, canBeginDeletion: canBeginDeletion)
     }
 
-    nonisolated func recordPasteTimestamp(id: Int64, uniqueId: String, timestamp: Int64) {
-        let generation = currentStorageGeneration
+    /// Resolve the identity assigned during decoding on the writer queue, where backfill commits it.
+    nonisolated func historyIdentity(_ uniqueId: String) -> SQLite.Expression<Bool> {
+        let persisted = Col.uniqueId != "" && Col.uniqueId == uniqueId
+        guard let pending = pendingUniqueIdBackfill.first(where: { $0.value == uniqueId }) else { return persisted }
+        return persisted || (Col.id == pending.key && Col.uniqueId == "")
+    }
+
+    nonisolated func recordPasteTimestamp(row: HistoryRowID, uniqueId: String, timestamp: Int64) {
         // Submit timestamps in the same order as the paste calls.
         dbQueue.async { [weak self] in
-            guard let self, self.currentStorageGeneration == generation else { return }
+            guard let self, self.currentStorageGeneration == row.storageGeneration else { return }
             self.withDB {
                 guard let db = self.db, let table = self.table else { return }
-                var identity = Col.uniqueId == uniqueId
-                if self.pendingUniqueIdBackfill[id] == uniqueId {
-                    identity = identity || Col.uniqueId == ""
-                }
-                let query = table.filter(Col.id == id && identity && Col.ts != timestamp)
+                let identity = self.historyIdentity(uniqueId)
+                let query = table.filter(Col.id == row.id && identity && Col.ts != timestamp)
                 _ = try db.run(query.update(Col.ts <- timestamp))
             }
         }
@@ -279,7 +293,8 @@ extension DeckSQLManager {
     /// Gives a row another text. Its place, title, tag, source and everything else stay as they are in the
     /// database. A row that already has the text takes over a tag and a title it lacks and stays in its place.
     /// Returns the row with the text, or nil if there is none.
-    func replaceText(id: Int64, with edited: ClipboardItem) async -> Int64? {
+    func replaceText(_ original: HistoryRowID, matching originalUniqueId: String, with edited: ClipboardItem) async -> Int64? {
+        let id = original.id
         guard let cipher = await SecurityService.prepareKey(), !encryptionMigrationInProgress,
               let data = cipher.seal(edited.data), let searchText = cipher.seal(edited.searchText) else { return nil }
         var preview: Data?
@@ -302,14 +317,15 @@ extension DeckSQLManager {
         let kept: Int64? = await withDBAsync { () throws -> Int64? in
             guard !self.encryptionMigrationInProgress, cipher.isCurrent,
                   let db = self.db, let table = self.table else { return nil }
-            let row = table.filter(Col.id == id)
+            let row = table.filter(Col.id == id && self.historyIdentity(originalUniqueId))
             let twin = table.filter(Col.uniqueId == uniqueId && Col.id != id)
             let state = [Col.id, Col.ts] as [Expressible] + [Col.tagId, Col.customTitle, Col.isTemporary] as [Expressible]
             var kept: Int64?
             var file: String?
             defer { if let file { Self.removeReceivedFiles(of: [file], using: db) } }
             try db.transaction(.immediate) {
-                guard let old = try db.pluck(row.select(state + [Col.uniqueId, Col.type] as [Expressible])) else { return }
+                guard self.currentStorageGeneration == original.storageGeneration,
+                      let old = try db.pluck(row.select(state + [Col.uniqueId, Col.type] as [Expressible])) else { return }
                 // A file clip that the edit turns into another clip leaves its folder among the received files.
                 if try old.get(Col.type) == PasteboardType.fileURL.rawValue, try old.get(Col.uniqueId) != uniqueId { file = try old.get(Col.uniqueId) }
                 guard let existing = try db.pluck(twin.select(state)) else {
@@ -329,7 +345,7 @@ extension DeckSQLManager {
             return kept
         } ?? nil
 
-        guard let kept else { return nil }
+        guard let kept, currentStorageGeneration == original.storageGeneration else { return nil }
         invalidateSearchCache(ids: [id, kept])
         if kept == id {
             scheduleSemanticEmbeddingUpdate(id: id, searchText: edited.searchText)
@@ -337,46 +353,52 @@ extension DeckSQLManager {
         return kept
     }
 
-    func updateItemTag(id: Int64, tagId: Int) async {
-        if let count: Int = await withDBAsync({
-            guard let db = self.db, let table = self.table else { return 0 }
+    @discardableResult
+    func updateItemTag(
+        id: Int64, tagId: Int, storageGeneration: UInt64 = DeckSQLManager.shared.currentStorageGeneration
+    ) async -> Bool {
+        await withDBAsync {
+            guard self.currentStorageGeneration == storageGeneration,
+                  let db = self.db, let table = self.table else { return false }
             var query = table.filter(Col.id == id)
             if tagId == DeckTag.importantTagId {
                 query = query.filter(Col.isTemporary == false)
             }
-            let update = query.update(Col.tagId <- tagId)
-            return try db.run(update)
-        }) {
-            await log.debug("Updated tag for \(count) items")
-        }
+            return try db.run(query.update(Col.tagId <- tagId)) > 0
+        } == true
     }
 
-    func clearTagFromItems(tagId: Int) async {
-        guard tagId != -1 else { return }
-        if let count: Int = await withDBAsync({
-            guard let db = self.db, let table = self.table else { return 0 }
-            let query = table.filter(Col.tagId == tagId)
-            return try db.run(query.update(Col.tagId <- -1))
-        }) {
-            await log.debug("Cleared tag \(tagId) from \(count) items")
-            if count > 0 {
-                invalidateSearchCache()
+    /// The tag deletion travels in its own document. Clearing references on this Mac is not
+    /// a new decision about each clip. Queue the cleanup before the local number can be reused.
+    nonisolated func clearTagFromItems(tagId: Int) {
+        let generation = currentStorageGeneration
+        dbQueue.async { [weak self] in
+            guard let self, self.currentStorageGeneration == generation else { return }
+            self.withDB {
+                guard let db = self.db, let table = self.table else { return }
+                try db.transaction(.immediate) {
+                    try Self.keepingToThisMac(db) {
+                        _ = try db.run(table.filter(Col.tagId == tagId).update(Col.tagId <- -1))
+                    }
+                }
+                self.invalidateSearchCache()
             }
         }
     }
 
-    func updateItemTemporary(id: Int64, isTemporary: Bool) async {
-        if let count: Int = await withDBAsync({
-            guard let db = self.db, let table = self.table else { return 0 }
+    @discardableResult
+    func updateItemTemporary(
+        id: Int64, isTemporary: Bool, storageGeneration: UInt64 = DeckSQLManager.shared.currentStorageGeneration
+    ) async -> Bool {
+        await withDBAsync {
+            guard self.currentStorageGeneration == storageGeneration,
+                  let db = self.db, let table = self.table else { return false }
             var query = table.filter(Col.id == id)
             if isTemporary {
                 query = query.filter(Col.tagId != DeckTag.importantTagId)
             }
-            let update = query.update(Col.isTemporary <- isTemporary)
-            return try db.run(update)
-        }) {
-            await log.debug("Updated temporary flag for \(count) items")
-        }
+            return try db.run(query.update(Col.isTemporary <- isTemporary)) > 0
+        } == true
     }
 
     func updateCustomTitle(id: Int64, customTitle: String?) async {

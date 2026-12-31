@@ -30,8 +30,8 @@ extension HistoryListView {
             !isTailWindow
         if shouldReorder {
             refreshDisplayItems(allowSelectionRepair: !selectsFirstItem)
-        } else if !orderedItems.isEmpty || contextSnapshot != nil {
-            orderedItems = []
+        } else if rankedHistory != nil || contextSnapshot != nil {
+            rankedHistory = nil
             contextSnapshot = nil
         }
         if selectsFirstItem && restored == nil {

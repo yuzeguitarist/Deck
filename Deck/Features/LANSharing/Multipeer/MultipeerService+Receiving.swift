@@ -136,13 +136,11 @@ extension MultipeerService: MCSessionDelegate {
         let contentLength: Int
         let timestamp: Int64
         let appName: String
-        let tagName: String?
-        let tagColor: String?
+        let tag: LANSharedTag?
     }
 
     private struct DecodedGroupPayload: Sendable {
-        let groupName: String
-        let groupColor: String
+        let tag: LANSharedTag
         let items: [DecodedItemPayload]
     }
 
@@ -275,8 +273,7 @@ extension MultipeerService: MCSessionDelegate {
                     contentLength: max(manifest.contentLength, fileListData.count),
                     timestamp: manifest.timestamp,
                     appName: manifest.appName,
-                    tagName: manifest.tagName,
-                    tagColor: manifest.tagColor
+                    tag: manifest.tag
                 )
                 archiveTransferDirForFailureCleanup = nil
                 return .success(payload)
@@ -328,8 +325,7 @@ extension MultipeerService: MCSessionDelegate {
                     contentLength: finalContentLength,
                     timestamp: manifest.timestamp,
                     appName: manifest.appName,
-                    tagName: manifest.tagName,
-                    tagColor: manifest.tagColor
+                    tag: manifest.tag
                 )
                 return .success(payload)
             }
@@ -372,12 +368,7 @@ extension MultipeerService: MCSessionDelegate {
                 receivedFromLAN: true
             )
 
-            if let tagName = payload.tagName,
-               !tagName.isEmpty,
-               let tagColor = payload.tagColor,
-               !tagColor.isEmpty {
-                item.tagId = ensureTagExistsAndReturnId(name: tagName, colorHex: tagColor)
-            }
+            if let tag = payload.tag { item.tagId = DeckViewModel.shared.tagForReceivedItem(tag).id }
 
             onDataReceived?(item, peerDevice)
 
@@ -406,8 +397,8 @@ extension MultipeerService: MCSessionDelegate {
             }
 
             guard !receivedItems.isEmpty else { return }
-            onGroupReceived?(group.groupName, group.groupColor, receivedItems, peerDevice)
-            log.info("Received group '\(group.groupName)' with \(receivedItems.count) items from \(peerDevice.displayName)")
+            onGroupReceived?(group.tag, receivedItems, peerDevice)
+            log.info("Received group '\(group.tag.name)' with \(receivedItems.count) items from \(peerDevice.displayName)")
 
         case .ignored:
             break
@@ -510,8 +501,7 @@ extension MultipeerService: MCSessionDelegate {
             contentLength: payload.contentLength,
             timestamp: payload.timestamp,
             appName: appName,
-            tagName: payload.tagName,
-            tagColor: payload.tagColor
+            tag: payload.tag
         )
     }
 
@@ -526,12 +516,11 @@ extension MultipeerService: MCSessionDelegate {
                 contentLength: item.contentLength,
                 timestamp: item.timestamp,
                 appName: item.appName,
-                tagName: nil,
-                tagColor: nil
+                tag: nil
             )
         }
         guard !items.isEmpty else { return .ignored }
-        return .group(DecodedGroupPayload(groupName: group.groupName, groupColor: group.groupColor, items: items))
+        return .group(DecodedGroupPayload(tag: group.tag, items: items))
     }
 
     @MainActor
@@ -589,8 +578,7 @@ extension MultipeerService: MCSessionDelegate {
             timestamp: payload.timestamp,
             appName: payload.appName.isEmpty ? "Deck Share" : payload.appName,
             isEncrypted: payload.isEncrypted,
-            tagName: (payload.tagName?.isEmpty == true) ? nil : payload.tagName,
-            tagColor: (payload.tagColor?.isEmpty == true) ? nil : payload.tagColor,
+            tag: payload.tag,
             receivedAt: Date()
         )
         incomingResourceManifests[key] = manifest
@@ -679,12 +667,7 @@ extension MultipeerService: MCSessionDelegate {
                         receivedFromLAN: true
                     )
 
-                    if let tagName = payload.tagName,
-                       !tagName.isEmpty,
-                       let tagColor = payload.tagColor,
-                       !tagColor.isEmpty {
-                        item.tagId = service.ensureTagExistsAndReturnId(name: tagName, colorHex: tagColor)
-                    }
+                    if let tag = payload.tag { item.tagId = DeckViewModel.shared.tagForReceivedItem(tag).id }
 
                     service.onDataReceived?(item, peerDeviceBox.value)
 

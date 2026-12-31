@@ -21,17 +21,20 @@ extension DeckDataStore {
             new.updateTag(live.tagId)
             new.updateTimestamp(to: live.timestamp)
         }
-        replaceSources(saved)
+        replaceSnapshots(saved)
     }
 
-    private func replaceSources(_ saved: [ClipboardItem]) {
+    /// Sources and original data are immutable on an item. Every loaded copy needs the new snapshot.
+    private func replaceSnapshots(_ saved: [ClipboardItem], originals: Set<Int64> = []) {
         guard !saved.isEmpty else { return }
         let fresh = Dictionary(saved.map { ($0.uniqueId, $0) }) { first, _ in first }
         func refresh(_ list: inout [ClipboardItem]) {
             for index in list.indices {
                 let item = list[index]
-                if let new = fresh[item.uniqueId], new.id == item.id, new.appName != item.appName || new.appPath != item.appPath,
-                   SyncSource(name: item.appName, path: item.appPath).canReplace {
+                guard let id = item.id, let new = fresh[item.uniqueId], new.id == id else { continue }
+                let sourceChanged = (new.appName != item.appName || new.appPath != item.appPath)
+                    && SyncSource(name: item.appName, path: item.appPath).canReplace
+                if originals.contains(id) || sourceChanged {
                     list[index] = new
                 }
             }
@@ -53,8 +56,17 @@ extension DeckDataStore {
         // A page that is loading now was read before the change.
         for _ in 0..<50 where isLoading { try? await Task.sleep(for: .milliseconds(20)) }
 
-        removeFromHistory(Set(result.deleted))
-        if sourcesChanged { replaceSources(saved) }
+        if result.deleted.isEmpty {
+            if isPanelPresenting || isPreparingInitialPresentation || preparedSnapshot != nil {
+                retryPreparedPresentation()
+            }
+        } else {
+            removeFromHistory(Set(result.deleted))
+        }
+        if sourcesChanged || !result.replaced.isEmpty { replaceSnapshots(saved, originals: result.replaced) }
+        for item in saved where item.id.map(result.replaced.contains) == true {
+            await SmartContentCache.shared.invalidate(id: item.uniqueId)
+        }
         let shown = update(with: saved)
         recentItemsCache = Array(merging(shown, into: recentItemsCache, hasNewer: false, hasOlder: totalCount > recentItemsCache.count)
             .prefix(Const.pageSize))
@@ -67,7 +79,6 @@ extension DeckDataStore {
                 items = merged
             }
         }
-        if isPanelPresenting || isPreparingInitialPresentation || preparedSnapshot != nil { retryPreparedPresentation() }
     }
 
     private func markSynced(listWasEmpty: Bool) {
@@ -79,6 +90,8 @@ extension DeckDataStore {
     }
 
     func removeFromHistory(_ ids: Set<Int64>, localChange: ChangeType? = nil) {
+        guard !ids.isEmpty else { return }
+        historyRemovalSerial &+= 1
         func isRemoved(_ item: ClipboardItem) -> Bool { item.id.map(ids.contains) ?? false }
         recentItemsCache.removeAll(where: isRemoved)
         presentationLiveInserts.removeAll(where: isRemoved)
@@ -87,6 +100,9 @@ extension DeckDataStore {
         for id in ids {
             searchTitleOverrides[id] = nil
             searchTextOverrides[id] = nil
+        }
+        if preparedSnapshot != nil || (preparedTask != nil && !preparedCommittedDuringPresentation) {
+            retryPreparedPresentation()
         }
         guard items.contains(where: isRemoved) else { return }
         if let localChange { lastChangeType = localChange }

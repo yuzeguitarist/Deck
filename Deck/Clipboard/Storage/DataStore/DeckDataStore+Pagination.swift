@@ -9,10 +9,8 @@ extension DeckDataStore {
         guard isPanelActive else { return }
 
         if isSearchCacheActive {
-            let currentOffset = items.count
-            let total = searchResultCount
-            guard currentOffset < total else {
-                expandSearchCacheIfNeeded(currentOffset: currentOffset)
+            guard items.count < searchResultCount else {
+                expandSearchCacheIfNeeded()
                 return
             }
 
@@ -20,58 +18,30 @@ extension DeckDataStore {
                 isLoading = true
                 defer { isLoading = false }
 
-                currentPage += 1
-
-                let nextItems = Array(searchResultsCache.dropFirst(currentOffset).prefix(Const.pageSize))
-                guard !nextItems.isEmpty else {
-                    hasMoreData = false
-                    return
-                }
-
-                items.append(contentsOf: nextItems)
-                hasMoreData = hasMoreSearchData
-                lastChangeType = .loadMore
+                appendCachedSearchPage()
                 return
             }
 
-            let end = min(currentOffset + Const.pageSize, searchResultOrder.count)
-            let ids = Array(searchResultOrder[currentOffset..<end])
-            let storageGeneration = sqlManager.currentStorageGeneration
-            let encryptedScope = sqlManager.encryptedSearchScope
-            isLoading = true
             paginationTask?.cancel()
-            paginationTask = Task { [weak self] in
-                guard let self else { return }
-                defer { if !Task.isCancelled { self.isLoading = false } }
-                let nextItems = await self.materializeSearchItems(ids)
-                guard !Task.isCancelled, self.isPanelActive,
-                      self.sqlManager.currentStorageGeneration == storageGeneration,
-                      self.sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return }
+            paginationTask = readSearchPage { store in
+                let ids = Array(store.searchResultOrder.dropFirst(store.items.count).prefix(Const.pageSize))
+                return (ids, await store.materializeSearchItems(ids))
+            } publish: { store, page in
+                let (ids, nextItems) = page
                 let loadedIDs = Set(nextItems.compactMap(\.id))
                 let missingIDs = Set(ids).subtracting(loadedIDs)
-                self.searchResultOrder.removeAll { missingIDs.contains($0) }
-                guard !nextItems.isEmpty else {
-                    self.hasMoreData = self.hasMoreSearchData
-                    return
-                }
-                self.currentPage += 1
-                self.items.append(contentsOf: nextItems)
-                self.searchResultsCache.append(contentsOf: nextItems)
-                self.hasMoreData = self.hasMoreSearchData
-                self.lastChangeType = .loadMore
+                store.searchResultOrder.removeAll { missingIDs.contains($0) }
+                store.searchResultsCache.append(contentsOf: nextItems)
+                store.appendCachedSearchPage()
             }
             return
         }
 
         guard hasMoreData else { return }
-        
-        let filter = isFiltered ? currentFilter : nil
-        
         paginationTask?.cancel()
         isLoading = true
         paginationTask = Task { [weak self] in
             guard let self else { return }
-            self.isLoading = true
             defer {
                 if !Task.isCancelled {
                     self.isLoading = false
@@ -80,52 +50,58 @@ extension DeckDataStore {
                     #endif
                 }
             }
-            
-            let nextPage = self.currentPage + 1
-            self.currentPage = nextPage
 
-            // Key optimization: keyset (cursor-based) pagination, avoiding the scan-and-discard cost of OFFSET on large tables
-            let cursor = self.paginationCursor
-
-            let rows: [Row]
-            if let filter = filter {
-                rows = await sqlManager.fetchListPage(
-                    filter: filter,
-                    limit: Const.pageSize,
-                    cursor: cursor
-                )
-            } else {
-                rows = await sqlManager.fetchListPage(
-                    limit: Const.pageSize,
-                    cursor: cursor
-                )
-            }
-
-            // Advance the cursor from the DB rows (not from in-memory filtered results, which could repeat or loop forever)
-            let nextCursor = sqlManager.cursor(from: rows.last)
-            var newItems = await self.mapRowsToItems(rows)
-
-            guard !Task.isCancelled else { return }
-            guard isPanelActive else { return }
-            guard !newItems.isEmpty else {
-                hasMoreData = false
+            while !Task.isCancelled && isPanelActive {
+                let cursor = nextListCursor
+                let captures = captureCountRequestSerial
+                guard let page = await listPage(scanning: .older, after: cursor) else { return }
+                // A live insert can replace the last visible row while this page is being read.
+                guard cursor == nextListCursor, captures == captureCountRequestSerial else { continue }
+                hasMoreData = page.hasMore
+                guard !page.items.isEmpty else { return }
+                currentPage += 1
+                paginationCursor = sqlManager.cursor(from: page.items.last)
+                items.append(contentsOf: page.items)
+                if items.count > Const.pageSize * 2 {
+                    let keepStart = items.count - Const.pageSize * 2
+                    evictOffWindowPayloads(keeping: keepStart..<items.count, padding: 0)
+                }
+                lastChangeType = .loadMore
                 return
             }
-
-            paginationCursor = nextCursor
-            let fetchedCount = rows.count
-            if !currentRuleFilters.isEmpty {
-                newItems = currentRuleFilters.apply(to: newItems)
-            }
-
-            items.append(contentsOf: newItems)
-            if items.count > Const.pageSize * 2 {
-                let keepStart = max(0, items.count - Const.pageSize * 2)
-                evictOffWindowPayloads(keeping: keepStart..<items.count, padding: 0)
-            }
-            hasMoreData = fetchedCount == Const.pageSize
-            lastChangeType = .loadMore
         }
+    }
+
+    private var nextListCursor: DeckSQLManager.RowCursor? {
+        isFiltered ? paginationCursor : sqlManager.cursor(from: items.last)
+    }
+
+    /// Keep the database order across page boundaries. One further match proves the next page exists,
+    /// even when the rules reject entire batches of rows.
+    private func listPage(
+        scanning direction: DeckSQLManager.PageDirection, after cursor: DeckSQLManager.RowCursor? = nil
+    ) async -> (items: [ClipboardItem], hasMore: Bool)? {
+        let serial = searchSerial
+        let generation = sqlManager.currentStorageGeneration
+        let scope = sqlManager.encryptedSearchScope
+        let filter = isFiltered ? currentFilter : nil
+        let rules = currentRuleFilters
+        let limit = Const.pageSize + 1
+        var position = cursor
+        var matches: [ClipboardItem] = []
+        while matches.count < limit {
+            let rows = await sqlManager.fetchListPage(filter: filter, limit: limit, cursor: position, direction: direction)
+            guard !Task.isCancelled, isPanelActive, searchSerial == serial else { return nil }
+            let candidates = await mapRowsToItems(rows)
+            await prepareLanguageRuleCacheIfNeeded(rules, for: candidates)
+            guard !Task.isCancelled, isPanelActive, searchSerial == serial,
+                  sqlManager.currentStorageGeneration == generation,
+                  sqlManager.isEncryptedSearchScopeCurrent(scope) else { return nil }
+            matches += rules.isEmpty ? candidates : candidates.filter { rules.matches($0) }
+            guard rows.count == limit, let next = sqlManager.cursor(from: rows.last) else { break }
+            position = next
+        }
+        return (Array(matches.prefix(Const.pageSize)), matches.count > Const.pageSize)
     }
 
     /// `Ctrl+E` replaces the list window with the oldest page; when the user scrolls back, newer records
@@ -198,45 +174,38 @@ extension DeckDataStore {
         isLoading = true
         defer { if searchSerial == pageSearchSerial { isLoading = false } }
 
-        let filter = isFiltered ? currentFilter : nil
-        let needsRulePass = !currentRuleFilters.isEmpty
-        let scanLimit = needsRulePass ? min(Const.pageSize * 40, 2000) : Const.pageSize
-        let rows = await sqlManager.fetchListNewerPage(filter: filter, limit: scanLimit, cursor: cursor)
-        guard !Task.isCancelled, isPanelActive else { return false }
-
-        var newItems = await mapRowsToItems(rows)
-        if needsRulePass {
-            await prepareLanguageRuleCacheIfNeeded(currentRuleFilters, for: newItems)
-            newItems = currentRuleFilters.apply(to: newItems)
-        }
-
-        guard !Task.isCancelled, isPanelActive, searchSerial == pageSearchSerial,
-              items.first?.uniqueId == firstItem.uniqueId else { return false }
-        guard !newItems.isEmpty else {
-            hasNewerDataBeforeCurrentWindow = false
-            return false
-        }
-
-        let adjacentSlice: [ClipboardItem]
-        if newItems.count > Const.pageSize {
-            adjacentSlice = Array(newItems.prefix(Const.pageSize))
-        } else {
-            adjacentSlice = newItems
-        }
-
-        items.insert(contentsOf: adjacentSlice.reversed(), at: 0)
-        hasNewerDataBeforeCurrentWindow = newItems.count > adjacentSlice.count || (!isFiltered
-            ? (totalCount > 0 ? totalCount > items.count : rows.count == scanLimit)
-            : (rows.count == scanLimit))
+        guard let page = await listPage(scanning: .newer, after: cursor),
+              sqlManager.cursor(from: items.first) == cursor else { return false }
+        hasNewerDataBeforeCurrentWindow = page.hasMore
+        guard !page.items.isEmpty else { return false }
+        items.insert(contentsOf: page.items.reversed(), at: 0)
         lastChangeType = .loadPrevious
         return true
     }
 
-    /// Jumps to the true last item: issues a single database/search fetch and replaces the current `items` with the last page, without loading intermediate pages.
-    /// - Keyword search: fetches candidates once up to a cap, then keeps only the last `pageSize` results (cap aligned with `expandSearchCacheIfNeeded` and bounded, so a huge database is not scanned blindly).
-    /// - Plain browsing: takes the oldest slice with `ORDER BY ts ASC`; with rules it fetches somewhat more rows in one pass, filters, and takes the oldest matching page, still capped.
-    ///
-    /// - Note: Does not use the `isLoading` mutex, so it cannot deadlock with `loadNextPage` or other load paths and leave Ctrl+E usable only once.
+    /// A rule-only search is chronological. After a jump the database cursor owns its continuation,
+    /// since the original candidate cache need not include this end of the list.
+    private func jumpToListEnd(scanning direction: DeckSQLManager.PageDirection) async -> Bool {
+        guard let page = await listPage(scanning: direction) else { return false }
+        resetSearchCache()
+        switch direction {
+        case .newer:
+            items = Array(page.items.reversed())
+            hasMoreData = false
+            hasNewerDataBeforeCurrentWindow = page.hasMore
+            lastChangeType = .listTail
+        case .older:
+            items = page.items
+            hasMoreData = page.hasMore
+            hasNewerDataBeforeCurrentWindow = false
+            lastChangeType = .listHead
+            if !isFiltered && currentRuleFilters.isEmpty { cacheRecentItems(items) }
+        }
+        paginationCursor = sqlManager.cursor(from: items.last)
+        currentPage = 0
+        return true
+    }
+
     @discardableResult
     func jumpToTrueListTail() async -> Bool {
         guard isPanelActive else { return false }
@@ -308,38 +277,7 @@ extension DeckDataStore {
             return true
         }
 
-        let filter = isFiltered ? currentFilter : nil
-        let needsRulePass = !currentRuleFilters.isEmpty
-        let overscan = needsRulePass ? min(Const.pageSize * 40, 2000) : page
-
-        let rows = await sqlManager.fetchListTailPage(filter: filter, limit: overscan)
-        guard !Task.isCancelled, isPanelActive else { return false }
-
-        var newItems = await mapRowsToItems(rows)
-        if needsRulePass {
-            await prepareLanguageRuleCacheIfNeeded(currentRuleFilters, for: newItems)
-            newItems = currentRuleFilters.apply(to: newItems)
-        }
-        guard !Task.isCancelled, isPanelActive, searchSerial == generation else { return false }
-
-        // The query returns the oldest rows first, even when rules require overscan.
-        let slice = newItems.prefix(page)
-        let display = Array(slice.reversed())
-        items = display
-        if isSearchCacheActive {
-            searchResultOrder = []
-            searchCacheCanExpand = false
-            searchResultsCache = display
-        }
-        paginationCursor = slice.last.flatMap { sqlManager.cursor(from: $0) }
-        hasMoreData = false
-        hasNewerDataBeforeCurrentWindow = newItems.count > slice.count || (!isFiltered
-            ? (totalCount > 0 ? totalCount > display.count : rows.count == overscan)
-            : (rows.count == overscan))
-        currentPage = 0
-        // The last page holds the oldest records and must not go into the "recent items" cache, or the next panel open would treat old records as the newest page (#196).
-        lastChangeType = .listTail
-        return true
+        return await jumpToListEnd(scanning: .newer)
     }
 
     /// Jumps to the true newest page: mirrors `jumpToTrueListTail`; fetches the head page with `ts DESC` in one query and replaces `items`, restoring the newer history and left-scroll room lost after Ctrl+E.
@@ -415,53 +353,6 @@ extension DeckDataStore {
             return true
         }
 
-        let filter = isFiltered ? currentFilter : nil
-        let needsRulePass = !currentRuleFilters.isEmpty
-        let overscan = needsRulePass ? min(Const.pageSize * 40, 2000) : page
-
-        let fetchedCount: Int
-        var newItems: [ClipboardItem]
-        let rows = await sqlManager.fetchListPage(filter: filter, limit: overscan, cursor: nil)
-        guard !Task.isCancelled, isPanelActive else { return false }
-        fetchedCount = rows.count
-        newItems = await mapRowsToItems(rows)
-        if needsRulePass {
-            await prepareLanguageRuleCacheIfNeeded(currentRuleFilters, for: newItems)
-            newItems = currentRuleFilters.apply(to: newItems)
-        }
-        guard !Task.isCancelled, isPanelActive, searchSerial == generation else { return false }
-
-        let slice: [ClipboardItem]
-        if newItems.count > page {
-            slice = Array(newItems.prefix(page))
-        } else {
-            slice = newItems
-        }
-
-        items = slice
-
-        if isSearchCacheActive {
-            searchResultOrder = []
-            searchCacheCanExpand = false
-            searchResultsCache = newItems
-            hasMoreData = newItems.count > slice.count
-            paginationCursor = nil
-        } else {
-            paginationCursor = slice.last.flatMap { sqlManager.cursor(from: $0) }
-            if slice.count < page {
-                hasMoreData = false
-            } else {
-                hasMoreData = (newItems.count > slice.count) || (fetchedCount == overscan)
-            }
-        }
-
-        currentPage = 0
-        // Only the head of the unfiltered default list represents "recent items" (#196).
-        if !isFiltered, !isSearchCacheActive, currentRuleFilters.isEmpty {
-            cacheRecentItems(slice)
-        }
-        hasNewerDataBeforeCurrentWindow = false
-        lastChangeType = .listHead
-        return true
+        return await jumpToListEnd(scanning: .older)
     }
 }

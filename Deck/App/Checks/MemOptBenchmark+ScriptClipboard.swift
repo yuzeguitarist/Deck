@@ -28,6 +28,8 @@ extension MemOptBenchmark {
         function transform(input) {
             const text = input.toUpperCase();
             if (input.endsWith("history")) return text;
+            if (input.endsWith("pending")) return Promise.resolve(text);
+            if (input.endsWith("object")) return { text };
             Deck.writeClipboard("first");
             if (input.endsWith("fail")) throw new Error("failed after write");
             if (input.endsWith("promise")) return Promise.resolve(text);
@@ -100,6 +102,32 @@ extension MemOptBenchmark {
         try await checkScriptCopySources(service: service, waitForHistory: waitForHistory)
         try await copy("rule history")
         try await copy("rule split", expecting: "first")
+        let sequence = SmartRule(
+            name: "Compose transformations", conditions: [.contentContains("pipeline")],
+            actions: [
+                .transform(TransformType.trim.stableCode),
+                .transform(RuleAction.scriptPluginTransformValue(pluginId: id)),
+                .transform(TransformType.lowercase.stableCode)
+            ]
+        )
+        SmartRuleService.shared.addRule(sequence)
+        defer { SmartRuleService.shared.deleteRule(id: sequence.id) }
+        let original = "  pipeline Café  "
+        let queue = PasteQueueService.shared
+        queue.isQueueMode = true
+        queue.isCollectingCopies = true
+        let item = ClipboardItem.makeFromCLI(text: original, tagId: -1)
+        queue.handlePasteStackCapture(PasteStackCaptureEvent(item: item, isEphemeral: true, changeCount: board.changeCount))
+        let captured = queue.entries.first?.payload.searchText
+        queue.closeQueue(style: .immediate)
+        var failures: [String] = []
+        if captured != "pipeline café" || item.searchText != original {
+            failures.append("Paste Stack lost a built-in transform or changed its input")
+        }
+        do {
+            try await copy(original, expecting: "PIPELINE CAFÉ", history: "pipeline café")
+        } catch { failures.append(String(describing: error)) }
+        guard failures.isEmpty else { throw BenchError(failures.joined(separator: ", ")) }
         DeckUserDefaults.enableLinkPreview = false
         DeckUserDefaults.cleanTrackingParams = true
         let link = "https://example.invalid/rule?keep=value"
@@ -107,6 +135,8 @@ extension MemOptBenchmark {
         try await copy("rule transient", marker: .transient)
         try await copy("rule fail", history: "rule fail")
         try await copy("rule promise", history: "rule promise")
+        try await copy("rule pending", history: "rule pending")
+        try await copy("rule object", history: "rule object")
         try await copy("rule first", expecting: "newer copy") {
             board.clearContents()
             board.setString("newer copy", forType: .string)

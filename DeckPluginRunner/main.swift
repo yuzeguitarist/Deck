@@ -596,9 +596,7 @@ private func run() {
         return
     }
 
-    // A write requires a completed string transform. Coercing a Promise to text is not completion.
-    guard let result, !result.isUndefined, !result.isNull, let output = result.toString(),
-          lastException == nil, clipboardText == nil || result.isString else {
+    guard let result, result.isString, let output = result.toString() else {
         writeLine(RunResponse(done: true, success: false, output: nil, error: "转换结果无效", logs: capturedLogs))
         return
     }

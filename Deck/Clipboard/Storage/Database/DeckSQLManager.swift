@@ -7,7 +7,7 @@
 //    `integrityCheckInterval`), automatic backup and restore from `.bak`, corruption recovery,
 //    `PRAGMA user_version` schema migrations (aligned with `currentSchemaVersion`).
 //  - CRUD: insert/update/delete, paged lists, single fetch. Payloads above `Const.largeBlobThreshold`
-//    (512KB) go to BlobStorage with `blob_path`. `unique_id` UPSERT falls back to delete+insert.
+//    (512KB) go to BlobStorage with `blob_path`. `unique_id` uses a partial unique index.
 //  - Search: FTS5 (optional trigram, minimum query length), structured filters, sqlite-vec semantic
 //    vectors (per-dimension tables, disabled in security mode), and in-memory fallbacks
 //    (`searchEncrypted`, `searchWithRegexInMemory`; keyset batches of 500 rows).
@@ -122,12 +122,7 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
     nonisolated let dbFileCheckThrottle: TimeInterval = 0.5
     var idleWALCheckpointTask: Task<Void, Never>?
 
-    /// Whether UPSERT(unique_id) + RETURNING is usable (depends on SQLite version and unique index readiness).
-    /// After the first failure it falls back to delete+insert so the error path is not hit every time.
-    // Access is confined to the SQLite serial target queue. This must remain
-    // nonisolated because hot-path inserts execute on `com.deck.sqlite.queue.*`,
-    // not on MainActor under Swift 6 default actor isolation.
-    nonisolated(unsafe) var supportsUniqueIdUpsert: Bool = true
+    // Owned by the SQLite writer. Finalized before closing or replacing its connection.
     nonisolated(unsafe) var upsertClipboardHistoryStatement: OpaquePointer?
     // Access confined to `dbReadQueue`. Finalized before `readerDb` is closed or replaced.
     nonisolated(unsafe) var readerReadPreviewDataStatement: OpaquePointer?

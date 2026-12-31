@@ -140,6 +140,10 @@ class PullRequestScopeTests(unittest.TestCase):
         self.assertEqual(scopes["chat-and-sync"], ["cloud-sync"])
         self.assertEqual(scopes["storage-and-settings"], ["history-strip", "panel"])
 
+    def test_storage_change_checks_the_folder_choice_and_settings_page(self):
+        _, scopes, _ = self.plan("Deck/Features/Settings/Pages/StorageSettingsView.swift")
+        self.assertEqual(scopes["storage-and-settings"], ["panel", "settings"])
+
     def test_card_consumers_include_cloud_source_icons_and_pasteboard_drag(self):
         for name in ("HorizontalHistoryCardView+Layout.swift", "ClipItemNativeDragHelper.swift"):
             jobs, scopes, _ = self.plan("Deck/Features/Panel/Cards/" + name)
@@ -169,7 +173,7 @@ class PullRequestScopeTests(unittest.TestCase):
             [Path(p).name for p in FILES if p.startswith(("DeckSync/Spec/PersonalSync-", "DeckSync/Spec/Vault-"))
              and p.endswith(".cfg")],
         )
-        for path in ("DeckSync/Spec/check", "DeckSync/Spec/Deleted.cfg", "scripts/ci/checks.py"):
+        for path in ("DeckSync/Spec/check", "DeckSync/Spec/Deleted.cfg", "verification/tla/resolve-tlc", "scripts/ci/checks.py"):
             self.assertNotIn("sync-models", self.plan("DeckSync/Spec/Vault-three.cfg", path)[1])
         with mock.patch.object(Path, "read_text", return_value="EXTENDS PersonalSync"):
             self.assertNotIn("sync-models", self.plan("DeckSync/Spec/PersonalSync.tla")[1])

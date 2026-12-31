@@ -9,20 +9,13 @@ import Foundation
 @MainActor
 enum DeckQuickPasteResolver {
 
-    /// Mirrors ``HistoryListView`` `displayItems` for the current list (no search query).
-    static func displayItemsForQuickPaste(dataStore: DeckDataStore) -> [ClipboardItem] {
-        displayItemsForQuickPaste(items: dataStore.items)
-    }
-
-    /// When the panel was never opened, `dataStore.items` is empty for the CLI; fall back to recent history (#185).
+    /// Only a visible panel owns the quick-paste list. Hidden cards can outlive their history snapshot.
     static func displayItemsForQuickPasteResolvingHistory(dataStore: DeckDataStore) async -> [ClipboardItem] {
-        let displayItems = displayItemsForQuickPaste(dataStore: dataStore)
-        guard displayItems.isEmpty, !PasteQueueService.shared.isQueueMode else { return displayItems }
-        let recent = await dataStore.fetchRecentItems(limit: Const.pageSize, types: [])
-        return displayItemsForQuickPaste(items: recent)
-    }
-
-    static func displayItemsForQuickPaste(items: [ClipboardItem]) -> [ClipboardItem] {
+        let items = if dataStore.isPanelVisibleOrPresenting {
+            dataStore.items
+        } else {
+            await dataStore.fetchRecentItems(limit: Const.pageSize, types: [])
+        }
         if PasteQueueService.shared.isQueueMode {
             return items
         }

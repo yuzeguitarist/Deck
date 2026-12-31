@@ -28,35 +28,21 @@ extension CursorAssistantService {
         return all
     }
 
-    /// - Parameter text: optional external text; uses inputBuffer when nil
-    /// - Returns: the match, or nil if none
-    func findMatchingResult(from text: String? = nil) -> TriggerMatchResult? {
-        let buffer = (text ?? inputBuffer).lowercased()
-        guard !buffer.isEmpty else { return nil }
+    func findMatchingResult(at focus: CursorAssistantFocus) -> CursorAssistantSession.Trigger? {
+        guard let field = focus.field, let caret = focus.selection, caret.length == 0, caret.location > 0 else { return nil }
+        let libraries = DeckUserDefaults.cursorAssistantTemplateBindings.compactMapValues(UUID.init(uuidString:))
+        let words = libraries.map { ($0.key, TriggerMatchResult.templateLibrary($0.value)) }
+            + getAllTriggerWords().map { ($0.key, TriggerMatchResult.types($0.value)) }
+        let length = min(caret.location, words.map { $0.0.utf16.count }.max() ?? 0)
+        let prefix = NSRange(location: caret.location - length, length: length)
+        guard length > 0, let text = editor.text(in: prefix, of: field), text.utf16.count == length else { return nil }
 
-        // 1. Template library bindings first (higher priority)
-        let templateBindings = DeckUserDefaults.cursorAssistantTemplateBindings
-        for (word, libraryIdString) in templateBindings {
-            if buffer.hasSuffix(word) {
-                if let libraryId = UUID(uuidString: libraryIdString) {
-                    matchedTriggerWordLength = word.count
-                    log.debug("CursorAssistant: Matched template binding '\(word)'")
-                    return .templateLibrary(libraryId)
-                }
-            }
+        for (word, result) in words where !word.isEmpty {
+            guard let match = text.range(of: word, options: [.backwards, .anchored, .caseInsensitive]) else { continue }
+            let suffix = String(text[match])
+            let range = NSRange(location: caret.location - suffix.utf16.count, length: suffix.utf16.count)
+            return CursorAssistantSession.Trigger(text: suffix, range: range, result: result)
         }
-
-        // 2. Type trigger words
-        let allTriggers = getAllTriggerWords()
-        for (word, types) in allTriggers {
-            if buffer.hasSuffix(word) {
-                matchedTriggerWordLength = word.count
-                log.debug("CursorAssistant: Matched trigger word '\(word)'")
-                return .types(types)
-            }
-        }
-
-        matchedTriggerWordLength = 0
         return nil
     }
 
@@ -89,30 +75,5 @@ extension CursorAssistantService {
             }
             return (word, library)
         }
-    }
-
-    // MARK: - Trigger Word Deletion
-
-    /// - Parameter length: number of characters to delete
-    func deleteTriggerWord(length: Int) {
-        guard length > 0, AXIsProcessTrusted() else { return }
-
-        let source = CGEventSource(stateID: .privateState)
-        source?.localEventsSuppressionInterval = 0.0
-
-        guard let source else { return }
-
-        // 0x33 is the virtual key code of Delete
-        for _ in 0..<length {
-            guard let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 0x33, keyDown: true),
-                  let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 0x33, keyDown: false) else {
-                continue
-            }
-
-            keyDown.post(tap: .cghidEventTap)
-            keyUp.post(tap: .cghidEventTap)
-        }
-
-        log.debug("CursorAssistant: Deleted \(length) characters (trigger word)")
     }
 }

@@ -109,15 +109,40 @@ nonisolated enum CaretLocator {
 
     // MARK: - Elements
 
-    /// The last characters the person typed, in the app in front.
-    static func textBeforeCaret(length: Int) -> String? {
-        guard AXIsProcessTrusted(), let application = NSWorkspace.shared.frontmostApplication else { return nil }
-        let app = AXUIElementCreateApplication(application.processIdentifier)
-        AXUIElementSetMessagingTimeout(app, timeout)
-        guard let element = element(app, kAXFocusedUIElementAttribute), let selection = selection(of: element) else { return nil }
-        let start = max(0, selection.location - length)
-        guard start < selection.location else { return nil }
-        return string(of: CFRange(location: start, length: selection.location - start), in: element)
+    @MainActor
+    struct Editor: CursorAssistantEditor {
+        var focus: CursorAssistantFocus? {
+            guard let application = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
+            let app = AXUIElementCreateApplication(application)
+            AXUIElementSetMessagingTimeout(app, timeout)
+            let field = AXIsProcessTrusted() ? element(app, kAXFocusedUIElementAttribute) : nil
+            if let field { AXUIElementSetMessagingTimeout(field, timeout) }
+            let range = field.flatMap(selection).map { NSRange(location: $0.location, length: $0.length) }
+            return CursorAssistantFocus(application: application, field: field, selection: range)
+        }
+
+        func position(in application: pid_t) async -> CGRect {
+            if AXIsProcessTrusted(), let place = await locate(in: application),
+               NSScreen.screens.contains(where: { $0.frame.insetBy(dx: -2, dy: -2).contains(place.rect.origin) }) {
+                return place.rect
+            }
+            return CGRect(origin: NSEvent.mouseLocation, size: .zero)
+        }
+
+        func text(in range: NSRange, of field: AXUIElement) -> String? {
+            string(of: CFRange(location: range.location, length: range.length), in: field)
+        }
+
+        func select(_ range: NSRange, in field: AXUIElement) -> Bool {
+            var writable = DarwinBoolean(false)
+            guard AXUIElementIsAttributeSettable(field, kAXSelectedTextAttribute as CFString, &writable) == .success,
+                  writable.boolValue, let value = axValue(CFRange(location: range.location, length: range.length)) else { return false }
+            return AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, value) == .success
+        }
+
+        func clearSelection(in field: AXUIElement) -> Bool {
+            AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, "" as CFString) == .success
+        }
     }
 
     private static func frame(of element: AXUIElement) -> CGRect? {

@@ -2,7 +2,7 @@
 
 import Foundation
 
-enum IDEKind: String, Codable, Sendable {
+nonisolated enum IDEKind: String, Codable, Sendable {
     case vscode
     case xcode
     case jetbrains
@@ -90,11 +90,11 @@ enum IDEKind: String, Codable, Sendable {
     }
 }
 
-struct IDEOpenHint: Codable, Equatable, Sendable {
+nonisolated struct IDEOpenHint: Codable, Equatable, Sendable {
     var jetbrainsPort: Int?
 }
 
-struct SourceAnchor: Codable, Equatable, Sendable {
+nonisolated struct SourceAnchor: Codable, Equatable, Sendable {
     var ide: IDEKind
     var filePath: String
     var line: Int?

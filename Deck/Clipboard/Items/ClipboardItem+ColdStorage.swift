@@ -15,6 +15,12 @@ protocol ClipboardItemStorageHost: AnyObject, Sendable {
     ) async -> Data?
 }
 
+/// Row numbers belong to one open history. A restore or a storage change can reuse them.
+nonisolated struct HistoryRowID: Hashable, Sendable {
+    let id: Int64
+    let storageGeneration: UInt64
+}
+
 final class ClipboardStorageBinding: @unchecked Sendable {
     weak var host: (any ClipboardItemStorageHost)?
     let dbPath: String?
@@ -35,6 +41,11 @@ final class ClipboardStorageBinding: @unchecked Sendable {
 }
 
 extension ClipboardItem {
+    var historyRowID: HistoryRowID? {
+        guard let id, id > 0, let storageBinding else { return nil }
+        return HistoryRowID(id: id, storageGeneration: storageBinding.storageGeneration)
+    }
+
     /// Main-actor-confined flags packed into 1 byte (8 non-overlapping bits).
     nonisolated struct MainFlags: OptionSet, Sendable {
         let rawValue: UInt8

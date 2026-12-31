@@ -558,6 +558,17 @@ extension DeckSQLManager {
         }
     }
 
+    /// Snapshot the live writer, including committed WAL pages still in use by readers.
+    nonisolated func writeStorageSnapshot(to destination: URL, under lease: BlobStorage.LifecycleLease) throws {
+        try syncOnDBQueue {
+            guard let db, Self.database(db, matches: lease), !encryptionMigrationInProgress else {
+                throw CocoaError(.fileLocking)
+            }
+            finalizeCachedStatements()
+            try SQLiteIntegrity.writeVerifiedSnapshot(of: db.handle, to: destination)
+        }
+    }
+
     /// Keeps the displaced database and its WAL available after a restore.
     private nonisolated func makeDatabasePreservationDirectory(for dbPath: String) throws -> URL {
         let fileManager = FileManager.default

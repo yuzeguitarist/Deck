@@ -170,8 +170,9 @@ extension DeckSQLManager {
 
     private nonisolated static let ftsUpdateTriggerSQL = """
         CREATE TRIGGER ClipboardHistory_au
-        AFTER UPDATE OF search_text, app_name, custom_title, is_encrypted ON ClipboardHistory
-        WHEN old.search_text IS NOT new.search_text
+        AFTER UPDATE OF id, search_text, app_name, custom_title, is_encrypted ON ClipboardHistory
+        WHEN old.id IS NOT new.id
+          OR old.search_text IS NOT new.search_text
           OR old.app_name IS NOT new.app_name
           OR old.custom_title IS NOT new.custom_title
           OR old.is_encrypted IS NOT new.is_encrypted
@@ -247,6 +248,7 @@ extension DeckSQLManager {
             var ftsSQL: String? = nil
             var matchedFTSTriggers = 0
             var hasEmbeddingTrigger = false
+            var hasReorderTrigger = false
             while let row = try stmt.failableNext() {
                 guard let type = row[0] as? String, let name = row[1] as? String else { continue }
                 switch type {
@@ -263,6 +265,8 @@ extension DeckSQLManager {
                         matchedFTSTriggers += 1
                     } else if name == "ClipboardHistory_embedding_ad" {
                         hasEmbeddingTrigger = true
+                    } else if name == "ClipboardHistory_reorder" {
+                        hasReorderTrigger = true
                     }
                 default:
                     break
@@ -276,6 +280,7 @@ extension DeckSQLManager {
                 "SyncOutbox",
                 "SyncControl",
                 "SyncWaiting",
+                "SyncOriginals",
             ]
             for name in requiredTables where !tables.contains(name) {
                 return false
@@ -295,7 +300,7 @@ extension DeckSQLManager {
                 return false
             }
             guard matchedFTSTriggers == Self.expectedFTSTriggerSQLCompact.count,
-                  hasEmbeddingTrigger else {
+                  hasEmbeddingTrigger, hasReorderTrigger else {
                 return false
             }
             guard (try? db.scalar("SELECT 1 FROM SyncControl LIMIT 1")) != nil else {
@@ -426,16 +431,16 @@ extension DeckSQLManager {
                 } catch {
                     log.debug("Failed to create idx_clipboardhistory_type_ts_id: \(error.localizedDescription)")
                 }
-                // Create a partial unique index for non-empty unique_id to avoid sync duplicates.
-                do {
-                    try db.run("""
-                        CREATE UNIQUE INDEX IF NOT EXISTS idx_clipboardhistory_unique_id
-                        ON ClipboardHistory(unique_id)
-                        WHERE unique_id <> ''
-                        """)
-                } catch {
-                    log.error("Failed to create unique index for unique_id, attempting deduplication: \(error)")
+                // Every writer uses ON CONFLICT(unique_id). The index and legacy deduplication
+                // must succeed together before a connection is ready for writes.
+                let uniqueIndex = """
+                    CREATE UNIQUE INDEX IF NOT EXISTS idx_clipboardhistory_unique_id
+                    ON ClipboardHistory(unique_id) WHERE unique_id <> ''
+                    """
+                try db.transaction(.immediate) {
                     do {
+                        try db.run(uniqueIndex)
+                    } catch where sqlite3_errcode(db.handle) == SQLITE_CONSTRAINT {
                         try db.run("""
                             DELETE FROM ClipboardHistory
                             WHERE unique_id <> ''
@@ -445,14 +450,7 @@ extension DeckSQLManager {
                                 GROUP BY unique_id
                               )
                             """)
-                        try db.run("""
-                            CREATE UNIQUE INDEX IF NOT EXISTS idx_clipboardhistory_unique_id
-                            ON ClipboardHistory(unique_id)
-                            WHERE unique_id <> ''
-                            """)
-                    } catch {
-                        log.error("Deduplication/unique index creation failed, falling back to non-unique index: \(error)")
-                        _ = try? db.run(tab.createIndex(Col.uniqueId, ifNotExists: true))
+                        try db.run(uniqueIndex)
                     }
                 }
                 // Partial index for fast blob_path scans (backup verification, cleanup sweeps, maintenance).
@@ -467,6 +465,15 @@ extension DeckSQLManager {
                 }
 
                 try createSyncTables(in: db)
+                // A reordered clip keeps its content identity. Derived values keyed by its old
+                // row number belong to the previous copy, just as on deletion.
+                try db.run("""
+                    CREATE TRIGGER IF NOT EXISTS ClipboardHistory_reorder
+                    AFTER UPDATE OF id ON ClipboardHistory WHEN old.id <> new.id BEGIN
+                        DELETE FROM ClipboardHistory_embedding WHERE id = old.id;
+                        DELETE FROM SyncOriginals WHERE history_id = old.id;
+                    END
+                    """)
 
                 table = tab
 

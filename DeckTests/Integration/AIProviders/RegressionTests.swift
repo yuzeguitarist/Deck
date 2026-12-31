@@ -86,6 +86,65 @@ struct AIProviderRegressionTests {
         try expect(done == Array(deltas.joined().utf8), "\(provider.name) preserves final UTF-8 bytes")
     }
 
+    static func checkOllamaChoice(_ provider: OllamaProvider) async throws {
+        let original = DeckUserDefaults.aiOllamaModel
+        DeckUserDefaults.aiOllamaModel = ""
+        AIModelCatalogCache.store([AIModelInfo(id: "first", name: "First")], for: .ollama)
+        defer {
+            DeckUserDefaults.aiOllamaModel = original
+            AIModelCatalogCache.remove(.ollama)
+        }
+        for choice in [nil, AIModelChoice(provider: .ollama, model: "selected:small")] {
+            let expected = choice?.model ?? "first"
+            FixtureURLProtocol.handler = { request in
+                if request.url?.path == "/api/tags" {
+                    return (200, "application/json", #"{"models":[{"name":"first:latest"},{"name":"selected:small"}]}"#)
+                }
+                let body = try jsonBody(request)
+                try expect(body["model"] as? String == expected, "The resolved model is sent to Ollama")
+                return (200, "application/x-ndjson", #"{"message":{"content":"yes"},"done":true}"#)
+            }
+            try await AIModelOverride.$current.withValue(choice) {
+                try expect(provider.isConfigured && provider.currentModel == expected, "The account has a model")
+                let reply = try await collect(provider, stream: true)
+                try expect(reply == "yes", "Ollama answers without a pinned model")
+                let connected = await provider.checkConnection()
+                try expect(connected, "The connection check uses the same model")
+            }
+        }
+    }
+
+    static func checkOllamaToolIdentity(_ provider: OllamaProvider) async throws {
+        let rounds = [
+            """
+            {"message":{"tool_calls":[{"id":"a","function":{"name":"find","arguments":{"q":"one"}}}]},"done":false}
+            {"message":{"tool_calls":[{"id":"b","function":{"name":"find","arguments":{"q":"two"}}}]},"done":false}
+            {"message":{"tool_calls":[{"id":"a","function":{"arguments":{"limit":5}}}]},"done":true}
+            """,
+            #"{"message":{"tool_calls":[{"function":{"index":0,"name":"list"}}]},"done":true}"#,
+            #"{"message":{"tool_calls":[{"function":{"index":0,"name":"read"}}]},"done":true}"#,
+            #"{"message":{"content":"finished"},"done":true}"#
+        ]
+        var results: [Int] = []
+        FixtureURLProtocol.handler = { request in
+            let sent = try jsonBody(request)["messages"] as? [[String: Any]] ?? []
+            let round = results.count
+            try expect(round < rounds.count, "The model received an extra tool round")
+            results.append(sent.filter { $0["role"] as? String == "tool" }.count)
+            return (200, "application/x-ndjson", rounds[round])
+        }
+        var calls: [AIToolCall] = []
+        for try await event in provider.sendMessage(messages: [.user(text: "find both")], tools: [], stream: true) {
+            if case .toolCall(let call) = event { calls.append(call) }
+        }
+        try expect(results == [0, 2, 3, 4], "Each distinct call returns its result, got \(results)")
+        try expect(calls.map(\.tool) == ["find", "find", "list", "read"], "Calls keep their first-seen order")
+        try expect(calls.prefix(2).map(\.id) == ["a", "b"], "Calls keep the provider's IDs")
+        try expect(calls[0].parameters == ["q": .string("one"), "limit": .number(5)], "Fragments join their call")
+        try expect(calls[1].parameters == ["q": .string("two")], "A second call keeps only its own arguments")
+        try expect(Set(calls.map(\.id)).count == calls.count, "An index in another round starts another call")
+    }
+
     static func expectOllamaRoundText(_ provider: OllamaProvider) async throws {
         FixtureURLProtocol.handler = { request in
             let messages = try jsonBody(request)["messages"] as? [[String: Any]] ?? []
@@ -353,6 +412,7 @@ struct AIProviderRegressionTests {
         defer { session.invalidateAndCancel() }
 
         try await ContextTests.run { condition, message in try expect(condition, message) }
+        try await checkConversationPersistence()
         try PictureTests.run { try expect($0, $1) }
 
         var hiddenTags = AIHiddenTagFilter()
@@ -568,6 +628,8 @@ struct AIProviderRegressionTests {
 
         let ndjson = "{\"message\":{\"content\":\"\(first)\"},\"done\":false}\r\n\r\n{\"message\":{\"content\":\"\(second)\"},\"done\":true}"
         let ollama = OllamaProvider(session: session)
+        try await checkOllamaChoice(ollama)
+        try await checkOllamaToolIdentity(ollama)
         try await expectStreamFraming(ollama, contentType: "application/x-ndjson", body: ndjson, deltas: deltas)
         try await expectOllamaRoundText(ollama)
         try await checkPreparation(session: session, ollama: ollama)

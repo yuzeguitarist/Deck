@@ -48,22 +48,6 @@ enum KeyCode {
     static let d: UInt16 = UInt16(kVK_ANSI_D)
     static let slash: UInt16 = UInt16(kVK_ANSI_Slash)
     
-    static let specialKeyMap: [UInt16: String] = [
-        0x33: "⌫", 0x75: "⌦", 0x24: "↩", 0x4C: "⌅",
-        0x31: "Space", 0x30: "⇥",
-        0x7B: "←", 0x7C: "→", 0x7D: "↓", 0x7E: "↑",
-        0x7A: "F1", 0x78: "F2", 0x63: "F3", 0x76: "F4", 0x60: "F5",
-        0x61: "F6", 0x62: "F7", 0x64: "F8", 0x65: "F9", 0x6D: "F10",
-        0x67: "F11", 0x6F: "F12"
-    ]
-    
-    static func displayString(for keyCode: UInt16, characters: String?) -> String {
-        if let special = specialKeyMap[keyCode] {
-            return special
-        }
-        return characters?.uppercased() ?? ""
-    }
-
     /// Carbon `UCKeyTranslate` modifier state for Command-mapped shortcuts (resolves Dvorak–QWERTY ⌘ properly).
     static let commandModifierKeyState: UInt32 = UInt32((cmdKey >> 8) & 0xFF)
 

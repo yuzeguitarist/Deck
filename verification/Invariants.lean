@@ -4,8 +4,8 @@ set_option warningAsError true
 
 namespace DeckVerification
 
--- DeckSQLManager.RowCursor and the timestamp/id predicates in fetchListPage and
--- fetchListNewerPage. Lean integers embed SQLite's signed 64-bit keys exactly here:
+-- DeckSQLManager.RowCursor and both directions of fetchListPage.
+-- Lean integers embed SQLite's signed 64-bit keys exactly here:
 -- the model compares them without doing arithmetic on stored keys.
 namespace Pagination
 
@@ -4774,5 +4774,1174 @@ theorem neighboursStayApart (oldEnd oldStart newEnd newStart elapsed total : Int
     (Int.mul_le_mul_of_nonneg_left after begun)
 
 end HistoryReveal
+
+namespace HistoryMutations
+
+-- An open database generation and SQLite's row number identify a deadline's owner.
+-- Generations are assumed distinct across opens while a deadline survives.
+structure Owner where
+  generation : Nat
+  row : Int
+  deriving DecidableEq
+
+structure Fields where
+  tag : Int
+  title : Option String
+  temporary : Bool
+  deriving DecidableEq
+
+-- The two tag values are the unassigned and sensitive tags allowed by Smart Rules.
+def ruleExpiry (due current : Owner) (tag : Int) : Prop :=
+  due = current ∧ (tag = -1 ∨ tag = 999)
+
+theorem expiryCannotCrossStorage (due current : Owner) (tag : Int)
+    (changed : due.generation ≠ current.generation) : ¬ ruleExpiry due current tag :=
+  fun allowed => changed (congrArg Owner.generation allowed.1)
+
+theorem expiryUsesCommittedTag (due current : Owner) (tag : Int)
+    (assigned : tag ≠ -1) (ordinary : tag ≠ 999) : ¬ ruleExpiry due current tag :=
+  fun allowed => allowed.2.elim assigned ordinary
+
+theorem unassignedExpires (row : Owner) : ruleExpiry row row (-1) := ⟨rfl, .inl rfl⟩
+
+theorem bareRowCollision (id : Int) (old fresh : Nat) (changed : old ≠ fresh) :
+    (Owner.mk old id).row = (Owner.mk fresh id).row ∧ ¬ ruleExpiry ⟨old, id⟩ ⟨fresh, id⟩ (-1) :=
+  ⟨rfl, expiryCannotCrossStorage _ _ _ changed⟩
+
+-- The merged values are the columns returned by the insert, before rule evaluation.
+def merge (stored incoming : Fields) : Fields :=
+  let tag := if incoming.tag = -1 then stored.tag else incoming.tag
+  { tag, title := incoming.title <|> stored.title
+    temporary := incoming.temporary && decide (tag ≠ -2) }
+
+theorem recopyPreservesManualFields (saved : Fields) (temporary : Bool) :
+    merge saved ⟨-1, none, temporary⟩ =
+      { saved with temporary := temporary && decide (saved.tag ≠ -2) } := by
+  rfl
+
+theorem importantIsPermanent (stored incoming : Fields)
+    (starred : (merge stored incoming).tag = -2) :
+    (merge stored incoming).temporary = false := by
+  simp only [merge] at starred ⊢
+  simp [starred]
+
+theorem recopySkipsTagged (row : Owner) (stored : Fields) (temporary : Bool)
+    (assigned : stored.tag ≠ -1) (ordinary : stored.tag ≠ 999) :
+    ruleExpiry row row (-1) ∧ ¬ ruleExpiry row row (merge stored ⟨-1, none, temporary⟩).tag :=
+  ⟨unassignedExpires row, expiryUsesCommittedTag row row stored.tag assigned ordinary⟩
+
+theorem suppliedTitleWins (saved incoming : Fields) (title : String) :
+    (merge saved { incoming with title := some title }).title = some title := by rfl
+
+-- All loaded instances of a row receive the committed edit. A queued paste may still
+-- carry an earlier object, so the SQL predicate reads the current eligibility.
+def publish (id : Int) (edit : Fields → Fields) (entry : Int × Fields) : Int × Fields :=
+  if entry.1 = id then (id, edit entry.2) else entry
+
+theorem updatesEveryCopy (id : Int) (edit : Fields → Fields) (cache : List (Int × Fields))
+    (key : Int) (value : Fields) :
+    (key, value) ∈ cache.map (publish id edit) ↔
+      ∃ old, (key, old) ∈ cache ∧ value = if key = id then edit old else old := by
+  rw [List.mem_map]
+  constructor
+  · rintro ⟨⟨k, old⟩, member, same⟩
+    by_cases h : k = id
+    · subst k
+      simp [publish] at same
+      obtain ⟨rfl, rfl⟩ := same
+      exact ⟨old, member, by simp⟩
+    · simp [publish, h] at same
+      obtain ⟨rfl, rfl⟩ := same
+      exact ⟨old, member, by simp [h]⟩
+  · rintro ⟨old, member, rfl⟩
+    exact ⟨(key, old), member, by by_cases h : key = id <;> simp [publish, h]⟩
+
+def afterPaste (due current : Owner) (sameContent : Bool) (saved : Fields) : Prop :=
+  due = current ∧ sameContent ∧ saved.temporary ∧ saved.tag ≠ -2
+
+theorem eligiblePasteExpires (row : Owner) (saved : Fields)
+    (temporary : saved.temporary) (ordinary : saved.tag ≠ -2) : afterPaste row row true saved :=
+  ⟨rfl, rfl, temporary, ordinary⟩
+
+theorem obsoletePasteCannotDelete (due current : Owner) (sameContent : Bool) (saved : Fields)
+    (changed : due ≠ current ∨ sameContent = false) : ¬ afterPaste due current sameContent saved := by
+  rintro ⟨sameRow, sameIdentity, _⟩
+  exact changed.elim (fun h => h sameRow) (fun h => by simp [h] at sameIdentity)
+
+theorem permanentOrImportantSurvives (due current : Owner) (sameContent : Bool) (saved : Fields)
+    (kept : saved.temporary = false ∨ saved.tag = -2) : ¬ afterPaste due current sameContent saved := by
+  rintro ⟨_, _, temporary, ordinary⟩
+  exact kept.elim (fun h => by simp [h] at temporary) ordinary
+
+-- The deleted IDs come from SQLite RETURNING. Apply the same restriction to each
+-- cached projection, including the complete search order and its visible prefix.
+def survivors (deleted : Int → Bool) (ids : List Int) : List Int :=
+  ids.filter fun id => !deleted id
+
+theorem retainedExactly (deleted : Int → Bool) (ids : List Int) (id : Int) :
+    id ∈ survivors deleted ids ↔ id ∈ ids ∧ deleted id = false := by
+  simp [survivors]
+
+def resumeSearch (deleted : Int → Bool) (visible order : List Int) (size : Nat) :=
+  ((survivors deleted order).drop (survivors deleted visible).length).take size
+
+theorem mergedPaging (deleted : Int → Bool) (visible remaining : List Int) (size : Nat) :
+    resumeSearch deleted visible (visible ++ remaining) size =
+      (survivors deleted remaining).take size := by
+  simp only [resumeSearch, survivors, List.filter_append, List.drop_left]
+
+theorem staleOffsetRepeatsLast :
+    ([1, 2, 3, 4] : List Int).drop (survivors (· == 2) [1, 2, 3]).length = [3, 4] ∧
+    (survivors (· == 2) [1, 2, 3, 4]).drop (survivors (· == 2) [1, 2, 3]).length = [4] := by
+  decide
+
+-- Directional cursor scans read a stable sequence in database order. The scan
+-- stops only when it has a further match or the unscanned sequence is empty.
+theorem lookaheadExact {α : Type} (keep : α → Bool) (seen rest : List α) (size : Nat)
+    (stop : size < (seen.filter keep).length ∨ rest = []) :
+    (seen.filter keep).take size = ((seen ++ rest).filter keep).take size ∧
+    (size < (seen.filter keep).length ↔ size < ((seen ++ rest).filter keep).length) ∧
+    ((seen.filter keep).take size).length ≤ size := by
+  refine ⟨?_, ?_, List.length_take_le _ _⟩
+  · rcases stop with enough | rfl
+    · rw [List.filter_append, List.take_append_of_le_length (Nat.le_of_lt enough)]
+    · simp
+  · rcases stop with enough | rfl
+    · rw [List.filter_append, List.length_append]
+      omega
+    · simp
+
+def newerMatches {α : Type} (keep : α → Bool) (ascending : List α) (shown page : Nat) :=
+  (((ascending.filter keep).drop shown).take page).reverse
+
+theorem prependNewerMatches {α : Type} (keep : α → Bool) (ascending : List α) (shown page : Nat) :
+    newerMatches keep ascending shown page ++ ((ascending.filter keep).take shown).reverse =
+      ((ascending.filter keep).take (shown + page)).reverse := by
+  rw [newerMatches, List.take_add, List.reverse_append]
+
+theorem tailCacheCannotContinue :
+    (([1, 2, 3] : List Nat).take 2).drop 2 = [] ∧
+    (([1, 2, 3] : List Nat).drop 2).take 2 = [3] := by decide
+
+-- Reordering after paste can only promote an existing object with the same owner
+-- and content ID. A detached payload cannot restore its old metadata to the list.
+abbrev Loaded := (Owner × String) × Fields
+
+def promote (pasted : Loaded) (visible recent : List Loaded) : Option Loaded :=
+  (visible ++ recent).find? fun hit => decide (hit.1 = pasted.1)
+
+theorem promotedFromHistory (pasted cached : Loaded) (visible recent : List Loaded)
+    (used : promote pasted visible recent = some cached) :
+    (cached ∈ visible ∨ cached ∈ recent) ∧ cached.1 = pasted.1 := by
+  unfold promote at used
+  have matched := List.find?_some used
+  exact ⟨List.mem_append.mp (List.mem_of_find?_eq_some used), of_decide_eq_true matched⟩
+
+theorem detachedFieldsDoNotWin (key : Owner × String) (old current : Fields) :
+    promote (key, old) [] [(key, current)] = some (key, current) := by
+  simp [promote]
+
+
+end HistoryMutations
+
+namespace SearchExpansion
+
+-- A page read may suspend. A removal changes the revision even for a row that
+-- only the outstanding read has seen. A rejected page leaves the cursor alone.
+def publish (readRev currentRev : UInt64) (visible order : List Int) (size : Nat) :
+    Option (List Int) :=
+  if readRev = currentRev then some (visible ++ (order.drop visible.length).take size) else none
+
+theorem removalInvalidatesRead (rev : UInt64) (visible order : List Int) (size : Nat) :
+    publish rev (rev + 1) visible order size = none := by
+  have h : rev ≠ rev + 1 := by bv_decide
+  simp [publish, h]
+
+-- Under a stable result order, a retry obtains the surviving rows from the same
+-- boundary. No stale payload can affect this result, including one with new IDs.
+theorem retryReturnsSurvivingPrefix (old now : UInt64) (changed : old ≠ now)
+    (visible remaining stale : List Int) (keep : Int → Bool) (size : Nat) :
+    let shown := visible.filter keep
+    let current := (visible ++ remaining).filter keep
+    (publish old now shown stale size <|> publish now now shown current size) =
+      some (current.take (shown.length + size)) := by
+  dsimp only
+  simp [publish, changed, List.filter_append, List.take_add]
+
+-- IDs 2 and 4 were removed from the first and pending pages respectively.
+theorem oldOffsetAndStaleRows :
+    ([1, 3, 4, 5] : List Int).drop 2 = [4, 5] ∧
+    (publish 0 2 [1] [1, 3, 4, 5] 2 <|> publish 2 2 [1] [1, 3, 5] 2) =
+      some [1, 3, 5] := by decide
+
+end SearchExpansion
+
+namespace InputLifecycle
+
+-- CursorAssistantSession samples the caret twice and then verifies the selection.
+-- An absent observation includes inaccessible text. Offsets and contents are UTF-16.
+structure Observation where
+  application : Nat
+  field : Nat
+  start : Nat
+  length : Nat
+  text : List UInt16
+  deriving DecidableEq
+
+def caret (word : Observation) : Observation :=
+  { word with start := word.start + word.length, length := 0 }
+
+def canClear (word : Observation) (shown before selected : Option Observation) : Bool :=
+  decide (shown = some (caret word)) && decide (before = some (caret word)) &&
+    decide (selected = some word)
+
+theorem editableExactlyAtOwner (word : Observation) (shown before selected : Option Observation) :
+    canClear word shown before selected = true ↔
+      shown = some (caret word) ∧ before = shown ∧ selected = some word := by
+  simp [canClear]
+  grind
+
+theorem noDeleteAfterMove (word current : Observation) (selected : Option Observation)
+    (changed : current.application ≠ word.application ∨ current.field ≠ word.field ∨
+      current.start ≠ word.start + word.length ∨ current.length ≠ 0 ∨ current.text ≠ word.text) :
+    canClear word (some (caret word)) (some current) selected = false := by
+  simp [canClear, caret]
+  grind
+
+theorem changedSelectionRejected (word changed : Observation) (h : changed ≠ word) :
+    canClear word (some (caret word)) (some (caret word)) (some changed) = false := by
+  simp [canClear, h]
+
+theorem verifiedTriggerAccepted (word : Observation) :
+    canClear word (some (caret word)) (some (caret word)) (some word) = true := by
+  simp [canClear]
+
+def eraseRange (doc : List UInt16) (start length : Nat) :=
+  doc.take start ++ doc.drop (start + length)
+
+-- If AX gives exact ranges and applies the verified selection, arbitrary neighbors survive.
+theorem exactEdit (left word right : List UInt16) :
+    eraseRange (left ++ word ++ right) left.length word.length = left ++ right := by
+  rw [eraseRange, ← List.length_append, List.drop_left, List.append_assoc, List.take_left]
+
+theorem staleLengthCounterexample :
+    ("Report".toList.take ("Report".length - "text".length) = "Re".toList) ∧
+    canClear ⟨1, 1, 0, 4, [116, 101, 120, 116]⟩ none none none = false := by decide
+
+-- Multi-copy and Paste All. A request to delete is distinct from the SQL predicate.
+structure Row where
+  owner : Option HistoryMutations.Owner
+  represented : Bool
+  ephemeral : Bool
+  temporary : Bool
+  deriving DecidableEq
+
+def committed (delivered : Bool) (rows : List Row) :=
+  rows.filter (fun r => delivered && r.represented && !r.ephemeral && r.owner.isSome)
+
+def deleteRequests (delivered : Bool) (rows : List Row) :=
+  (committed delivered rows).filter Row.temporary
+
+theorem exactCommit (delivered : Bool) (rows : List Row) (row : Row) :
+    row ∈ committed delivered rows ↔ row ∈ rows ∧ delivered ∧ row.represented ∧
+      row.ephemeral = false ∧ row.owner.isSome := by
+  simp [committed, and_assoc]
+
+theorem exactDeletion (delivered : Bool) (rows : List Row) (row : Row) :
+    row ∈ deleteRequests delivered rows ↔ row ∈ rows ∧ delivered ∧ row.represented ∧
+      row.ephemeral = false ∧ row.owner.isSome ∧ row.temporary := by
+  simp [deleteRequests, exactCommit, and_assoc]
+
+theorem transientNeighbor (left right : List Row) (privateRow : Row) (h : privateRow.ephemeral) :
+    (left ++ privateRow :: right).any Row.ephemeral = true ∧
+      committed true (left ++ privateRow :: right) = committed true (left ++ right) ∧
+      deleteRequests true (left ++ privateRow :: right) = deleteRequests true (left ++ right) := by
+  simp [committed, deleteRequests, h]
+
+theorem mixedBatchCounterexample :
+    let saved : Row := ⟨some ⟨7, 1⟩, true, false, true⟩
+    let privateRow : Row := ⟨some ⟨7, 2⟩, true, true, true⟩
+    let omitted : Row := ⟨some ⟨7, 3⟩, false, false, true⟩
+    let rows := [privateRow, saved, omitted]
+    (if rows.any Row.ephemeral then [] else rows) ≠ deleteRequests true rows ∧
+      deleteRequests true rows = [saved] ∧ deleteRequests false rows = [] := by decide
+
+theorem obsoleteBatchCannotDelete (rows : List Row) (row : Row) (delivered same : Bool)
+    (scheduled current : HistoryMutations.Owner) (stored : HistoryMutations.Fields)
+    (stale : delivered = false ∨ row.represented = false ∨ row.ephemeral ∨ row.owner ≠ some current ∨
+      same = false ∨ stored.temporary = false ∨ stored.tag = -2) :
+    ¬ (row ∈ deleteRequests delivered rows ∧ row.owner = some scheduled ∧
+       HistoryMutations.afterPaste scheduled current same stored) := by
+  rw [exactDeletion, HistoryMutations.afterPaste]
+  grind
+
+-- SmartRuleService only seeds an absent store. The empty list has a stored value.
+def loadRules {α : Type} (samples : List α) (saved : Option (List α)) :=
+  saved.getD samples
+
+theorem reloadKeepsEveryDeletion {α : Type} (samples rules : List α) (keep : α → Bool) :
+    loadRules samples (some (rules.filter keep)) = rules.filter keep := by rfl
+
+theorem emptyRulesCounterexample (samples : List Nat) (nonempty : samples ≠ []) :
+    loadRules samples none ≠ loadRules samples (some []) := nonempty
+
+-- The formatter supplies year and era for each parsed unit. Foundation performs conversion.
+inductive Unit where | seconds | milliseconds deriving DecidableEq
+
+def fitsYear (era year : Nat) := decide (era = 1 ∧ 1 ≤ year ∧ year ≤ 9999)
+
+def chooseUnit (suffix : Option Unit) (valid : Unit → Bool) :=
+  (suffix.map (fun u => [u]) |>.getD [.seconds, .milliseconds]).find? valid
+
+theorem boundedDate (suffix : Option Unit) (era year : Unit → Nat) (unit : Unit)
+    (chosen : chooseUnit suffix (fun u => fitsYear (era u) (year u)) = some unit) :
+    era unit = 1 ∧ 1 ≤ year unit ∧ year unit ≤ 9999 := by
+  unfold chooseUnit at chosen
+  simpa [fitsYear] using List.find?_some chosen
+
+theorem explicitUnit (u : Unit) (valid : Unit → Bool) :
+    chooseUnit (some u) valid = if valid u then some u else none := by
+  simp [chooseUnit]
+
+theorem bareUnit (valid : Unit → Bool) :
+    chooseUnit none valid = if valid .seconds then some .seconds
+      else if valid .milliseconds then some .milliseconds else none := by
+  cases h : valid .seconds <;> cases m : valid .milliseconds <;> simp [chooseUnit, List.find?, h, m]
+
+theorem earlyMillisCounterexample :
+    (if 946684800000 > 1000000000000 then Unit.milliseconds else .seconds) = .seconds ∧
+    chooseUnit none (fun u => fitsYear 1 (if u = .seconds then 31969 else 2000)) = some .milliseconds := by decide
+
+-- KeyboardShortcut.Recording applies this policy after editing keys and empty input.
+def functionNumber (first last key : Nat) : Option Nat :=
+  if first ≤ key ∧ key ≤ last then some (key - first + 1) else none
+
+theorem bareFunctionExactly (first last key : Nat) :
+    (functionNumber first last key).isSome ↔ first ≤ key ∧ key ≤ last := by
+  simp [functionNumber]
+
+theorem functionLabelBounds (first last key label : Nat)
+    (accepted : functionNumber first last key = some label) :
+    1 ≤ label ∧ label ≤ last - first + 1 ∧ first + label = key + 1 := by
+  unfold functionNumber at accepted
+  split at accepted <;> simp_all <;> omega
+
+-- Carbon virtual code 0x7B is Left. AppKit's F1...F35 characters start at U+F704.
+theorem virtualCodeCounterexample :
+    (0x7A ≤ 0x7B ∧ 0x7B ≤ 0x7D) ∧ functionNumber 0xF704 0xF726 0xF702 = none ∧
+      functionNumber 0xF704 0xF726 0xF705 = some 2 := by decide
+
+end InputLifecycle
+
+namespace HistoryReplication
+
+-- The tag document deletes its old local references. Only a deliberate change
+-- to the clip emits an assignment, including an explicit assignment to no tag.
+inductive Origin | maintenance | edit deriving DecidableEq
+
+def emit (source : Origin) (old new : Option Nat) : Option (Option Nat) :=
+  if source = .edit ∧ old ≠ new then some new else none
+
+def cleanup (removed : Nat) (old : Option Nat) : Option Nat :=
+  if old = some removed then none else old
+
+theorem deletionDoesNotUndoAssignment (removed : Nat) (old remote : Option Nat) :
+    (emit .maintenance old (cleanup removed old)).getD remote = remote := by
+  simp [emit]
+
+theorem deliberateClearIsSent (old : Nat) :
+    emit .edit (some old) none = some none := by simp [emit]
+
+theorem legacyClearErasesMove (old next : Nat) (changed : old ≠ next) :
+    (emit .edit (some old) (cleanup old (some old))).getD (some next) ≠ some next ∧
+    cleanup old (some next) = some next := by
+  simp [emit, cleanup, Ne.symm changed]
+
+-- A revision represents a content stamp (time, device). Data is modeled
+-- by opaque values. Delivery may arrive in any order for a given history row.
+abbrev Revision := Nat × Nat
+structure Original where
+  revision : Revision
+  data : Nat
+  deriving DecidableEq
+
+def install (current : Original) (wanted : Revision) (arrival : Option Original) : Original :=
+  if current.revision = wanted then current
+  else (arrival.filter (fun a => a.revision == wanted)).getD current
+
+theorem revisedOriginalInstalled (old fresh : Original) (changed : old.revision ≠ fresh.revision) :
+    install old fresh.revision (some fresh) = fresh := by
+  simp [install, changed, Option.filter]
+
+theorem staleDeliveryCannotReplace (old late : Original) (wanted : Revision)
+    (stale : late.revision ≠ wanted) : install old wanted (some late) = old := by
+  unfold install
+  split
+  · rfl
+  · simp [Option.filter, stale]
+
+theorem installedRevisionIsStable (old : Original) (duplicate : Option Original) :
+    install old old.revision duplicate = old := by simp [install]
+
+theorem missingOriginalKeepsOldRow (old : Original) (wanted : Revision) :
+    install old wanted none = old := by unfold install; split <;> simp
+
+theorem metadataOnlyLosesRevisedBytes (old fresh : Original)
+    (changed : old.revision ≠ fresh.revision) (different : old.data ≠ fresh.data) :
+    old.data ≠ (install old fresh.revision (some fresh)).data := by
+  rwa [revisedOriginalInstalled old fresh changed]
+
+-- Embed the strictly ordered (timestamp,id) keys of a stable history in
+-- integer ranks, highest first. A group reload or a truncated live list returns
+-- a prefix. A strict seek from its displayed tail recovers the exact suffix.
+def strictlyOlder (history : List Int) (tail : Int) :=
+  history.filter (fun k => decide (k < tail))
+
+theorem rewindowPreservesHistory (before after : List Int) (tail : Int)
+    (ordered : (before ++ tail :: after).Pairwise (· > ·)) :
+    before ++ [tail] ++ strictlyOlder (before ++ tail :: after) tail =
+      before ++ tail :: after := by
+  unfold strictlyOlder
+  obtain ⟨_, suffixOrder, across⟩ := List.pairwise_append.mp ordered
+  have skipped : before.filter (fun k => decide (k < tail)) = [] := by
+    apply List.filter_eq_nil_iff.mpr
+    intro k present
+    have := across k present tail (by simp)
+    simp only [decide_eq_true_eq]
+    omega
+  have continued : after.filter (fun k => decide (k < tail)) = after := by
+    apply List.filter_eq_self.mpr
+    intro k present
+    exact decide_eq_true (List.pairwise_cons.mp suffixOrder |>.1 k present)
+  simp [List.filter_append, skipped, continued]
+
+-- Boundaries here count rows from the newest end of the new snapshot.
+theorem staleTailSkipsRows {α : Type} (history : List α) (limit oldBoundary : Nat)
+    (trimmed : limit < min oldBoundary history.length) :
+    (history.take limit ++ history.drop oldBoundary).length < history.length := by
+  rw [List.length_append, List.length_take, List.length_drop]
+  omega
+
+theorem staleResultRejected (start end_ cursor tail : Nat)
+    (changed : start ≠ end_ ∨ cursor ≠ tail) :
+    ¬ (start = end_ ∧ cursor = tail) := by omega
+
+-- The visible tag order and the list written by every later local addition
+-- have a common owner. A tag id denotes the full imported tag here.
+structure Catalog where
+  shown : List Nat
+  stored : List Nat
+
+def publish (catalog : Catalog) (tag : Nat) : Catalog :=
+  let all := catalog.shown ++ [tag]
+  ⟨all, all⟩
+
+theorem additionsStayVisible (catalog : Catalog) (imported : Nat) (edits : List Nat) :
+    let final := edits.foldl publish (publish catalog imported)
+    final.shown = final.stored ∧ imported ∈ final.stored := by
+  suffices keep : ∀ (c : Catalog), c.shown = c.stored → imported ∈ c.shown →
+      (edits.foldl publish c).shown = (edits.foldl publish c).stored ∧
+      imported ∈ (edits.foldl publish c).stored by
+    exact keep _ rfl (by simp [publish])
+  induction edits with
+  | nil => intro c h seen; simp [h, h ▸ seen]
+  | cons next rest ih =>
+    intro c _ seen
+    exact ih (publish c next) rfl (by simp [publish, seen])
+
+theorem diskOnlyImportIsLost (old : List Nat) (tag localTag : Nat)
+    (newTag : tag ∉ old) (distinct : tag ≠ localTag) :
+    tag ∉ (publish ⟨old, old ++ [tag]⟩ localTag).stored := by
+  simp [publish, newTag, distinct]
+
+-- The assignable catalogue has a built-in Important entry and user tags.
+-- The sign of a local id has no role in selecting metadata.
+structure Tag where
+  id : Int
+  system : Bool
+  name : String
+  color : Nat
+
+def assignable (tag : Tag) : Bool := !tag.system || tag.id == -2
+
+inductive TagRole | important | personal deriving DecidableEq
+
+structure SharedTag where
+  name : String
+  color : Nat
+  role : Option TagRole
+
+def exportTag (tag : Tag) : SharedTag :=
+  ⟨tag.name, tag.color, some (if tag.id == -2 then .important else .personal)⟩
+
+def metadata (catalog : List Tag) (id : Int) : Option SharedTag :=
+  ((catalog.filter assignable).find? fun tag => tag.id == id).map exportTag
+
+theorem assignableIsExported (before after : List Tag) (tag : Tag)
+    (first : ∀ t ∈ before, t.id ≠ tag.id) (allowed : assignable tag = true) :
+    metadata (before ++ tag :: after) tag.id = some (exportTag tag) := by
+  induction before with
+  | nil => simp [metadata, allowed]
+  | cons head rest ih =>
+    simp only [List.forall_mem_cons] at first
+    specialize ih first.2
+    unfold metadata at *
+    cases h : assignable head <;> simp [h, first.1, allowed] at ih ⊢
+    all_goals exact ih
+
+theorem signCheckDropsImportant (name : String) (color : Nat) :
+    let important : Tag := ⟨-2, true, name, color⟩
+    important.id < 0 ∧ metadata [important] important.id = some ⟨name, color, some .important⟩ := by
+  simp [metadata, assignable, exportTag]
+
+-- Receive after decoding the name, palette index and optional v3 tagRole.
+-- Only when the role is absent may the display fields identify a system tag.
+def receive (catalog : List Tag) (important : Tag) (wire : SharedTag) (freshId : Int) : Tag :=
+  if wire.role = some .important then important else
+  let personal := catalog.filter fun t => !t.system && t.name == wire.name
+  match personal.find? (fun t => t.color == wire.color) with
+  | some t => t
+  | none =>
+    match catalog.find? (fun t =>
+        wire.role.isNone && t.system && assignable t && t.name == wire.name && t.color == wire.color) with
+    | some t => t
+    | none => personal.head?.getD ⟨freshId, false, wire.name, wire.color⟩
+
+theorem importantSurvivesTranslation (catalog : List Tag) (remote localName : String)
+    (remoteColor localColor : Nat) (freshId : Int) :
+    let localTag : Tag := ⟨-2, true, localName, localColor⟩
+    receive catalog localTag (exportTag ⟨-2, true, remote, remoteColor⟩) freshId = localTag := by
+  simp [receive, exportTag]
+
+theorem distinctColorStaysPersonal (catalog : List Tag) (important : Tag) (wire : SharedTag) (freshId : Int)
+    (ordinary : wire.role ≠ some .important)
+    (distinct : wire.role = none → ∀ t ∈ catalog, t.system = true → assignable t = true →
+      t.name = wire.name → t.color ≠ wire.color) :
+    (receive catalog important wire freshId).system = false := by
+  let personal := catalog.filter fun t => !t.system && t.name == wire.name
+  have kept (t : Tag) (h : t ∈ personal) : t.system = false := by
+    have := (List.mem_filter.mp h).2
+    simp at this
+    exact this.1
+  unfold receive
+  rw [ite_eq_right ordinary]
+  dsimp only
+  split
+  next t h => exact kept t (List.mem_of_find?_eq_some h)
+  next =>
+    split
+    next t h =>
+      have valid := List.find?_some h
+      simp only [Bool.and_eq_true, beq_iff_eq, Option.isNone_iff_eq_none] at valid
+      exact False.elim (distinct valid.1.1.1.1 t (List.mem_of_find?_eq_some h)
+        valid.1.1.1.2 valid.1.1.2 valid.1.2 valid.2)
+    next =>
+      change (personal.head?.getD _).system = false
+      cases h : personal with
+      | nil => rfl
+      | cons t ts => exact kept t (by rw [h]; simp)
+
+theorem personalNeverResolvesAsSystem (catalog : List Tag) (important : Tag)
+    (name : String) (color : Nat) (freshId : Int) :
+    (receive catalog important ⟨name, color, some .personal⟩ freshId).system = false := by
+  apply distinctColorStaysPersonal <;> simp
+
+-- With identical metadata the old wire cannot distinguish the two tags. An
+-- unmarked label still takes the existing personal match, while both new roles round-trip.
+theorem exactPersonalPrecedesImportant (name : String) (color : Nat) (id freshId : Int)
+    (different : id ≠ -2) :
+    let personal : Tag := ⟨id, false, name, color⟩
+    let important : Tag := ⟨-2, true, name, color⟩
+    let pick := fun wire => receive [important, personal] important wire freshId
+    pick ⟨name, color, none⟩ = personal ∧ pick (exportTag personal) = personal ∧
+    pick (exportTag important) = important ∧ personal.id ≠ important.id := by
+  simp [receive, exportTag, different]
+
+end HistoryReplication
+
+namespace HistoryUI
+
+structure Clip where
+  row : Nat
+  revision : Nat
+  deriving DecidableEq
+
+def quickPaste (visible : Bool) (panel recent : List Clip) (index : Nat) : Option Clip :=
+  (if visible then panel else recent)[index]?
+
+theorem closedPanelUsesRecent (old recent : List Clip) (i : Nat) :
+    quickPaste false old recent i = recent[i]? := by simp [quickPaste]
+
+theorem visiblePanelBounds (panel recent : List Clip) (i : Nat) :
+    (quickPaste true panel recent i).isSome = true ↔ i < panel.length := by
+  simp [quickPaste]
+
+-- A revision denotes a particular loaded object, including its source, even
+-- when the row and content IDs do not change. Ranking observes this snapshot.
+def sameSnapshot (first second : Nat) (old current : List Clip) : Bool :=
+  decide (first = second) && decide (old = current)
+
+theorem changedRevisionInvalidatesRank (first second : Nat) (old current : List Clip)
+    (edited : Clip) (present : edited ∈ current) (fresh : edited ∉ old) :
+    sameSnapshot first second old current = false := by
+  have different : old ≠ current := by rintro rfl; contradiction
+  simp [sameSnapshot, different]
+
+theorem repeatedSearchInvalidatesRank (first second : Nat) (same : List Clip)
+    (newPublication : first ≠ second) : sameSnapshot first second same same = false := by
+  simp [sameSnapshot, newPublication]
+
+def preview (id : Nat) (rows : List Clip) : Option Clip :=
+  rows.find? (fun clip => clip.row == id)
+
+theorem editedCardAndPreview {current ranked : List Clip} {edited : Clip}
+    (order : ranked.Perm current) (present : edited ∈ current)
+    (unique : ∀ c ∈ current, c.row = edited.row → c = edited) :
+    edited ∈ ranked ∧ preview edited.row current = some edited ∧
+      preview edited.row ranked = some edited := by
+  have lookup : ∀ rows : List Clip, rows.Perm current → preview edited.row rows = some edited := by
+    intro rows perm
+    unfold preview
+    cases result : rows.find? (fun c => c.row == edited.row) with
+    | none =>
+      exact False.elim ((List.find?_eq_none.mp result) edited (perm.mem_iff.mpr present) (by simp))
+    | some found =>
+      have same : found.row = edited.row := by simpa using List.find?_some result
+      rw [unique found (perm.mem_iff.mp (List.mem_of_find?_eq_some result)) same]
+  exact ⟨order.mem_iff.mpr present, lookup _ (.refl _), lookup _ order⟩
+
+theorem rowOnlyCacheCounterexample :
+    let old := [Clip.mk 7 0]
+    let edited := [Clip.mk 7 1]
+    old.map Clip.row = edited.map Clip.row ∧ preview 7 old ≠ preview 7 edited := by decide
+
+structure Editor where
+  baseline : String
+  draft : Option String
+  deriving DecidableEq
+
+def finishSave (before submitted latest : String) (succeeded : Bool) : Editor :=
+  if succeeded then ⟨submitted, if latest = submitted then none else some latest⟩
+  else ⟨before, some latest⟩
+
+theorem closesIffCurrentSaved (before submitted latest : String) (ok : Bool) :
+    (finishSave before submitted latest ok).draft = none ↔ ok = true ∧ latest = submitted := by
+  cases ok <;> simp [finishSave]
+
+theorem concurrentTypingSurvives (before submitted latest : String) (changed : latest ≠ submitted) :
+    finishSave before submitted latest true = ⟨submitted, some latest⟩ ∧
+      finishSave submitted latest latest true = ⟨latest, none⟩ := by
+  simp [finishSave, changed]
+
+theorem failedSaveKeepsDraft (before submitted latest : String) :
+    finishSave before submitted latest false = ⟨before, some latest⟩ := by rfl
+
+structure Storage where
+  active : Nat
+  history : Nat → Option (List Clip)
+
+def select (s : Storage) (target : Nat) (openExisting : Bool) : Storage :=
+  if (s.history target).isSome then
+    { s with active := if openExisting then target else s.active }
+  else
+    ⟨target, fun folder => if folder = target then s.history s.active else s.history folder⟩
+
+theorem neverOverwrites (s : Storage) (folder target : Nat) (choice : Bool) (rows : List Clip)
+    (present : s.history folder = some rows) :
+    (select s target choice).history folder = some rows := by
+  by_cases same : folder = target
+  · subst target
+    simp [select, present]
+  · unfold select
+    split <;> simp [same, present]
+
+theorem occupiedNeedsChoice (s : Storage) (target : Nat) (rows : List Clip)
+    (present : s.history target = some rows) :
+    select s target false = s ∧ select s target true = { s with active := target } := by
+  simp [select, present]
+
+theorem emptyCopiesCurrent (s : Storage) (target : Nat) (choice : Bool)
+    (empty : s.history target = none) :
+    let moved := select s target choice
+    moved.active = target ∧ moved.history target = s.history s.active := by
+  simp [select, empty]
+
+def usage (active : Nat) (files : List (Nat × Nat)) :=
+  ((files.filter (fun file => file.1 == active)).map Prod.snd).sum
+
+theorem siblingIgnored (active other size : Nat) (files : List (Nat × Nat)) (distinct : other ≠ active) :
+    usage active ((other, size) :: files) = usage active files := by
+  simp [usage, distinct]
+
+theorem usageBound (active : Nat) (files : List (Nat × Nat)) :
+    usage active files ≤ (files.map Prod.snd).sum := by
+  induction files with
+  | nil => simp [usage]
+  | cons file rest ih =>
+    by_cases same : file.1 = active <;> simp [usage, same] at ih ⊢ <;> omega
+
+end HistoryUI
+
+namespace EditorContinuation
+
+-- Content is the stored clip identity. A duplicate is the row found for the submitted content.
+structure Row where
+  id : Nat
+  content : Nat
+  title : Option String
+  tag : Option Nat
+  deriving DecidableEq
+
+structure Session where
+  generation : Nat
+  saved : Row
+  deriving DecidableEq
+
+def merge (source target : Row) : Row :=
+  { target with title := target.title <|> source.title, tag := target.tag <|> source.tag }
+
+def save (editor : Session) (generation : Nat) (current : Option Row)
+    (submitted : Nat) (duplicate : Option Row) : Option Session :=
+  match current with
+  | none => none
+  | some live =>
+    if editor.generation = generation ∧ editor.saved.id = live.id ∧ editor.saved.content = live.content then
+      let kept := match duplicate with
+        | none => { live with content := submitted }
+        | some target => merge live target
+      some ⟨generation, kept⟩
+    else none
+
+theorem writerIdentity (editor : Session) (g : Nat) (live : Row) (text : Nat) (duplicate : Option Row) :
+    (save editor g (some live) text duplicate).isSome ↔
+      editor.generation = g ∧ editor.saved.id = live.id ∧ editor.saved.content = live.content := by
+  simp [save]
+
+theorem staleEditorCannotSave (editor : Session) (g : Nat) (current duplicate : Option Row) (text : Nat)
+    (changed : editor.generation ≠ g) : save editor g current text duplicate = none := by
+  cases current <;> simp [save, changed]
+
+-- A second save uses the row kept by the first, with the target's title and tag taking precedence.
+-- Reusing the opening session after a merge would reject the same draft.
+theorem collisionResave (g : Nat) (source target : Row) (draft : Nat) (distinct : source.id ≠ target.id) :
+    let opening := Session.mk g source
+    let kept := merge source target
+    let first := save opening g (some source) target.content (some target)
+    first.bind (fun next => save next g (some kept) draft none) =
+      some ⟨g, ⟨target.id, draft, target.title <|> source.title, target.tag <|> source.tag⟩⟩ ∧
+    save opening g (some kept) draft none = none := by
+  simp [save, merge, distinct]
+
+end EditorContinuation
+
+namespace ChatAndTools
+
+-- AIConversationStore serializes commits per store. None is a pending title.
+-- First words are the result of extracting a title from the visible messages.
+structure Chat where
+  title : Option String
+  messages : List Nat
+  deriving DecidableEq
+
+def rename (title : String) (live : Chat) : Chat := { live with title := some title }
+def refresh (words : Option String) (chat : Chat) : Chat := { chat with title := chat.title <|> words }
+def saveTurn (draft live : Chat) : Chat := { draft with title := live.title <|> draft.title }
+
+-- A saved file and the index both carry the displayed text and the presence bit.
+def storeTitle (placeholder : String) (title : Option String) : Bool × String :=
+  (title.isSome, title.getD placeholder)
+
+def readTitle (entry : Bool × String) : Option String :=
+  if entry.1 then some entry.2 else none
+
+theorem titleRoundTrip (placeholder : String) (title : Option String) :
+    readTitle (storeTitle placeholder title) = title := by
+  cases title <;> rfl
+
+theorem firstWordsNameOnlyPendingChats (messages : List Nat) (words : Option String)
+    (chosen : String) (live : Chat) :
+    (refresh words ⟨none, messages⟩).title = words ∧
+    refresh words (rename chosen live) = rename chosen live ∧
+    saveTurn (refresh words ⟨none, messages⟩) ⟨none, []⟩ = ⟨words, messages⟩ := by
+  exact ⟨rfl, rfl, rfl⟩
+
+theorem replyAndRenameCommute (live draft : Chat) (title : String) :
+    saveTurn draft (rename title live) = rename title (saveTurn draft live) ∧
+    saveTurn draft (rename title live) = ⟨some title, draft.messages⟩ := by
+  exact ⟨rfl, rfl⟩
+
+-- A full draft replacement loses every intervening rename that changed its title.
+theorem staleDraftLosesRename (draft live : Chat) (title : String) (changed : some title ≠ draft.title) :
+    draft ≠ saveTurn draft (rename title live) := by
+  exact fun e => changed (congrArg Chat.title e).symm
+
+-- By spelling alone, the two states are indistinguishable and the rename is lost.
+def refreshBySpelling (placeholder words title : String) : String :=
+  if title = placeholder then words else title
+
+theorem placeholderIsAlsoAName (placeholder words : String) (different : words ≠ placeholder) :
+    refreshBySpelling placeholder words placeholder ≠ placeholder ∧
+    (storeTitle placeholder none).2 = (storeTitle placeholder (some placeholder)).2 ∧
+    readTitle (storeTitle placeholder none) ≠ readTitle (storeTitle placeholder (some placeholder)) := by
+  exact ⟨by simpa [refreshBySpelling] using different, rfl, by simp [titleRoundTrip]⟩
+
+example : refreshBySpelling "New Chat" "think 2" "New Chat" = "think 2" ∧
+    saveTurn ⟨some "think 2", [1, 2]⟩ (rename "New Chat" ⟨some "think 2", [1]⟩) =
+      ⟨some "New Chat", [1, 2]⟩ := by decide
+
+-- A path has either no file, or a decodable chat with an optional filesystem
+-- generation. The same generation at the same path must denote the same contents.
+structure Version where
+  generation : Option Nat
+  summary : Nat
+  deriving DecidableEq
+
+def reopen (file cache : Option Version) : Option Nat :=
+  match file, cache with
+  | none, _ => none
+  | some current, none => some current.summary
+  | some current, some old =>
+    if current.generation.isSome && current.generation == old.generation then
+      some old.summary
+    else some current.summary
+
+theorem reopenAfterAnyCacheWrite (files cache : Nat → Option Version)
+    (generationSound : ∀ id current old g, files id = some current → cache id = some old →
+      current.generation = some g → old.generation = some g → old.summary = current.summary) :
+    (fun id => reopen (files id) (cache id)) = (fun id => (files id).map Version.summary) := by
+  funext id
+  cases live : files id with
+  | none => simp [reopen]
+  | some current =>
+    cases prev : cache id with
+    | none => rfl
+    | some old =>
+      cases gen : current.generation with
+      | none => simp [reopen, gen]
+      | some g =>
+        by_cases same : old.generation = some g
+        · simp [reopen, gen, same, generationSound id current old g live prev gen same]
+        · simp [reopen, gen, Ne.symm same]
+
+example : let stale := some (Version.mk (some 1) 7)
+          reopen none stale = none ∧ reopen (some ⟨some 2, 8⟩) stale = some 8 ∧
+          reopen (some ⟨none, 9⟩) none = some 9 ∧ stale.map Version.summary = some 7 := by decide
+
+-- uniqueID stops at the second match. The input is the full key set in any order.
+def uniqueID (isHit : Nat → Bool) (ids : List Nat) : Option Nat :=
+  match ((ids.filter isHit).take 2) with
+  | [one] => some one
+  | _ => none
+
+theorem resolvesExactlyOne (isHit : Nat → Bool) (ids : List Nat) (id : Nat) :
+    uniqueID isHit ids = some id ↔ ids.filter isHit = [id] := by
+  unfold uniqueID
+  generalize ids.filter isHit = hits
+  match hits with
+  | [] | [_] | _ :: _ :: _ => simp
+
+theorem anyPageCapMisses (cap : Nat) :
+    ∃ ids, uniqueID (· == cap) (ids.take cap) = none ∧ uniqueID (· == cap) ids = some cap := by
+  refine ⟨List.range cap ++ [cap], ?_⟩
+  have missed : (List.range cap).filter (· == cap) = [] := by
+    apply List.filter_eq_nil_iff.mpr
+    intro n h
+    have := List.mem_range.mp h
+    simp [Nat.ne_of_lt this]
+  rw [List.take_append_of_le_length (by simp)]
+  simp [uniqueID, missed]
+
+-- AIProviderConfiguration resolves nonempty choices in priority order.
+-- The URL is valid here. Both readiness and the native request use this destination.
+def resolve (overrideChoice pinned catalog : Option Nat) : Option Nat :=
+  overrideChoice <|> pinned <|> catalog
+
+theorem destinationAvailable (o p c : Option Nat) :
+    (resolve o p c).isSome = true ↔ o.isSome = true ∨ p.isSome = true ∨ c.isSome = true := by
+  cases o <;> cases p <;> cases c <;> simp [resolve]
+
+theorem unpinnedModel (model : Nat) (catalog : Option Nat) :
+    resolve (some model) none catalog = some model ∧ resolve none none (some model) = some model := by
+  exact ⟨rfl, rfl⟩
+
+-- mergeToolCalls scans in first-seen order and merges only equal keys. An index
+-- belongs to one response. Payloads abstract the argument fragments before decoding.
+inductive CallKey where
+  | id (n : Nat)
+  | index (n : Nat)
+  deriving DecidableEq
+
+abbrev Calls := List (CallKey × List Nat)
+
+def add (key : CallKey) (part : Nat) : Calls → Calls
+  | [] => [(key, [part])]
+  | (k, parts) :: rest =>
+    if key = k then (k, parts ++ [part]) :: rest else (k, parts) :: add key part rest
+
+def partsOf (key : CallKey) : Calls → List Nat
+  | [] => []
+  | (k, parts) :: rest => if key = k then parts else partsOf key rest
+
+theorem mergeByIdentity (wanted key : CallKey) (part : Nat) (calls : Calls) :
+    partsOf wanted (add key part calls) =
+      partsOf wanted calls ++ (if wanted = key then [part] else []) := by
+  induction calls with
+  | nil => simp [partsOf, add]
+  | cons first rest ih =>
+    obtain ⟨k, parts⟩ := first
+    by_cases same : key = k
+    · subst k
+      by_cases sought : wanted = key <;> simp [add, partsOf, sought]
+    · by_cases sought : wanted = k
+      · subst k
+        simp [add, partsOf, same, Ne.symm same]
+      · simp [add, partsOf, same, sought, ih]
+
+theorem streamedParts (wanted : CallKey) (stream : List (CallKey × Nat)) (calls : Calls) :
+    partsOf wanted (stream.foldl (fun acc piece => add piece.1 piece.2 acc) calls) =
+      partsOf wanted calls ++ stream.filterMap (fun p => if wanted = p.1 then some p.2 else none) := by
+  induction stream generalizing calls with
+  | nil => simp
+  | cons piece tail ih =>
+    rw [List.foldl_cons, ih, mergeByIdentity]
+    by_cases same : wanted = piece.1 <;> simp [same]
+
+theorem callCountBound (key : CallKey) (part : Nat) (calls : Calls) :
+    calls.length ≤ (add key part calls).length ∧ (add key part calls).length ≤ calls.length + 1 := by
+  induction calls with
+  | nil => simp [add]
+  | cons first rest ih =>
+    obtain ⟨k, parts⟩ := first
+    by_cases same : key = k <;> simp [add, same] <;> omega
+
+-- A positional merge of the two one-element records would retain only one call.
+example : add (.id 2) 12 (add (.id 1) 11 []) = [(.id 1, [11]), (.id 2, [12])] := by decide
+
+-- DeckPluginRunner's JS boundary after exception checks and within output size limits.
+-- A pending clipboard write never changes which values count as successful transforms.
+inductive Result where
+  | text (s : String)
+  | other (coerced : String)
+
+def transform (result : Result) (write : Option String) : Option (String × Option String) :=
+  match result with
+  | .text s => some (s, write)
+  | .other _ => none
+
+theorem onlyStringsSucceed (result : Result) (write : Option String) (text : String) :
+    transform result write = some (text, write) ↔ result = .text text := by
+  cases result <;> simp [transform]
+
+example : transform (.other "[object Promise]") none = none ∧
+    transform (.text "[object Promise]") none = some ("[object Promise]", none) := by decide
+
+end ChatAndTools
+
+namespace ArchiveRestore
+
+-- One timestamp group, ordered from newest to oldest by SQLite row ID.
+-- Each step is either a successful insert or a failed decode, preparation or write.
+def insertRows {α : Type} : List (Option α) → List α → Option (List α)
+  | [], staged => some staged
+  | none :: _, _ => none
+  | some row :: rest, staged => insertRows rest (row :: staged)
+
+def commit {α : Type} (before retained : List α) (steps : List (Option α)) : List α :=
+  (insertRows steps retained).getD before
+
+theorem inserted {α : Type} (rows staged : List α) :
+    insertRows (rows.map some) staged = some (rows.reverse ++ staged) := by
+  induction rows generalizing staged with
+  | nil => simp [insertRows]
+  | cons row rest ih => simp [insertRows, ih, List.append_assoc]
+
+theorem failed {α : Type} (done : List α) (rest : List (Option α)) (staged : List α) :
+    insertRows (done.map some ++ none :: rest) staged = none := by
+  induction done generalizing staged with
+  | nil => rfl
+  | cons row tail ih => simp [insertRows, ih]
+
+theorem rollback {α : Type} (before staged done : List α) (rest : List (Option α)) :
+    commit before staged (done.map some ++ none :: rest) = before := by
+  simp [commit, failed]
+
+-- IDs denote the archive's unique content identities. A matching destination row
+-- contributes metadata but its old SQLite row number cannot order the restored copy.
+def restore (before incoming : List Nat) :=
+  commit before (before.filter (fun id => !incoming.contains id)) (incoming.reverse.map some)
+
+theorem orderedMerge (before incoming : List Nat) :
+    restore before incoming = incoming ++ before.filter (fun id => !incoming.contains id) := by
+  unfold restore commit
+  rw [inserted, List.reverse_reverse]
+  rfl
+
+theorem restoredOnce (before incoming : List Nat) (id : Nat) (h : id ∈ incoming) :
+    (restore before incoming).count id = incoming.count id := by
+  have absent : id ∉ before.filter (fun key => !incoming.contains key) := by
+    simp [List.mem_filter, h]
+  rw [orderedMerge, List.count_append, List.count_eq_zero_of_not_mem absent, Nat.add_zero]
+
+theorem tiedMergeCounterexample :
+    restore [1] [1, 2] ≠ [2, 1] ∧ insertRows [some 1, some 2] [] = some [2, 1] := by decide
+
+-- A known, initially synchronized clip may change position while keeping the same
+-- content identity. Model only the fields affected by the outbox's title, tag and
+-- sharing operations, assuming successful transmission and no concurrent edits.
+open HistoryMutations
+
+def published (fields : Fields) : Option (Option String × Int) :=
+  if fields.temporary || fields.tag == 999 then none else some (fields.title, fields.tag)
+
+structure Changes where
+  title : Bool
+  tag : Bool
+  share : Bool
+
+def record (before after : Fields) : Changes :=
+  ⟨before.title != after.title, before.tag != after.tag,
+   (published before).isSome != (published after).isSome⟩
+
+def deliver (before after : Fields) (ops : Changes) : Option (Option String × Int) :=
+  match published before, published after with
+  | none, remote => remote
+  | old, none => if ops.share then none else old
+  | some (title, tag), some (name, group) =>
+    some (if ops.title then name else title, if ops.tag then group else tag)
+
+theorem outboxKeepsMetadata (before after : Fields) :
+    deliver before after (record before after) = published after := by
+  unfold deliver record published
+  split <;> split <;> simp_all <;> grind
+
+theorem copyAloneLeavesOldFields :
+    let before : Fields := ⟨5, some "Before", false⟩
+    let after : Fields := ⟨-2, some "After", false⟩
+    let hidden : Fields := ⟨-1, none, true⟩
+    let copyOnly : Changes := ⟨false, false, false⟩
+    deliver before after copyOnly ≠ published after ∧
+      deliver before hidden copyOnly ≠ published hidden := by decide
+
+end ArchiveRestore
+
+namespace RuleTransforms
+
+-- A script may supply a pending write. Only the owner of the captured generation
+-- can authorize one after the entire fold. A failed operation supplies no change.
+inductive Step where
+  | localText (run : String → Option String)
+  | script (network : Bool) (run : String → Option (String × Option Nat))
+
+structure Copy where
+  text : String
+  pending : Option Nat
+
+def applyLocal (c : Copy) (f : String → Option String) : Copy :=
+  { c with text := (f c.text).getD c.text }
+
+def stack (c : Copy) : Step → Copy
+  | .localText f => applyLocal c f
+  | .script _ _ => c
+
+def history (sensitive : Bool) (c : Copy) : Step → Copy
+  | .localText f => applyLocal c f
+  | .script network f =>
+    if sensitive && network then c else
+    match f c.text with
+    | none => c
+    | some (text, write) => ⟨text, if sensitive then none else write <|> c.pending⟩
+
+def isLocal : Step → Bool
+  | .localText _ => true
+  | .script _ _ => false
+
+theorem eachRuleInOrder (c : Copy) (s : Bool) (first next : List Step) :
+    (first ++ next).foldl (history s) c =
+      next.foldl (history s) (first.foldl (history s) c) := by
+  exact List.foldl_append
+
+theorem stackUsesAllLocalSteps (steps : List Step) (c : Copy) (s : Bool) :
+    steps.foldl stack c = (steps.filter isLocal).foldl (history s) c := by
+  induction steps generalizing c with
+  | nil => rfl
+  | cons step rest ih =>
+    cases step with
+    | localText f => exact ih (applyLocal c f)
+    | script _ _ => exact ih c
+
+theorem noSensitiveWrite (steps : List Step) (text : String) :
+    (steps.foldl (history true) ⟨text, none⟩).pending = none := by
+  induction steps generalizing text with
+  | nil => rfl
+  | cons step rest ih =>
+    cases step with
+    | localText f => exact ih ((f text).getD text)
+    | script network f =>
+      cases network <;> simp [history, ih]
+      split <;> apply ih
+
+theorem networkStepCannotChangeSensitive (c : Copy) (f : String → Option (String × Option Nat)) :
+    history true c (.script true f) = c := by rfl
+
+def publish (c : Copy) (original current : Nat) (authorized : Nat → Bool) : Option Nat :=
+  if original = current then c.pending.filter authorized else none
+
+theorem writeNeedsCurrentGrant (c : Copy) (original current write : Nat) (authorized : Nat → Bool) :
+    publish c original current authorized = some write ↔
+      original = current ∧ c.pending = some write ∧ authorized write = true := by
+  unfold publish
+  split <;> simp_all [Option.filter]
+  grind
+
+theorem orderMatters (text : String) :
+    let a := Step.localText (fun t => some (t ++ "a"))
+    let b := Step.localText (fun t => some (t ++ "b"))
+    ([a, b].foldl stack ⟨text, none⟩).text = (text ++ "a") ++ "b" := by rfl
+
+end RuleTransforms
+
+namespace ShortcutContent
+
+-- Lines represent the nonempty parts of the search index after trimming.
+-- The file metadata prefix is reconstructed from the file payload.
+def recognition (paths index : List String) : List String :=
+  if index.take paths.length = paths then index.drop paths.length else index
+
+theorem noFileMetadata (paths text : List String) :
+    recognition paths (paths ++ text) = text := by simp [recognition]
+
+theorem noCachedRecognition (paths : List String) : recognition paths paths = [] := by simp [recognition]
+
+structure Format where
+  identifier : String
+  fileExtension : String
+  deriving DecidableEq
+
+def imageFile (identify : List UInt8 → Option Format) (source : Option (List UInt8)) :=
+  source.bind fun data => (identify data).map fun format => (data, format)
+
+theorem imageBytesAndType (identify : List UInt8 → Option Format) (source : Option (List UInt8))
+    (data : List UInt8) (format : Format) :
+    imageFile identify source = some (data, format) ↔
+    source = some data ∧ identify data = some format := by
+  cases source <;> simp [imageFile, Option.map_eq_some_iff]
+  grind
+
+structure Link where
+  bytes : List UInt8
+  url : Option String
+
+def recentLinks (xs : List Link) := xs.filterMap Link.url
+
+theorem urlsIgnoreEncoding (xs : List Link) (encode : Link → List UInt8) :
+    recentLinks (xs.map (fun x => { x with bytes := encode x })) = recentLinks xs := by
+  simp [recentLinks, List.filterMap_map, Function.comp_def]
+
+theorem linksInOrder (left right : List Link) (bytes : List UInt8) (url : String) :
+    recentLinks (left ++ ⟨bytes, some url⟩ :: right) =
+      recentLinks left ++ url :: recentLinks right := by
+  simp [recentLinks]
+
+end ShortcutContent
 
 end DeckVerification

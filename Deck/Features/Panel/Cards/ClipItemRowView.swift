@@ -849,7 +849,7 @@ struct ClipItemRowView: View {
         MainWindowController.shared.returnToPreviousApp {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                 ClipboardService.shared.simulatePaste()
-                vm.consumeTemporaryItemIfNeeded(item)
+                ClipboardService.shared.scheduleTemporaryDeletionAfterPaste(item)
             }
         }
     }
@@ -876,7 +876,7 @@ struct ClipItemRowView: View {
             MainWindowController.shared.returnToPreviousApp {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                     ClipboardService.shared.simulatePaste()
-                    vm.consumeTemporaryItemIfNeeded(item)
+                    ClipboardService.shared.scheduleTemporaryDeletionAfterPaste(item)
                 }
             }
         }

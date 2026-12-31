@@ -445,13 +445,36 @@ class Asking(unittest.TestCase):
         deckclip("chats", "delete", chat, "--yes")
         deckclip("chats", "show", chat, code=1)
 
+    def test_renaming_during_an_answer(self):
+        for title in ("Keep this title", "研究笔记 — Résumé", "New Chat"):
+            with self.subTest(title=title):
+                chat = deckclip("-b", "-p", "think 2").strip()
+                deckclip("chats", "rename", chat, title)
+                pending = deckclip("chats", "show", chat, "--json")
+                self.assertTrue(pending["answering"])
+                self.assertEqual(deckclip("chats", "wait", chat), "You said: think 2\n")
+                saved = deckclip("chats", "show", chat, "--json")
+                self.assertEqual((pending["title"], saved["title"]), (title, title))
+                self.assertEqual([it["role"] for it in saved["messages"]], ["user", "assistant"])
+
+    def test_chat_prefixes_beyond_the_first_page(self):
+        first = deckclip("-p", "A chat on another page", "--json")["chat"]["id"]
+        for i in range(100):
+            last = deckclip("-p", f"A more recent chat {i}", "--json")["chat"]["id"]
+        found = deckclip("chats", "list", "A chat on another page", "--json")["chats"]
+        self.assertEqual([chat["id"] for chat in found], [first])
+        self.assertEqual(deckclip("chats", "show", first[:8].lower(), "--json")["id"], first)
+        self.assertEqual(deckclip("chats", "show", "last", "--json")["id"], last)
+
     def test_stopping(self):
         chat = deckclip("-b", "-p", "slowly please").strip()
         time.sleep(0.6)
         deckclip("-r", chat, "-p", "too early", code=1)
+        deckclip("chats", "rename", chat, "Interrupted")
         # Stopping needs no access to the history, so it shows nothing of it.
         self.assertEqual(deckclip("chats", "stop", chat, "--json"), {"stopped": True})
         self.assertIn("word1", deckclip("chats", "wait", chat))
+        self.assertEqual(deckclip("chats", "show", chat, "--json")["title"], "Interrupted")
         # What a script had done is in the chat, for the model to know when it goes on.
         chat = deckclip("-b", "-p", 'script await tools.write_clipboard({ text: "before the stop" }); for (;;) {}').strip()
         time.sleep(1)
@@ -485,6 +508,9 @@ class Asking(unittest.TestCase):
         seen = deckclip("-p", "look", "-f", path, "-m", "stand-in-vision")
         self.assertIn("You said: look", seen)
         self.assertIn("I see data:image/png;base64", seen)
+        alone = deckclip("-p", "", "-f", path, "-m", "stand-in-vision", "--json")
+        saved = deckclip("chats", "show", alone["chat"]["id"], "--json")
+        self.assertEqual(saved["title"], "You said:")
         # A model that cannot see is told that there is nothing to read in it.
         self.assertIn("There is no text in it", deckclip("-p", "look", "-f", path))
 

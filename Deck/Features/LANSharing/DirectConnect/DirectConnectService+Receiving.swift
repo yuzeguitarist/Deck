@@ -381,10 +381,7 @@ extension DirectConnectService {
         )
 
         if isSecureAuthenticated {
-            if let tagName = payload.tagName, !tagName.isEmpty,
-               let tagColor = payload.tagColor, !tagColor.isEmpty {
-                item.tagId = ensureTagExistsAndReturnId(name: tagName, colorHex: tagColor)
-            }
+            if let tag = payload.tag { item.tagId = DeckViewModel.shared.tagForReceivedItem(tag).id }
             onDataReceived?(item, peer)
             log.info("DirectConnect v3: Received authenticated item from \(peer.displayName)")
             return
@@ -402,10 +399,7 @@ extension DirectConnectService {
             callback(pendingReceive) { [weak self] accepted in
                 guard let self else { return }
                 if accepted && !self.isSecurityModeEnabled && DeckUserDefaults.lanSharingEnabled {
-                    if let tagName = payload.tagName, !tagName.isEmpty,
-                       let tagColor = payload.tagColor, !tagColor.isEmpty {
-                        item.tagId = self.ensureTagExistsAndReturnId(name: tagName, colorHex: tagColor)
-                    }
+                    if let tag = payload.tag { item.tagId = DeckViewModel.shared.tagForReceivedItem(tag).id }
                     self.onDataReceived?(item, peer)
                     log.info("DirectConnect v3: Accepted item from \(peer.displayName)")
                 } else {
@@ -427,8 +421,7 @@ extension DirectConnectService {
         let contentLength: Int
         let timestamp: Int64
         let appName: String
-        let tagName: String?
-        let tagColor: String?
+        let tag: LANSharedTag?
     }
 
     private enum ProcessCompletedStreamResult: Sendable {
@@ -537,10 +530,7 @@ extension DirectConnectService {
                         tagId: -1,
                         receivedFromLAN: true
                     )
-                    if let tagName = processed.tagName, !tagName.isEmpty,
-                       let tagColor = processed.tagColor, !tagColor.isEmpty {
-                        item.tagId = service.ensureTagExistsAndReturnId(name: tagName, colorHex: tagColor)
-                    }
+                    if let tag = processed.tag { item.tagId = DeckViewModel.shared.tagForReceivedItem(tag).id }
                     service.onDataReceived?(item, peer)
                     log.info("DirectConnect v3: Delivered streamed item from \(peer.displayName)")
                 }
@@ -589,8 +579,7 @@ extension DirectConnectService {
                         contentLength: max(start.contentLength, fileListData.count),
                         timestamp: start.timestamp,
                         appName: start.appName,
-                        tagName: start.tagName,
-                        tagColor: start.tagColor
+                        tag: start.tag
                     )
                 )
 
@@ -619,8 +608,7 @@ extension DirectConnectService {
                         contentLength: finalLength,
                         timestamp: start.timestamp,
                         appName: start.appName,
-                        tagName: start.tagName,
-                        tagColor: start.tagColor
+                        tag: start.tag
                     )
                 )
 
@@ -678,27 +666,5 @@ extension DirectConnectService {
         case .code:
             return NSLocalizedString("代码片段", comment: "Direct connect preview code snippet")
         }
-    }
-
-    private func ensureTagExistsAndReturnId(name: String, colorHex: String) -> Int {
-        let allTags = DeckTag.systemTags + DeckUserDefaults.userTags
-        if let existing = allTags.first(where: { $0.name == name }) {
-            return existing.id
-        }
-
-        var userTags = DeckUserDefaults.userTags
-        let maxUserId = userTags.map(\.id).max() ?? 4
-        let colorIndex = DeckTag.colorIndex(from: colorHex)
-        let newTag = DeckTag(id: maxUserId + 1, name: name, colorIndex: colorIndex, isSystem: false)
-        userTags.append(newTag)
-        DeckUserDefaults.userTags = userTags
-
-        var order = DeckUserDefaults.tagDisplayOrder
-        if !order.contains(newTag.id) {
-            order.append(newTag.id)
-            DeckUserDefaults.tagDisplayOrder = order
-        }
-
-        return newTag.id
     }
 }

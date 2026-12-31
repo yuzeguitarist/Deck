@@ -9,7 +9,7 @@ import os.lock
 final class PanelHistoryEdits {
     struct Batch {
         let snapshot: DeckSQLManager.DeletedClips
-        let selection: [(id: Int64, uniqueId: String)]
+        let selection: [Int64]
         let window: HistoryWindow<ClipboardItem>.Edges?
     }
 

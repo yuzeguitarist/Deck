@@ -19,6 +19,7 @@ extension DeckSQLManager {
         let rows: Data
         let blobs: [Int64: BlobStorage.DeletedBlob]
         let tags: [Int: String]
+        let states: [DeletionState]
         let bytes: Int
     }
 
@@ -50,21 +51,20 @@ extension DeckSQLManager {
             if budget != nil { try db.execute("ATTACH DATABASE ':memory:' AS removal") }
             defer { if budget != nil { try? db.execute("DETACH DATABASE removal") } }
             do {
-                let deletion = try Self.deleteRows(selected, using: db, isUpkeep: false, beforeDeleting: { files in
-                    let rows = try db.prepareRowIterator(selected.select(Col.id, Col.uniqueId, Col.tagId))
-                    var count = 0
+                let deletion = try self.deleteRows(selected, using: db, isUpkeep: false, beforeDeleting: {
+                    let rows = try db.prepareRowIterator(selected.select(Col.id, Col.uniqueId, Col.tagId, Col.isTemporary))
+                    var states: [DeletionState] = []
                     while let row = try rows.failableNext() {
-                        let id = try row.get(Col.id), stored = try row.get(Col.uniqueId)
-                        let identity = stored.isEmpty ? self.pendingUniqueIdBackfill[id] : stored
-                        guard let identity, request.identities[id] == identity else { throw CancellationError() }
-                        if stored.isEmpty { pending[id] = identity }
-                        let tag = try row.get(Col.tagId)
-                        tags[tag] = tagIdentities.global(for: tag)
-                        count += 1
+                        let state = try self.deletionState(row)
+                        guard !state.uniqueId.isEmpty, request.identities[state.id] == state.uniqueId else { throw CancellationError() }
+                        if try row.get(Col.uniqueId).isEmpty { pending[state.id] = state.uniqueId }
+                        tags[state.tagId] = tagIdentities.global(for: state.tagId)
+                        states.append(state)
                     }
-                    guard count == request.identities.count else { throw CancellationError() }
-                    guard let budget else { return count }
+                    guard states.count == request.identities.count else { throw CancellationError() }
+                    guard let budget else { return states.count }
                     // A file path alone cannot bring back a file that Deck is about to remove.
+                    let files = try Self.fileClipIDs(selected, using: db)
                     let received = ReceivedFiles(storage: directory.path)
                     let lan = URL(fileURLWithPath: LANReceivedCleanup.receivedRootPath(underStorageDirectory: directory.path))
                         .resolvingSymlinksInPath().standardizedFileURL
@@ -75,15 +75,14 @@ extension DeckSQLManager {
                     }
                     do {
                         snapshot = try Self.saveDeletion(in: db, condition: condition, request: request, pending: pending, tags: tags,
-                                                         directory: directory, budget: budget)
+                                                         states: states, directory: directory, budget: budget)
                     } catch where error is UndoUnavailable || sqlite3_errcode(db.handle) == SQLITE_FULL {
                         // Even SQLITE_FULL on the in-memory pager may roll the transaction back itself.
                         needsConfirmation = true
                         throw error
                     }
-                    return count
+                    return states.count
                 })
-                self.removePendingUniqueIdsIfMatching(pending)
                 self.invalidateSearchCache(ids: Array(request.identities.keys))
                 return .deleted(snapshot, deletion)
             } catch where needsConfirmation {
@@ -97,7 +96,7 @@ extension DeckSQLManager {
 
     private static nonisolated func saveDeletion(
         in db: Connection, condition: String, request: PanelDeletion, pending: [Int64: String],
-        tags: [Int: String], directory: URL, budget: Int
+        tags: [Int: String], states: [DeletionState], directory: URL, budget: Int
     ) throws -> DeletedClips {
         guard let page = try db.scalar("PRAGMA removal.page_size") as? Int64, page > 0 else { throw CancellationError() }
         guard budget >= page else { throw UndoUnavailable.exceedsBudget }
@@ -126,18 +125,18 @@ extension DeckSQLManager {
             blobs[id] = blob
         }
         return DeletedClips(generation: request.generation, encrypted: DeckUserDefaults.securityModeEnabled,
-                            rows: rows, blobs: blobs, tags: tags, bytes: bytes)
+                            rows: rows, blobs: blobs, tags: tags, states: states, bytes: bytes)
     }
 
     /// Live rows win. The insert triggers rebuild full text search and tell sync about the restoration.
     nonisolated func restoreDeletion(_ snapshot: DeletedClips, canRestore: @escaping @Sendable () -> Bool) async -> [Int64]? {
-        let storage = await BlobStorage.shared
+        let storage = BlobStorage.shared
         var lease: BlobStorage.LifecycleLease?
         var reservations: BlobStorage.ImportNameReservations?
         if !snapshot.blobs.isEmpty {
             guard let held = await BlobStorage.acquireExclusiveLease() else { return nil }
             lease = held
-            reservations = await BlobStorage.importNameReservations(
+            reservations = BlobStorage.importNameReservations(
                 for: Set(snapshot.blobs.values.map(\.filename)), in: held.storageDirectory
             )
         }

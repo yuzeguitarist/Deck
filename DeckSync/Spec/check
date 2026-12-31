@@ -5,11 +5,6 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION=1.8.0
-SHA256=660e7b331afbf57249801377f8352d12d953c838bf94e1dedd6b4c42bc6766c8
-CACHE="${DECK_TOOLS:-$HOME/Library/Caches/deck-tools}"
-JAR="$CACHE/tla2tools-$VERSION-$SHA256.jar"
-
 if [ -n "${CI:-}" ]; then
     WORKERS=auto
 else
@@ -17,21 +12,7 @@ else
     renice -n 19 -p $$ > /dev/null
 fi
 
-mkdir -p "$CACHE"
-if [ -f "$JAR" ] && ! echo "$SHA256  $JAR" | shasum -a 256 -c --quiet 2>/dev/null; then
-    rm -f "$JAR"
-fi
-if [ ! -f "$JAR" ]; then
-    tmp="$(mktemp "$CACHE/tla2tools-$VERSION.XXXXXX")"
-    trap 'rm -f "$tmp"' EXIT
-    curl -fsSL --retry 3 -o "$tmp" \
-        "https://github.com/tlaplus/tlaplus/releases/download/v$VERSION/tla2tools.jar"
-    echo "$SHA256  $tmp" | shasum -a 256 -c --quiet
-    mv -f "$tmp" "$JAR"
-    trap - EXIT
-fi
-echo "$SHA256  $JAR" | shasum -a 256 -c --quiet
-
+JAR="$(../../verification/tla/resolve-tlc)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 failed=0

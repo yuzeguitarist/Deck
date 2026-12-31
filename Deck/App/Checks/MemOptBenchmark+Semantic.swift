@@ -318,26 +318,20 @@ extension MemOptBenchmark {
     }
 
     static func waitForEmbeddings(dbPath: String, timeout: TimeInterval) async -> Bool {
-        let start = Date()
-        var stable = 0
-        var previousMissing = Int64.min
-        while Date().timeIntervalSince(start) < timeout {
+        let manager = DeckSQLManager.shared
+        let deadline = ContinuousClock.now + .seconds(timeout)
+        while true {
             let counts = dbCounts(dbPath)
-            let missing = counts.items - counts.embedded
-            if counts.items > 0, missing <= 0 {
-                stable += 1
-                if stable >= 2 { return true }
-            } else if missing == previousMissing {
-                stable += 1
-            } else {
-                stable = 0
+            // Embeddings and their vector index commit in separate transactions.
+            if counts.items > 0, counts.embedded == counts.items,
+               manager.semanticEmbeddingBackfillStateQueue.sync(execute: { !manager.semanticEmbeddingBackfillInProgress }),
+               manager.vecBackfillStateQueue.sync(execute: { !manager.vecBackfillInProgress }) {
+                return true
             }
-            previousMissing = missing
-            print("MEMOPT_PROGRESS embeddings missing=\(missing) items=\(counts.items)")
-            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard ContinuousClock.now < deadline else { return false }
+            print("MEMOPT_PROGRESS embeddings missing=\(counts.items - counts.embedded) items=\(counts.items)")
+            try? await Task.sleep(for: .milliseconds(400))
         }
-        let counts = dbCounts(dbPath)
-        return counts.items > 0 && counts.embedded >= counts.items
     }
 }
 #endif

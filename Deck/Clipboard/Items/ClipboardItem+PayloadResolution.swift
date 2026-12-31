@@ -364,6 +364,25 @@ extension ClipboardItem {
         )
     }
 
+    func replacingPlainText(_ text: String) -> ClipboardItem {
+        let attributed = NSAttributedString(string: text)
+        return ClipboardItem(
+            pasteboardType: .string,
+            data: Data(text.utf8),
+            previewData: Self.makePreviewData(from: attributed, type: .string),
+            timestamp: timestamp,
+            appPath: appPath,
+            appName: appName,
+            sourceAnchor: sourceAnchor,
+            searchText: text,
+            contentLength: attributed.length,
+            tagId: tagId,
+            isTemporary: isTemporary,
+            receivedFromLAN: receivedFromLAN,
+            id: id
+        )
+    }
+
     nonisolated private static func makePreviewData(from attributed: NSAttributedString, type: PasteboardType) -> Data? {
         let previewAttr = attributed.length > 250
             ? attributed.attributedSubstring(from: NSRange(location: 0, length: 250))

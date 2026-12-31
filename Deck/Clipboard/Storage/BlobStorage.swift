@@ -8,7 +8,7 @@ import Foundation
 import os.lock
 
 final class BlobStorage: Sendable {
-    static let shared = BlobStorage()
+    nonisolated static let shared = BlobStorage()
 
     /// Avoid double-write (.atomic) for large blobs to reduce disk IO & energy use.
 
@@ -51,10 +51,6 @@ final class BlobStorage: Sendable {
         await acquireLease(in: storageDirectory, operation: LOCK_SH)
     }
 
-    static nonisolated func acquireImportLease() async -> LifecycleLease? {
-        await acquireLease(in: nil, operation: LOCK_EX)
-    }
-
     static nonisolated func acquireExclusiveLease(in storageDirectory: URL? = nil) async -> LifecycleLease? {
         await acquireLease(in: storageDirectory, operation: LOCK_EX)
     }
@@ -70,7 +66,7 @@ final class BlobStorage: Sendable {
         }
     }
 
-    private init() {}
+    private nonisolated init() {}
 
     private nonisolated var baseDirectory: URL {
         // Use the same storage path as the database
@@ -186,39 +182,31 @@ final class BlobStorage: Sendable {
 
     static nonisolated func importNameReservations(
         for filenames: Set<String>, in storageDirectory: URL
-    ) async -> ImportNameReservations {
+    ) -> ImportNameReservations {
         guard !filenames.isEmpty else {
             return ImportNameReservations(caseSensitive: false, occupied: [], volumeSupportsHardLinks: nil)
         }
-        return await Task.detached(priority: .utility) {
-            let directory = storageDirectory.appendingPathComponent("Blobs", isDirectory: true)
-            let volumeKeys: Set<URLResourceKey> = [.volumeSupportsCaseSensitiveNamesKey, .volumeSupportsHardLinksKey]
-            let volume = (try? directory.resourceValues(forKeys: volumeKeys))
-                ?? (try? storageDirectory.resourceValues(forKeys: volumeKeys))
-            let caseSensitive = volume?.volumeSupportsCaseSensitiveNames == true
-            let candidates = Set(filenames.map { comparisonName($0, caseSensitive: caseSensitive) })
-            let occupied = try? DeckSQLManager.referencedBlobNames(
-                in: storageDirectory, caseSensitive: caseSensitive, matching: candidates
-            )
-            return ImportNameReservations(
-                caseSensitive: caseSensitive,
-                occupied: occupied,
-                volumeSupportsHardLinks: volume?.volumeSupportsHardLinks
-            )
-        }.value
+        let directory = storageDirectory.appendingPathComponent("Blobs", isDirectory: true)
+        let volumeKeys: Set<URLResourceKey> = [.volumeSupportsCaseSensitiveNamesKey, .volumeSupportsHardLinksKey]
+        let volume = (try? directory.resourceValues(forKeys: volumeKeys))
+            ?? (try? storageDirectory.resourceValues(forKeys: volumeKeys))
+        let caseSensitive = volume?.volumeSupportsCaseSensitiveNames == true
+        let candidates = Set(filenames.map { comparisonName($0, caseSensitive: caseSensitive) })
+        let occupied = try? DeckSQLManager.referencedBlobNames(
+            in: storageDirectory, caseSensitive: caseSensitive, matching: candidates
+        )
+        return ImportNameReservations(
+            caseSensitive: caseSensitive,
+            occupied: occupied,
+            volumeSupportsHardLinks: volume?.volumeSupportsHardLinks
+        )
     }
 
-    nonisolated func storeForImport(
+    nonisolated func publishImportBlob(
         data: Data, uniqueId: String, key: SymmetricKey?, lease: LifecycleLease, reservations: ImportNameReservations
-    ) async -> (path: String, created: Bool)? {
+    ) -> (path: String, created: Bool)? {
         guard let filename = Self.blobFilename(uniqueId: uniqueId, encrypt: key != nil) else { return nil }
-        return await withCheckedContinuation { continuation in
-            ioQueue.async {
-                continuation.resume(returning: self.publishBlob(
-                    data: data, filename: filename, key: key, lease: lease, reservations: reservations
-                ))
-            }
-        }
+        return publishBlob(data: data, filename: filename, key: key, lease: lease, reservations: reservations)
     }
 
     private nonisolated func publishBlob(

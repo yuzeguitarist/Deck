@@ -104,7 +104,7 @@ extension MemOptBenchmark {
                     timestamp: 1_700_000_000_001, appPath: "", appName: "MemOpt",
                     searchText: text, contentLength: text.utf8.count
                 )
-                await store.receiveGroup(name: incomingTag.name, colorHex: incomingTag.colorHex, items: [incoming])
+                await store.receiveGroup(.init(name: incomingTag.name, colorHex: incomingTag.colorHex, role: nil), items: [incoming])
                 guard let incomingID = incoming.id, incomingID > 0,
                       store.hasMoreData, store.items.map(\.uniqueId) == Array(expectedIDs.prefix(firstPageSize)),
                       await manager.delete(id: incomingID) != nil else {
