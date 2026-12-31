@@ -19,9 +19,8 @@ struct HistoryListView: View {
     @State var pagingReadyPublication: UInt64?
     @State var deferredPagingPublication: UInt64?
     @State var keyboardHandlerKey = "historyNavigation-\(UUID().uuidString)"
-    @State var horizontallyBlurringItemIDs: Set<Int64> = []
-    @State var horizontallyFadingItemIDs: Set<Int64> = []
-    @State var horizontallyCollapsingItemIDs: Set<Int64> = []
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @State var historyEdit: HistoryEdit?
     @State var isFeedbackSurveyCardBlurring = false
     @State var isFeedbackSurveyCardFading = false
     @State var isFeedbackSurveyCardCollapsing = false
@@ -86,6 +85,14 @@ struct HistoryListView: View {
             return rankedHistory.items
         }
         return dataStore.items
+    }
+
+    var activeHistoryEdit: HistoryEdit? {
+        guard let historyEdit, dataStore.isPanelActive,
+              historyEdit.publication == dataStore.searchPublicationSerial else { return nil }
+        // A ranked list may still show the previous order for one update.
+        if let removed = historyEdit.removing, displayItems.contains(where: { $0.id == removed }) { return nil }
+        return historyEdit
     }
 
     /// The order in which an item of several selected ones is pasted.
@@ -168,6 +175,9 @@ struct HistoryListView: View {
             updateAdaptiveInitialPageSizeHint()
             reevaluateAutomaticPagingIfNeeded()
         }
+        .onChange(of: activeHistoryEdit?.id) { _, edit in
+            if edit != nil { historyEdit = nil }
+        }
         .onChange(of: selectedId) { _, newId in
             vm.focusedHistoryItemID = newId ?? nil
         }
@@ -180,6 +190,7 @@ struct HistoryListView: View {
                 updateAdaptiveInitialPageSizeHint()
                 reevaluateAutomaticPagingIfNeeded()
             } else {
+                historyEdit = nil
                 rankedHistory = nil
                 contextSnapshot = nil
                 interaction.lastVisibleRange = nil

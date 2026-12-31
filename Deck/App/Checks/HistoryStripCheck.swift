@@ -87,10 +87,72 @@ enum HistoryStripCheck {
         try await checkWheelRouting(in: strip, window: window, problems: &problems)
         try checkWheelJitter()
         try checkFractionalWheelRouting()
+        try checkHistoryMotion()
         try await checkRealIOSurfaceOwnershipAndTextFlush(window: window, problems: &problems)
 
         if !problems.isEmpty { throw Failure(description: problems.joined(separator: "\n")) }
         print("HISTORY_STRIP_OK")
+    }
+
+    /// Inspect the installed Core Animation transactions before the run loop can advance them.
+    private static func checkHistoryMotion() throws {
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
+        let document = NSView(frame: scroll.bounds)
+        scroll.documentView = document
+        let neighbour = VerticalHistoryRowView(frame: NSRect(x: 240, y: 140, width: 80, height: 50))
+        let restored = HorizontalHistoryCardView(frame: neighbour.frame)
+        restored.cardRect = restored.bounds
+        let offscreen = NSView(frame: neighbour.frame.offsetBy(dx: scroll.bounds.width, dy: 0))
+        for cell in [neighbour, restored, offscreen] {
+            cell.wantsLayer = true
+            document.addSubview(cell)
+        }
+        offscreen.alphaValue = 0
+        func id(_ cell: NSView) -> Int64 { cell === neighbour ? 1 : cell === restored ? 2 : 3 }
+        func acceptsClick(_ cell: NSView) -> Bool {
+            cell.hitTest(NSPoint(x: cell.frame.midX, y: cell.frame.midY)) != nil
+        }
+        func animation(_ view: NSView, _ path: String) -> CABasicAnimation? {
+            guard let layer = view.layer else { return nil }
+            return layer.animationKeys()?.compactMap { layer.animation(forKey: $0) as? CABasicAnimation }.first { $0.keyPath == path }
+        }
+        let edit = HistoryEdit(publication: 1, animated: true)
+        let reduced = HistoryEdit(publication: 1, animated: false)
+        let cells = [0: neighbour]
+        guard HistoryEditAnimation(nil, in: scroll, cells: cells, id: id) == nil,
+              HistoryEditAnimation(edit.after(edit), in: scroll, cells: cells, id: id) == nil,
+              HistoryEditAnimation(reduced, in: scroll, cells: cells, id: id) == nil else {
+            throw Failure(description: "an unrelated refresh replayed an edit")
+        }
+        let steps = [CGPoint(x: 190, y: 0), CGPoint(x: 0, y: 71)]
+        for (step, fraction) in steps.flatMap({ step in [1.0, 0.25, 2.0].map { (step, $0) } }) {
+            let delta = CGPoint(x: step.x * fraction, y: step.y * fraction)
+            let start = neighbour.frame.origin
+            let move = HistoryEditAnimation(edit.after(nil), in: scroll, cells: cells, id: id)
+            neighbour.setFrameOrigin(CGPoint(x: start.x - delta.x, y: start.y - delta.y))
+            move?.play(in: scroll, pitch: hypot(step.x, step.y), cells: [0: restored, 1: neighbour, 2: offscreen], id: id) {}
+            guard animation(offscreen, "opacity") == nil else {
+                throw Failure(description: "an edit overrode visibility while scrolling a new cell into view")
+            }
+            guard move?.keeps(1) == true, move?.keeps(2) == false,
+                  let shift = animation(neighbour, "position"), shift.isAdditive,
+                  shift.duration == Const.hideDuration * min(1, fraction),
+                  (shift.fromValue as? NSValue)?.pointValue == delta, (shift.toValue as? NSValue)?.pointValue == .zero,
+                  let fade = animation(restored, "opacity"), (fade.fromValue as? NSNumber)?.floatValue == 0,
+                  (fade.toValue as? NSNumber)?.floatValue == 1, fade.beginTime >= shift.beginTime + shift.duration else {
+                throw Failure(description: "the returning clip did not wait for its slot along \(delta)")
+            }
+            for cell in [neighbour, restored] as [NSView] {
+                guard !acceptsClick(cell) else {
+                    throw Failure(description: "a click on unoccupied space would activate \(type(of: cell)) during an edit")
+                }
+                HistoryEditAnimation.reset(cell)
+                guard animation(cell, "position") == nil, animation(cell, "opacity") == nil, acceptsClick(cell) else {
+                    throw Failure(description: "a reused view inherited an animation")
+                }
+            }
+            neighbour.setFrameOrigin(start)
+        }
     }
 
     /// Exercises real `HorizontalHistoryCardView` + `CardSurfacePool` + `CardImageSurfaceNSView`
@@ -169,7 +231,7 @@ enum HistoryStripCheck {
             card.configure(
                 item: item, cardSize: 240, trailingSpacing: 12,
                 isSelected: false, quickPasteNumber: nil, queuePosition: nil, selectionNumber: nil,
-                isBlurred: false, isFading: false, isWidthCollapsing: false, isPreviewActive: false,
+                isPreviewActive: false,
                 dwellGeneration: 1, backingScale: 2.0,
                 onTap: { _ in }, onTogglePreview: { _ in }, onDelete: { _ in }
             )
@@ -216,7 +278,7 @@ enum HistoryStripCheck {
         card0.configure(
             item: items[1], cardSize: 240, trailingSpacing: 12,
             isSelected: false, quickPasteNumber: nil, queuePosition: nil, selectionNumber: nil,
-            isBlurred: false, isFading: false, isWidthCollapsing: false, isPreviewActive: false,
+            isPreviewActive: false,
             dwellGeneration: 2, backingScale: 2.0,
             onTap: { _ in }, onTogglePreview: { _ in }, onDelete: { _ in }
         )
@@ -261,7 +323,7 @@ enum HistoryStripCheck {
         offWindowCard.configure(
             item: textItem, cardSize: 240, trailingSpacing: 12,
             isSelected: false, quickPasteNumber: nil, queuePosition: nil, selectionNumber: nil,
-            isBlurred: false, isFading: false, isWidthCollapsing: false, isPreviewActive: false,
+            isPreviewActive: false,
             dwellGeneration: 1, backingScale: 2.0,
             onTap: { _ in }, onTogglePreview: { _ in }, onDelete: { _ in }
         )

@@ -4733,6 +4733,48 @@ theorem roundTrip (rows : List Clip) (selected : Clip → Bool)
 
 end HistoryDeletion
 
+-- HistoryViewportPagingPolicy.origin along either axis, in fixed-point screen units.
+namespace HistoryReveal
+
+def origin (start stop old extent : Int) : Int :=
+  min start (max old (stop - extent))
+
+theorem visibleAndNearest (start stop old extent : Int) (fits : stop - start ≤ extent) :
+    let dest := origin start stop old extent
+    dest ≤ start ∧ stop ≤ dest + extent ∧
+      ∀ other : Int, other ≤ start → stop ≤ other + extent → (dest - old).natAbs ≤ (other - old).natAbs := by
+  dsimp only [origin]
+  refine ⟨by omega, by omega, ?_⟩
+  intro other left right
+  omega
+
+theorem visibleStays (start stop old extent : Int) (left : old ≤ start) (right : stop ≤ old + extent) :
+    origin start stop old extent = old := by
+  unfold origin
+  omega
+
+theorem oversized (start stop old extent : Int) (large : extent < stop - start) :
+    origin start stop old extent = start := by
+  unfold origin
+  omega
+
+theorem slideStartsInPlace (previous oldOrigin current newOrigin : Int) :
+    let offset := previous - oldOrigin - current + newOrigin
+    current + offset - newOrigin = previous - oldOrigin := by
+  dsimp
+  omega
+
+-- Express both edges in units of the common denominator for any rational eased progress.
+theorem neighboursStayApart (oldEnd oldStart newEnd newStart elapsed total : Int)
+    (before : oldEnd ≤ oldStart) (after : newEnd ≤ newStart)
+    (begun : 0 ≤ elapsed) (bounded : elapsed ≤ total) :
+    (total - elapsed) * oldEnd + elapsed * newEnd ≤
+      (total - elapsed) * oldStart + elapsed * newStart := by
+  exact Int.add_le_add (Int.mul_le_mul_of_nonneg_left before (by omega))
+    (Int.mul_le_mul_of_nonneg_left after begun)
+
+end HistoryReveal
+
 namespace HistoryMutations
 
 -- An open database generation and SQLite's row number identify a deadline's owner.

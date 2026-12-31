@@ -44,19 +44,25 @@ enum PanelCheck {
         DeckUserDefaults.pasteDirectly = false
         DeckUserDefaults.contextAwareEnabled = false
         let run = environment["DECK_MEMOPT_RUN"]
-        if run == "history-edits" {
+        if run == "history-edits" || run == "shortcuts" || run == "undo" || run == "history-motion" {
             MainWindowController.isStaged = true
-            try await historyEdits(manager)
-            return try finish()
-        }
-        if run == "shortcuts" || run == "undo" {
-            MainWindowController.isStaged = true
+            guard let window = panel.window, !window.canBecomeKey, !window.canBecomeMain else {
+                throw Failure(description: "a staged history panel could take keyboard focus")
+            }
+            if run == "history-edits" {
+                try await historyEdits(manager)
+                return try finish()
+            }
             panel.viewController.reduceMotionOverride = false
             if run == "shortcuts" {
                 try await rapidToggles()
                 try await reopening()
             }
             _ = try await fill(manager)
+            if run == "history-motion" {
+                try await filmHistoryEdits(output)
+                return try finish()
+            }
             try await undoDeletion(manager)
             return try finish()
         }
@@ -351,7 +357,7 @@ enum PanelCheck {
         row.configure(item: clip, isCompact: false, isSelected: true, quickPasteNumber: nil,
                       selectionNumber: 1, queuePosition: nil, allowAsyncLoad: false)
         card.configure(item: clip, cardSize: frame.width, trailingSpacing: 0, isSelected: true, quickPasteNumber: nil,
-                       queuePosition: nil, selectionNumber: 1, isBlurred: false, isFading: false, isWidthCollapsing: false,
+                       queuePosition: nil, selectionNumber: 1,
                        isPreviewActive: false, dwellGeneration: 0, backingScale: 2, onTap: tap, onTogglePreview: { _ in }, onDelete: { _ in })
         let views: [NSView] = [row, card]
         for view in views {

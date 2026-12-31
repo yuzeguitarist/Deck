@@ -8,12 +8,11 @@ extension HistoryListView {
     func handleItemsChanged() {
         let searchPublication = dataStore.searchPublicationSerial
         let didPublishSearch = searchPublication != interaction.appliedSearchPublication
-        let restored = interaction.restoredSelection.flatMap { $0.publication == searchPublication ? $0.ids : nil }
+        let restored = interaction.restoredSelection.flatMap { $0.publication == searchPublication ? $0 : nil }
         if didPublishSearch { interaction.restoredSelection = nil }
         interaction.appliedSearchPublication = searchPublication
         guard dataStore.isPanelVisibleOrPresenting else { return }
 
-        pruneHorizontalRemovalState()
         if !vm.markedItemIDs.isEmpty {
             let loaded = Set(dataStore.items.compactMap(\.id))
             let marked = vm.markedItemIDs.filter(loaded.contains)
@@ -45,7 +44,7 @@ extension HistoryListView {
             interaction.listJumpTask?.cancel()
             interaction.lastSelectionWasRepeating = false
             interaction.pendingSelectionScrollDelay = nil
-            interaction.suppressNextSelectionScroll = false
+            interaction.positionedSelectionID = nil
             interaction.lastTapId = nil
             if let restored {
                 if selectRestored(restored) { return }
@@ -119,15 +118,5 @@ extension HistoryListView {
             guard let selected = selectedId, !displayItems.contains(where: { $0.id == selected }) else { return }
             selectedId = displayItems.first?.id
         }
-    }
-
-    func pruneHorizontalRemovalState() {
-        guard !horizontallyBlurringItemIDs.isEmpty ||
-            !horizontallyFadingItemIDs.isEmpty ||
-            !horizontallyCollapsingItemIDs.isEmpty else { return }
-        let currentIDs = Set(dataStore.items.compactMap(\.id))
-        horizontallyBlurringItemIDs.formIntersection(currentIDs)
-        horizontallyFadingItemIDs.formIntersection(currentIDs)
-        horizontallyCollapsingItemIDs.formIntersection(currentIDs)
     }
 }

@@ -144,9 +144,7 @@ extension HistoryListView {
             markedOrder: vm.markedItemIDs,
             quickPasteNumbers: quickPasteNumbers,
             queuePositions: queuePositions,
-            blurringIDs: horizontallyBlurringItemIDs,
-            fadingIDs: horizontallyFadingItemIDs,
-            collapsingIDs: horizontallyCollapsingItemIDs,
+            edit: activeHistoryEdit,
             previewItemID: showPreviewId,
             draggedID: ClipItemDrag.shared.item?.uniqueId,
             onTap: { item in
@@ -194,32 +192,19 @@ extension HistoryListView {
         for item: ClipboardItem,
         quickPasteNumbers: [ClipboardItem.ID: Int]
     ) -> some View {
-        let itemID = item.id
-        let isBlurred = itemID.map { horizontallyBlurringItemIDs.contains($0) } ?? false
-        let isFading = itemID.map { horizontallyFadingItemIDs.contains($0) } ?? false
-        let isWidthCollapsing = itemID.map { horizontallyCollapsingItemIDs.contains($0) } ?? false
-        return HorizontalCardRemovalSlot(
-            cardWidth: vm.horizontalCardSize,
-            trailingSpacing: Const.cardSpace,
-            isBlurred: isBlurred,
-            isFading: isFading,
-            isWidthCollapsing: isWidthCollapsing
-        ) {
-            ClipItemCardView(
-                item: item,
-                isSelected: isItemSelected(item),
-                showPreview: makePreviewBinding(for: item.id),
-                cardSize: vm.horizontalCardSize,
-                isHorizontalLayout: true,
-                quickPasteNumber: quickPasteNumbers[item.id],
-                selectionNumber: selectionNumber(of: item),
-                onDelete: { deleteItem(item) }
-            )
-            .onTapGesture {
-                guard !isBlurred, !isFading, !isWidthCollapsing else { return }
-                handleTap(on: item)
-            }
-        }
+        ClipItemCardView(
+            item: item,
+            isSelected: isItemSelected(item),
+            showPreview: makePreviewBinding(for: item.id),
+            cardSize: vm.horizontalCardSize,
+            isHorizontalLayout: true,
+            quickPasteNumber: quickPasteNumbers[item.id],
+            selectionNumber: selectionNumber(of: item),
+            onDelete: { deleteItem(item) }
+        )
+        .frame(width: vm.horizontalCardSize + Const.cardSpace, alignment: .leading)
+        .onTapGesture { handleTap(on: item) }
+        .transition(.opacity)
     }
 
     /// What `paginationVisibility` does for the stack: the first card in sight unlocks paging, and an
@@ -320,6 +305,7 @@ extension HistoryListView {
             markedOrder: vm.markedItemIDs,
             quickPasteNumbers: quickPasteNumbers,
             queuePositions: queuePositions,
+            edit: activeHistoryEdit,
             draggedID: ClipItemDrag.shared.item?.uniqueId,
             showsSurvey: shouldShowFeedbackSurveyCard,
             surveyCardSize: vm.horizontalCardSize,

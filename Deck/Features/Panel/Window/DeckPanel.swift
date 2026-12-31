@@ -3,8 +3,16 @@
 import AppKit
 
 final class DeckPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { true }
+    // A staged panel must stay out of the responder chain even after a modal alert closes.
+    override var canBecomeKey: Bool {
+        #if DEBUG
+        !MainWindowController.isStaged
+        #else
+        true
+        #endif
+    }
+
+    override var canBecomeMain: Bool { canBecomeKey }
     private lazy var panelFieldEditor = PanelFieldEditor.makePanelEditor()
 
     override func fieldEditor(_ createFlag: Bool, for object: Any?) -> NSText? {
