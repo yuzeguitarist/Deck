@@ -6,10 +6,11 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION=1.8.0
-SHA256=649f217632db06cd5ae2f6e4fc82a0ea0872e6471f7b6b59fe19a3e02db5abdf
+# The v1.8.0 release asset is rebuilt in place. Pin the JAR tracked by the TLA+ project.
+TOOLS_COMMIT=96ad1f0b73619c56909928f4e1c2d7437060b8b3
+SHA256=c953c663948041f6b198935952233aacc09bef81784c929acb26eae07bedc72c
 CACHE="${DECK_TOOLS:-$HOME/Library/Caches/deck-tools}"
-JAR="$CACHE/tla2tools-$VERSION-$SHA256.jar"
+JAR="$CACHE/tla2tools-$SHA256.jar"
 
 if [ -n "${CI:-}" ]; then
     WORKERS=auto
@@ -23,10 +24,10 @@ if [ -f "$JAR" ] && ! echo "$SHA256  $JAR" | shasum -a 256 -c --quiet 2>/dev/nul
     rm -f "$JAR"
 fi
 if [ ! -f "$JAR" ]; then
-    tmp="$(mktemp "$CACHE/tla2tools-$VERSION.XXXXXX")"
+    tmp="$(mktemp "$CACHE/tla2tools.XXXXXX")"
     trap 'rm -f "$tmp"' EXIT
     curl -fsSL --retry 3 -o "$tmp" \
-        "https://github.com/tlaplus/tlaplus/releases/download/v$VERSION/tla2tools.jar"
+        "https://raw.githubusercontent.com/tlaplus/vscode-tlaplus/$TOOLS_COMMIT/tools/tla2tools.jar"
     echo "$SHA256  $tmp" | shasum -a 256 -c --quiet
     mv -f "$tmp" "$JAR"
     trap - EXIT
