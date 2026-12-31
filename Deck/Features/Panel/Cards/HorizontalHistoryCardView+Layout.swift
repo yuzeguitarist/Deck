@@ -290,18 +290,6 @@ extension HorizontalHistoryCardView {
         }
     }
 
-    func applyRemovalVisualState() {
-        let targetAlpha: CGFloat = isFading ? 0.0 : 1.0
-        if alphaValue != targetAlpha {
-            alphaValue = targetAlpha
-        }
-        let targetScale: CGFloat = isWidthCollapsing ? 0.92 : 1.0
-        let transform = targetScale == 1.0 ? CATransform3DIdentity : CATransform3DMakeScale(targetScale, targetScale, 1)
-        cardContainerLayer.transform = transform
-        ambientShadowLayer.opacity = isFading ? 0 : 1
-        contactShadowLayer.opacity = isFading ? 0 : 1
-    }
-
     /// Below the color, which has the place that a picture has on its card.
     var colorNameFrame: CGRect {
         let height = ceil((14 + contentFontIncrease) * 1.25)
@@ -594,7 +582,7 @@ extension HorizontalHistoryCardView {
     // MARK: - Accessibility
 
     override func isAccessibilityElement() -> Bool {
-        isSlotActive && !isEditingTitle && !isBlurred && !isFading && !isWidthCollapsing
+        isSlotActive && !isEditingTitle && !HistoryEditAnimation.isRemoving(self)
     }
 
     override func accessibilityPerformPress() -> Bool {

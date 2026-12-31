@@ -37,9 +37,7 @@ final class HistoryStripView: NSView {
         var markedOrder: [Int64]
         var quickPasteNumbers: [ClipboardItem.ID: Int]
         var queuePositions: [ClipboardItem.ID: Int]
-        var blurringIDs: Set<Int64>
-        var fadingIDs: Set<Int64>
-        var collapsingIDs: Set<Int64>
+        var edit: HistoryEdit?
         var previewItemID: ClipboardItem.ID?
         /// `uniqueId` of the item that is being dragged. An outline is in the place of its card.
         var draggedID: String?
@@ -77,6 +75,7 @@ final class HistoryStripView: NSView {
     private var spare: [HistoryStripCell] = []
 
     // Recycled pure-AppKit clipboard card pool (zero SwiftUI NSHostingView per card)
+    private var transition: HistoryEditAnimation?
     private var cardCells: [Int: HorizontalHistoryCardView] = [:]
     private var spareCardCells: [HorizontalHistoryCardView] = []
     private var surveyCell: HistoryStripCell?
@@ -293,12 +292,22 @@ final class HistoryStripView: NSView {
 
     // MARK: - Updates (Recycled Clipboard Card Mode)
 
+    func visibleViews(for ids: Set<Int64>) -> [NSView] {
+        cardCells.compactMap { place, cell in
+            guard let id = cell.item?.id, ids.contains(id), isInSight(place) else { return nil }
+            return cell
+        }
+    }
+
     func update(_ configuration: ClipboardConfiguration, transaction: Transaction) {
         tearDownGenericCellsIfNeeded()
         let oldIDs = activeIDs
         let oldCollapsing = activeCollapsing
-        var oldDraggedID: String?
-        if case .clipboard(let old, _, _, _, _) = mode { oldDraggedID = old.draggedID }
+        var previous: ClipboardConfiguration?
+        if case .clipboard(let old, _, _, _, _) = mode { previous = old }
+        let edit = configuration.edit?.after(previous?.edit)
+        let movement = HistoryEditAnimation(edit, in: scrollView, cells: cardCells) { $0.item?.id }
+        if let movement { transition = movement }
 
         var markedNumbers: [Int64: Int] = [:]
         if !configuration.markedOrder.isEmpty {
@@ -322,7 +331,6 @@ final class HistoryStripView: NSView {
             let place = index + offset
             ids.append(item.id.map(AnyHashable.init) ?? AnyHashable(ObjectIdentifier(item)))
             if let id = item.id {
-                if configuration.collapsingIDs.contains(id) { collapsing.insert(place) }
                 if configuration.quickPasteNumbers[id] != nil || markedNumbers[id] != nil { raised.insert(place) }
             }
         }
@@ -349,8 +357,16 @@ final class HistoryStripView: NSView {
         }
 
         applyDocumentWidthAndPlacement(width: width, folds: folds)
+        if let focus = edit?.visibleSelection(in: configuration.items).last {
+            scroll(toID: focus, anchor: .reveal, animated: false)
+        }
         refreshVisible()
-        if let oldDraggedID, oldDraggedID != configuration.draggedID, let cell = cardCells.values.first(where: { $0.currentItemID == oldDraggedID }) {
+        movement?.play(in: scrollView, pitch: pitch, cells: cardCells, id: { $0.item?.id }) { [weak self, weak movement] in
+            guard let self, let movement, self.transition === movement else { return }
+            self.transition = nil
+            self.refreshVisible()
+        }
+        if let oldDraggedID = previous?.draggedID, oldDraggedID != configuration.draggedID, let cell = cardCells.values.first(where: { $0.currentItemID == oldDraggedID }) {
             DragPlaceholderView.bringBack(cell)
         }
     }
@@ -539,6 +555,7 @@ final class HistoryStripView: NSView {
             }
 
             for (place, cell) in cardCells where place < first || place > last || place >= count || (configuration.showsSurvey && place == 0) {
+                if transition?.keeps(cell.item?.id) == true { continue }
                 retireClipboard(cell)
                 cardCells[place] = nil
             }
@@ -559,7 +576,8 @@ final class HistoryStripView: NSView {
 
             let dragged = configuration.draggedID.flatMap { id in cardCells.first { $0.value.currentItemID == id }?.key }
             for (place, cell) in cardCells {
-                let alpha: CGFloat = isInSight(place) && place != dragged ? 1 : 0
+                let visible = isInSight(place) || transition?.keeps(cell.item?.id) == true
+                let alpha: CGFloat = visible && place != dragged ? 1 : 0
                 if cell.alphaValue != alpha { cell.alphaValue = alpha }
             }
             placeholder.isHidden = dragged == nil
@@ -680,9 +698,6 @@ final class HistoryStripView: NSView {
         let isSelected = (configuration.selectedID == itemID && itemID != nil) || selectionNumber != nil
         let quickPaste = itemID.flatMap { configuration.quickPasteNumbers[$0] }
         let queuePos = itemID.flatMap { configuration.queuePositions[$0] }
-        let isBlurred = itemID.map { configuration.blurringIDs.contains($0) } ?? false
-        let isFading = itemID.map { configuration.fadingIDs.contains($0) } ?? false
-        let isCollapsing = itemID.map { configuration.collapsingIDs.contains($0) } ?? false
         let isPreview = itemID != nil && configuration.previewItemID == itemID
         let trailingSpacing: CGFloat = itemIndex == configuration.items.count - 1 ? 0 : Const.cardSpace
 
@@ -694,9 +709,6 @@ final class HistoryStripView: NSView {
             quickPasteNumber: quickPaste,
             queuePosition: queuePos,
             selectionNumber: selectionNumber,
-            isBlurred: isBlurred,
-            isFading: isFading,
-            isWidthCollapsing: isCollapsing,
             isPreviewActive: isPreview,
             dwellGeneration: dwellGeneration,
             backingScale: scale,
@@ -795,7 +807,7 @@ final class HistoryStripView: NSView {
     // MARK: - Scrolling to a card
 
     enum Anchor {
-        case leading, center, trailing
+        case leading, center, trailing, reveal
     }
 
     /// Brings the card of `id` into sight, wherever it is when this runs.
@@ -816,6 +828,11 @@ final class HistoryStripView: NSView {
         case .leading: x
         case .center: x + slotW / 2 - width / 2
         case .trailing: x + slotW - width
+        case .reveal:
+            HistoryViewportPagingPolicy.origin(
+                revealing: (x - Const.horizontalCardInset)...(x + activeCardSize + Const.horizontalCardInset),
+                in: clip.bounds.minX...clip.bounds.maxX
+            )
         }
         let origin = NSPoint(x: min(max(0, target), max(0, document.frame.width - width)), y: clip.bounds.minY)
         guard abs(origin.x - clip.bounds.minX) > 0.25 else { return }

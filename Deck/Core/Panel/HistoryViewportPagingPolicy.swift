@@ -5,6 +5,13 @@ import Foundation
 /// Pure viewport-fill and automatic-paging policy shared by horizontal and vertical history strips.
 /// Guarantees that compact rows on tall displays never stall with an unscrollable under-filled page.
 enum HistoryViewportPagingPolicy {
+    /// The origins that show the whole item are between its end minus a viewport and its start.
+    /// Clamp to that interval, preferring the leading edge for an oversized item.
+    static func origin(revealing item: ClosedRange<CGFloat>, in viewport: ClosedRange<CGFloat>) -> CGFloat {
+        let extent = viewport.upperBound - viewport.lowerBound
+        return min(item.lowerBound, max(viewport.lowerBound, item.upperBound - extent))
+    }
+
     struct InitialPageMetrics: Equatable, Sendable {
         let viewportExtent: Double
         let itemPitch: Double

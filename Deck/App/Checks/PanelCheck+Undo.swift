@@ -5,6 +5,40 @@ import AppKit
 import Carbon.HIToolbox
 
 extension PanelCheck {
+    static func filmHistoryEdits(_ output: String) async throws {
+        guard !output.isEmpty else { throw Failure(description: "recording needs an output folder") }
+        let folder = URL(fileURLWithPath: output, isDirectory: true)
+        DeckUserDefaults.deleteConfirmation = false
+        NSApp.appearance = NSAppearance(named: .aqua)
+        for layout in LayoutMode.allCases {
+            try await open(layout)
+            guard let window = panel.window else { throw Failure(description: "missing history window") }
+            viewModel.focusArea = .history
+            let original = store.items.compactMap(\.id)
+            let next = layout == .horizontal ? KeyCode.rightArrow : KeyCode.downArrow
+            for position in ["first", "middle"] {
+                if position == "middle" {
+                    try await press(next, "")
+                    try await press(next, "")
+                }
+                let target = viewModel.focusedHistoryItemID
+                let scene = folder.appendingPathComponent("\(layout)-\(position)")
+                try FileManager.default.createDirectory(at: scene, withIntermediateDirectories: true)
+                try await AIChatWindowCheck.picture(of: window, over: .light, to: scene.appendingPathComponent("before.png"))
+                for deleting in [true, false] {
+                    let frames = scene.appendingPathComponent(deleting ? "delete" : "undo")
+                    try await AIChatWindowCheck.film(of: window, in: window.frame, over: .light, for: 0.9, to: frames) {
+                        if deleting { try postKey(KeyCode.delete, "\u{7F}") }
+                        else { try postKey(UInt16(kVK_ANSI_Z), "z", .command) }
+                    }
+                    await store.panelEdits.tail?.value
+                    expect(store.items.compactMap(\.id) == original.filter { !deleting || $0 != target }, "unexpected history in \(frames)")
+                }
+                expect(viewModel.focusedHistoryItemID == target, "recording lost the restored selection")
+            }
+        }
+    }
+
     static func undoDeletion(_ manager: DeckSQLManager) async throws {
         DeckUserDefaults.deleteConfirmation = false
         let pasteboard = ClipboardService.shared.pasteboard
@@ -32,6 +66,7 @@ extension PanelCheck {
             guard await MemOptBenchmark.wait(5, {
                 UnfinishedWork.begun >= started + 2 && store.panelEdits.tail == nil && store.items.compactMap(\.id) == original
             }) else { throw Failure(description: "⌘Z during deletion lost the clip in \(layout)") }
+            try await checkEditViewport(layout)
         }
         try await checkUndoFocus()
         try await checkUndoFilter()
@@ -47,6 +82,71 @@ extension PanelCheck {
         }
         expect(!store.undoPanelDeletion { _ in }, "a closed panel accepted undo")
         print("MEMOPT_UNDO_PANEL layouts=\(LayoutMode.allCases.count) items=\(itemCount)")
+    }
+
+    /// Editing a fully visible slot keeps the reader's place, even away from the centre.
+    private static func checkEditViewport(_ layout: LayoutMode) async throws {
+        guard let window = panel.window, let content = window.contentView,
+              let clip = views(of: HistoryStripView.self, in: content).first?.scrollView.contentView
+                  ?? views(of: VerticalHistoryStripView.self, in: content).first?.scrollView.contentView
+        else { throw Failure(description: "no history viewport in \(layout)") }
+        let frame = window.frame
+        defer { window.setFrame(frame, display: true) }
+        var viewport = frame
+        if layout == .vertical {
+            viewport.size.height = min(frame.height, clip.documentRect.height / 2)
+        } else {
+            viewport.size.width = min(frame.width, clip.documentRect.width / 2)
+        }
+        window.setFrame(viewport, display: true)
+        try await settle()
+        let next = layout == .horizontal ? KeyCode.rightArrow : KeyCode.downArrow
+        try await press(next, "")
+        try await press(next, "")
+        let target = viewModel.focusedHistoryItemID
+        let slot = views(of: HorizontalHistoryCardView.self, in: clip).first { $0.item?.id == target }?.frame
+            ?? views(of: VerticalHistoryRowView.self, in: clip).first { $0.currentItem?.id == target }?.frame
+        guard let slot else { throw Failure(description: "missing focused slot") }
+        let offset = layout == .horizontal ? CGPoint(x: slot.minX / 2, y: 0) : CGPoint(x: 0, y: slot.minY / 2)
+        let origin = clip.constrainBoundsRect(NSRect(origin: offset, size: clip.bounds.size)).origin
+        clip.scroll(to: origin)
+        try await settle()
+        guard layout == .horizontal ? slot.maxX <= clip.bounds.maxX : slot.maxY <= clip.bounds.maxY else {
+            throw Failure(description: "the third slot is outside the viewport")
+        }
+        try await press(KeyCode.delete, "\u{7F}")
+        await store.panelEdits.tail?.value
+        expect(clip.bounds.origin == origin, "\(layout) recentered a visible neighbour on delete")
+        try await press(UInt16(kVK_ANSI_Z), "z", .command)
+        await store.panelEdits.tail?.value
+        expect(clip.bounds.origin == origin, "\(layout) recentered a visible clip on undo")
+        expect(viewModel.focusedHistoryItemID == target, "the restored clip lost focus")
+
+        try await press(KeyCode.e, "e", .control)
+        let tail = store.items.last?.id
+        expect(viewModel.focusedHistoryItemID == tail, "the last clip did not take focus")
+        let end = NSPoint(x: clip.documentRect.maxX, y: clip.documentRect.maxY)
+        clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: end, size: clip.bounds.size)).origin)
+        try await settle()
+        try await press(KeyCode.delete, "\u{7F}")
+        await store.panelEdits.tail?.value
+        expect(clip.bounds.maxX == clip.documentRect.maxX && clip.bounds.maxY == clip.documentRect.maxY,
+               "\(layout) did not keep the tail in sight when the document shrank")
+        try await press(UInt16(kVK_ANSI_Z), "z", .command)
+        await store.panelEdits.tail?.value
+        expect(viewModel.focusedHistoryItemID == tail, "undo lost the last clip")
+        expect(clip.bounds.maxX == clip.documentRect.maxX && clip.bounds.maxY == clip.documentRect.maxY,
+               "\(layout) did not restore the last slot's edge spacing")
+        if layout == .horizontal {
+            let card = views(of: HorizontalHistoryCardView.self, in: clip).first { $0.item?.id == tail && !$0.isHidden }
+            expect(card.map { clip.bounds.contains($0.convert($0.cardRect, to: clip.documentView)) && $0.alphaValue == 1 } == true,
+                   "undo left the last card outside the viewport")
+        } else {
+            let row = views(of: VerticalHistoryRowView.self, in: clip).first { $0.currentItem?.id == tail && !$0.isHidden }
+            expect(row.map { clip.bounds.contains($0.frame) && $0.alphaValue == 1 } == true,
+                   "undo left the last row outside the viewport")
+        }
+        try await press(KeyCode.a, "a", .control)
     }
 
     private static func checkUndoFocus() async throws {
@@ -166,6 +266,21 @@ extension PanelCheck {
         await store.panelEdits.tail?.value
         expect(store.items.compactMap(\.id) == original && viewModel.markedItemIDs == Array(original.prefix(2)),
                "undo after confirmation lost the selection")
+        viewModel.markedItemIDs = original
+        try await answer(.alertFirstButtonReturn)
+        expect(store.items.isEmpty, "deleting the whole selection did not reach the empty state")
+        try await press(UInt16(kVK_ANSI_Z), "z", .command)
+        await store.panelEdits.tail?.value
+        guard let content = panel.window?.contentView,
+              let strip = views(of: HistoryStripView.self, in: content).first else {
+            throw Failure(description: "undo did not rebuild the strip")
+        }
+        let clipView = strip.scrollView.contentView
+        expect(viewModel.markedItemIDs == original && viewModel.focusedHistoryItemID == original.last &&
+               clipView.bounds.maxX == clipView.documentRect.maxX, "undo from empty did not reveal the restored selection")
+        try await press(KeyCode.a, "a", .control)
+        expect(viewModel.focusedHistoryItemID == original.first && clipView.bounds.minX == 0,
+               "undo from empty swallowed the next navigation scroll")
         viewModel.markedItemIDs = []
 
         let folder = URL(fileURLWithPath: manager.getStorageDirectory()).appendingPathComponent(LANReceivedCleanup.folderComponent)

@@ -5,6 +5,34 @@ import Testing
 
 @Suite("HistoryViewportPagingPolicy Unit & Property Tests")
 struct HistoryViewportPagingTests {
+    /// Enumerate every pair of nonempty intervals on a half-point grid, including negative origins.
+    static func checkReveals(radius: Int) -> Int {
+        let intervals = (-radius..<radius).flatMap { lo in
+            ((lo + 1)...radius).map { hi in CGFloat(lo) / 2 ... CGFloat(hi) / 2 }
+        }
+        for item in intervals {
+            for viewport in intervals {
+                let old = viewport.lowerBound
+                let extent = viewport.upperBound - old
+                let start = HistoryViewportPagingPolicy.origin(revealing: item, in: viewport)
+                // Fit the whole item if possible, otherwise show its leading end.
+                // Every nonzero move must be necessary, with one edge exactly touching.
+                let end = min(item.upperBound, item.lowerBound + extent)
+                guard start <= item.lowerBound, start + extent >= end,
+                      start >= old || start == item.lowerBound, start <= old || start + extent == end else {
+                    Issue.record("Revealing \(item) in \(viewport) moved the viewport to \(start)")
+                    return 0
+                }
+            }
+        }
+        return intervals.count * intervals.count
+    }
+
+    @Test("An edit reveals the focused slot with the smallest possible scroll")
+    func minimalReveal() {
+        #expect(Self.checkReveals(radius: 24) == 1_382_976)
+    }
+
     private struct SeededRNG {
         var state: UInt64
         mutating func next() -> UInt64 {
