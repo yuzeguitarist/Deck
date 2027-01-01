@@ -724,9 +724,9 @@ enum PasteQueueCheck {
         queue.closeQueue(style: .immediate)
         try await settle()
         queue.startPasteStackFromMenuBar()
-        let ephemeralSecret = "Ephemeral Mimestream note \(UUID().uuidString)"
+        let ephemeralNote = "Ephemeral Mimestream note \(UUID().uuidString)"
         queue.handlePasteStackCapture(
-            PasteStackCaptureEvent(item: makeTextItem(ephemeralSecret), isEphemeral: true, changeCount: 200)
+            PasteStackCaptureEvent(item: makeTextItem(ephemeralNote), isEphemeral: true, changeCount: 200)
         )
         try await settle()
 
@@ -739,7 +739,7 @@ enum PasteQueueCheck {
         let hasTransientMarker = pb.types?.contains(ClipboardService.shared.transientPasteboardType) == true
 
         expect(finalTaken, "Final ephemeral item Cmd+V was not intercepted")
-        expect(pastedString == ephemeralSecret, "Ephemeral replay did not write expected text to isolated pasteboard")
+        expect(pastedString == ephemeralNote, "Ephemeral replay did not write expected text to isolated pasteboard")
         expect(hasTransientMarker, "Ephemeral replay did not stamp org.nspasteboard.TransientType")
         expect(historyCountAfter == historyCountBefore, "Ephemeral replay leaked a record into history SQLite")
         expect(!queue.isQueueMode && !queue.isCollectingCopies, "Final paste did not disarm Paste Stack")

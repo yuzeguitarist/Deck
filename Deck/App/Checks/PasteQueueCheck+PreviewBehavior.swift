@@ -315,10 +315,10 @@ extension PasteQueueCheck {
 
     /// What is in no history can be read, and stays out of the history and off the disk, also what is copied from it.
     static func onlyInMemory(_ capsule: NSWindow) async throws {
-        let secret = "nobody-else-\(UUID().uuidString)"
-        let item = makeTextItem("\(secret) in a text\n" + longText(lines: 60))
+        let note = "nobody-else-\(UUID().uuidString)"
+        let item = makeTextItem("\(note) in a text\n" + longText(lines: 60))
         let count = await DeckSQLManager.shared.count()
-        try await stack([(item, true), (makeCodeItem("let token = \"\(secret)\"\n" + longCode(lines: 30)), true)], at: try middle())
+        try await stack([(item, true), (makeCodeItem("let token = \"\(note)\"\n" + longCode(lines: 30)), true)], at: try middle())
         let pointer = try await open(0, capsule)
         _ = await MemOptBenchmark.wait(10) { shownText(capsule) != nil }
         guard let text = shownText(capsule) else { throw Failure(description: "no text in the preview") }
@@ -327,12 +327,12 @@ extension PasteQueueCheck {
         // What the system's own menu does. It would copy to the clipboard of the Mac, so the check copies instead of it.
         NotificationCenter.default.post(name: NSMenu.willSendActionNotification, object: NSMenu())
         board.clearContents()
-        board.setString(secret, forType: .string)
+        board.setString(note, forType: .string)
         NotificationCenter.default.post(name: NSMenu.didSendActionNotification, object: NSMenu())
-        expectTransientCopy(secret, "the menu")
+        expectTransientCopy(note, "the menu")
         try await pointer.rest(on: row(1)) { hud.preview.item === queue.entries[1].payload }
-        ClipboardService.shared.copyPlainTextFromDeck(secret, sourceItem: queue.entries[1].payload, from: hud.preview.copyOrigin(of: queue.entries[1].payload))
-        expectTransientCopy(secret, "a button")
+        ClipboardService.shared.copyPlainTextFromDeck(note, sourceItem: queue.entries[1].payload, from: hud.preview.copyOrigin(of: queue.entries[1].payload))
+        expectTransientCopy(note, "a button")
         await ClipboardService.shared.checkForChanges()
         try await settle()
         expect(queue.entries.count == 3 && queue.entries.last?.isEphemeral == true, "what is copied from the preview does not join the stack once")
@@ -368,7 +368,7 @@ extension PasteQueueCheck {
         expect(isForgotten && !isCached, "a closed stack leaves something of its contents in the memory")
         for root in [MemOptIsolation.active?.storage, ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"]].compactMap({ $0 }) {
             for file in try FileManager.default.subpathsOfDirectory(atPath: root).map({ URL(fileURLWithPath: root).appendingPathComponent($0) }) {
-                let isThere = (try? Data(contentsOf: file))?.range(of: Data(secret.utf8)) != nil
+                let isThere = (try? Data(contentsOf: file))?.range(of: Data(note.utf8)) != nil
                 expect(!isThere, "what was only in the memory is in \(file.lastPathComponent)")
             }
         }
