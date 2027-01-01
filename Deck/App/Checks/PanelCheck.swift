@@ -59,6 +59,7 @@ enum PanelCheck {
                 try await reopening()
             }
             _ = try await fill(manager)
+            if run == "shortcuts" { try await slide() }
             if run == "history-motion" {
                 try await filmHistoryEdits(output)
                 return try finish()
