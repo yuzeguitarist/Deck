@@ -4,24 +4,29 @@ import AppKit
 import SwiftUI
 
 final class QRCodeWindowController {
-    static let shared = QRCodeWindowController()
+    /// That of the panel. The Paste Stack has one of its own.
+    static let shared = QRCodeWindowController(takesKeyboard: true)
 
+    /// Over the Paste Stack the keyboard stays with the app in front, and a click closes the code.
+    private let takesKeyboard: Bool
     private var window: QRCodeOverlayPanel?
     private var keyMonitor: Any?
     private let viewModel = QRCodeViewModel()
 
-    private init() {}
+    init(takesKeyboard: Bool) {
+        self.takesKeyboard = takesKeyboard
+    }
 
     func configureWindowSharing() {
         window?.sharingType = DeckUserDefaults.showDuringScreenShare ? .readOnly : .none
     }
 
-    func show(url: URL, relativeTo parentWindow: NSWindow?, takesKeyboard: Bool = true) {
+    func show(url: URL, relativeTo parentWindow: NSWindow?) {
+        if takesKeyboard { MainWindowController.shared.setOverlayActive(true) }
         viewModel.update(url: url)
         let targetScreen = parentWindow?.screen ?? NSScreen.main
-        if window?.takesKeyboard != takesKeyboard || (targetScreen != nil && window?.screen != targetScreen) {
-            window?.orderOut(nil)
-            createWindow(on: targetScreen, takesKeyboard: takesKeyboard)
+        if window == nil || (targetScreen != nil && window?.screen != targetScreen) {
+            createWindow(on: targetScreen)
         } else if let screenFrame = targetScreen?.frame {
             window?.setFrame(screenFrame, display: true)
         }
@@ -31,7 +36,6 @@ final class QRCodeWindowController {
             window?.orderFrontRegardless()
             return
         }
-        MainWindowController.shared.setOverlayActive(true)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         startKeyMonitor()
@@ -39,7 +43,7 @@ final class QRCodeWindowController {
 
     func hide() {
         window?.orderOut(nil)
-        guard window?.takesKeyboard == true else { return }
+        guard takesKeyboard else { return }
         stopKeyMonitor()
         MainWindowController.shared.setOverlayActive(false)
         if let panelWindow = MainWindowController.shared.window {
@@ -50,7 +54,7 @@ final class QRCodeWindowController {
         }
     }
 
-    private func createWindow(on screen: NSScreen?, takesKeyboard: Bool) {
+    private func createWindow(on screen: NSScreen?) {
         let frame = screen?.frame ?? NSScreen.main?.frame ?? .zero
         let window = QRCodeOverlayPanel(contentRect: frame, takesKeyboard: takesKeyboard)
         window.level = .screenSaver

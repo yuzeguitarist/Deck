@@ -9,6 +9,7 @@ final class PasteStackPreview: NSObject, PreviewOwner {
     /// The window of the stack and what is seen of it on the screen, while the stack is open.
     private let stack: () -> (window: NSWindow, frame: CGRect)?
     private lazy var controller = PreviewWindowController(owner: self)
+    private let code = QRCodeWindowController(takesKeyboard: false)
     private var hover = HoverPreview<UUID>()
     private var settling: DispatchWorkItem?
     /// The entry whose content is made ready while the pointer rests, so that showing it does not hold up the app.
@@ -21,10 +22,6 @@ final class PasteStackPreview: NSObject, PreviewOwner {
     var entries: [PasteStackEntry<ClipboardItem>] = [] {
         didSet {
             hover.keep(entries.map(\.id), at: now)
-            if let preparation, !entries.contains(where: { $0.id == preparation.id }) {
-                preparation.task.cancel()
-                self.preparation = nil
-            }
             update()
             for (id, item) in remembered where !entries.contains(where: { $0.id == id }) {
                 remembered[id] = nil
@@ -116,7 +113,7 @@ final class PasteStackPreview: NSObject, PreviewOwner {
             return work
         }
         let stack = stack()
-        if let stack, let next = entries.first(where: { $0.id == hover.next }) { prepare(next, beside: stack.window) }
+        prepare(entries.first { $0.id == hover.next }, beside: stack?.window)
         guard let stack, let entry = entries.first(where: { $0.id == hover.shown }) else {
             if controller.window?.isVisible == true { controller.hide() }
             return
@@ -127,9 +124,12 @@ final class PasteStackPreview: NSObject, PreviewOwner {
         track(beside: stack.frame)
     }
 
-    private func prepare(_ entry: PasteStackEntry<ClipboardItem>, beside window: NSWindow) {
-        guard preparation?.id != entry.id else { return }
+    /// Nothing is made ready for a pointer that has gone.
+    private func prepare(_ entry: PasteStackEntry<ClipboardItem>?, beside window: NSWindow?) {
+        guard preparation?.id != entry?.id else { return }
         preparation?.task.cancel()
+        preparation = nil
+        guard let entry, let window else { return }
         if entry.isEphemeral { remembered[entry.id] = entry.payload }
         preparation = (entry.id, false, Task { [weak self, controller] in
             await controller.prepare(entry.payload, relativeTo: window)
@@ -162,6 +162,7 @@ final class PasteStackPreview: NSObject, PreviewOwner {
 
     func configureWindowSharing() {
         controller.configureWindowSharing()
+        code.configureWindowSharing()
     }
 
     func releaseWindow() {
@@ -186,7 +187,7 @@ final class PasteStackPreview: NSObject, PreviewOwner {
     func openElsewhere(_ open: @escaping () -> Void) { open() }
 
     func showQRCode(of url: URL) {
-        QRCodeWindowController.shared.show(url: url, relativeTo: controller.window, takesKeyboard: false)
+        code.show(url: url, relativeTo: controller.window)
     }
 
     // MARK: - Content in no history

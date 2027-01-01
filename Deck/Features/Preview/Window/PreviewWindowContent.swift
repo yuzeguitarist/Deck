@@ -48,7 +48,7 @@ struct PreviewWindowContent: View {
     static func prepare(_ item: ClipboardItem, size: CGSize, displayScale: CGFloat) async {
         if canUseSmartAnalysis(item) {
             let known = await SmartContentCache.shared.analysis(for: item)
-            if known.isMarkdown { await MarkdownPreviewCache.prepare(item.searchText) }
+            if known.isMarkdown, !known.containsLaTeX { await MarkdownPreviewCache.prepare(item.searchText) }
         } else if item.itemType == .image {
             let size = CGSize(width: size.width, height: size.height - PreviewChromeMetrics.infoBarHeight)
             await ClipboardImagePreviewView.prepare(.clip(item), for: size, displayScale: displayScale)

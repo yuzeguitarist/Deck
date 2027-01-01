@@ -3,7 +3,6 @@
 import AppKit
 
 final class QRCodeOverlayPanel: NSPanel {
-    /// Over the Paste Stack the keyboard stays with the app in front, and a click closes the code.
     let takesKeyboard: Bool
 
     init(contentRect: NSRect, takesKeyboard: Bool) {

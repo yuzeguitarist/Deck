@@ -59,6 +59,11 @@ extension PasteQueueCheck {
                 send(.leftMouseDragged, by * CGFloat(step) / 12)
                 try await Task.sleep(for: .milliseconds(16))
             }
+            // The hand waits over another row for longer than a preview takes to open.
+            for step in 0..<Int(HoverPreview<UUID>.rest * 150) {
+                send(.leftMouseDragged, by - CGFloat(step % 2))
+                try await Task.sleep(for: .milliseconds(20))
+            }
             expect(hud.preview.item == nil, "the preview stays while a row is dragged")
         }
         send(.leftMouseUp, by)
@@ -297,6 +302,18 @@ extension PasteQueueCheck {
         defer { ClipItemThumbnailDecodeGate.shared.reopenPanel() }
         try await stack([(makeImageItem(), false), (try largeImage(), true)], at: try middle())
         let pointer = Pointer(over: capsule)
+        // A pointer that only crosses the row leaves no work behind.
+        let crossed = queue.entries[1].payload
+        for _ in 0..<5 {
+            pointer.move(to: row(1))
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        pointer.move(to: NSPoint(x: hud.capsuleFrame.midX, y: hud.capsuleFrame.maxY + 300))
+        try await Task.sleep(for: .seconds(1))
+        let wanted = hud.preview.previewFrame(for: PreviewWindowHeight.forItem(crossed).windowSize, beside: capsule).size, scale = capsule.backingScaleFactor
+        let width = wanted.width - PreviewChromeMetrics.outerPadding, height = wanted.height - PreviewChromeMetrics.outerPadding - PreviewChromeMetrics.infoBarHeight
+        let key = "\(crossed.uniqueId)|\(Int(width * scale))x\(Int(height * scale))"
+        expect(ClipboardImagePreviewCache.image(forKey: key as NSString) == nil, "a picture is read for a pointer that has gone")
         let looks: [(NSColor) -> Bool] = [{ $0.redComponent > $0.blueComponent + 0.25 }, { $0.blueComponent > $0.redComponent + 0.5 }]
         for (index, isRight) in looks.enumerated() {
             let item = queue.entries[index].payload
@@ -308,6 +325,7 @@ extension PasteQueueCheck {
             }
             _ = await MemOptBenchmark.wait(10) { middle().map(isRight) == true }
             let color = middle()
+            if index == 1 { expect(ClipboardImagePreviewCache.image(forKey: key as NSString) != nil, "the preview of a picture does not keep \(key)") }
             expect(color.map(isRight) == true, "the preview of picture \(index) shows \(color.map(String.init(describing:)) ?? "nothing") in its middle")
         }
         queue.closeQueue(style: .immediate)

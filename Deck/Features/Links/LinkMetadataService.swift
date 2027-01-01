@@ -33,8 +33,8 @@ final class LinkMetadataService: @unchecked Sendable {
     private var contentDescriptionCache: [String: String] = [:]
     private var sourceURLCache: [String: URL] = [:]
     private var inFlight: [String: Task<LinkMetadata, Never>] = [:]
-    /// What was forgotten while it was loading.
-    private var unwantedKeys: Set<String> = []
+    /// How often something was forgotten. What began to load before that is not kept.
+    private var forgotten = 0
 
     private let faviconCache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
@@ -89,7 +89,7 @@ final class LinkMetadataService: @unchecked Sendable {
     func forget(_ url: URL) {
         let key = normalizedURL(url).absoluteString
         withCache {
-            if inFlight[key] != nil { unwantedKeys.insert(key) }
+            forgotten += 1
             cacheOrder.removeAll { $0 == key }
             forgetCacheKey(key)
             heroImageCache.removeObject(forKey: key as NSString)
@@ -218,6 +218,7 @@ final class LinkMetadataService: @unchecked Sendable {
     private func loadMetadata(for url: URL, includeImage: Bool) async -> LinkMetadata {
         let key = url.absoluteString
         let host = url.host ?? url.absoluteString
+        let forgottenBefore = withCache { forgotten }
 
         var title: String?
         var summary: String?
@@ -310,7 +311,7 @@ final class LinkMetadataService: @unchecked Sendable {
         }
 
         withCache {
-            guard unwantedKeys.remove(key) == nil else { return }
+            guard forgotten == forgottenBefore else { return }
             if let title, !title.isEmpty { titleCache[key] = title }
             if let summary, !summary.isEmpty { summaryCache[key] = summary }
             if let imageURL { imageURLCache[key] = imageURL }
