@@ -34,7 +34,7 @@ Use nearby sync to share history and tags over your local network and Bluetooth 
 
 ## Paste what you copied on another device
 
-Once an item you copied on another device arrives, press **⌘V** in any app on this Mac. You don't need to open Deck. If you copied something else on this Mac later, that stays on the clipboard. While recording is paused, Deck leaves the clipboard as it is.
+Once an item you copied on another device arrives, press **⌘V** in any app on this Mac. You don't need to open Deck. If you copied something else on this Mac later, that stays on the clipboard. An item you copy inside Deck on iPhone syncs when you leave Deck, and counts as copied at that moment. While recording is paused, Deck leaves the clipboard as it is.
 
 ## What syncs and what stays on this Mac
 

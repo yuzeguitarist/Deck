@@ -34,11 +34,11 @@ extension CloudSyncCheck {
         return Date()
     }
 
-    /// Syncs, and gives a write that must not come the time to come.
+    /// Syncs, and lets Deck decide about what came before it looks at the clipboard.
     private func expectUntouched(_ problem: String) async throws {
         let count = service.pasteboard.changeCount
         try await settle()
-        try await Task.sleep(for: .milliseconds(200))
+        try await eventually("Deck decides about what came") { self.service.received == nil || self.service.universalClipboardFetch?.state == .underWay }
         try await expect(service.pasteboard.changeCount == count, "\(problem): the clipboard has \(clipboardText ?? "nothing")")
     }
 

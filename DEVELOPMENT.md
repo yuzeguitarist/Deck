@@ -114,8 +114,8 @@ memory, `MemoryNetwork` of `DeckSync`, and use neither the network nor Bluetooth
 | `CloudLink`, `NearbyLink`, `CloudRelay` | Connect the replica and the AI with other devices, in `DeckSync` |
 | `DeviceSecrets` | The number, the identity and the keys of this Mac, in the login keychain under a name that belongs to the machine |
 
-The clipboard holds what was copied last on any device. `HistoryLink` gives a clip that another device copied or
-used to `ClipboardService.receive`, which puts it on the clipboard of this Mac alone, unless that changed later.
+The clipboard holds what was copied last on any device. When another device copies or uses a clip, `HistoryLink`
+calls `ClipboardService.receive`, which puts it on the clipboard of this Mac alone, unless that changed later.
 
 Only what a person deletes is deleted on other devices. Deletes that are upkeep of this Mac, such
 as the retention period, pass `isUpkeep: true` or run in `DeckSQLManager.keepingToThisMac`.

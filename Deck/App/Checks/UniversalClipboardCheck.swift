@@ -191,6 +191,10 @@ enum UniversalClipboardCheck {
         expect(pasteboard.changeCount == count, "a busy pasteboard was written")
         let isPlaced = await MemOptBenchmark.wait(4) { pasteboard.changeCount != count && pasteboard.string(forType: .string) == later }
         expect(isPlaced, "a later copy that came while a text was on its way is lost")
+        for _ in 0..<40 {
+            if await isRecorded(text, manager) { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
         expect(await isRecorded(text, manager), "the text that was on its way did not reach history")
     }
 
