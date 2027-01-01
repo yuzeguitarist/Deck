@@ -855,11 +855,3 @@ final class HistoryStripView: NSView {
 private final class FlippedView: NSView {
     override var isFlipped: Bool { true }
 }
-
-/// Keeps trackpad and Magic Mouse scroll events on the app's event dispatch path so `HistoryListView`'s
-/// local `.scrollWheel` monitor can route every vertical event of a gesture horizontally. Plain
-/// `NSScrollView` enables responsive scrolling, which consumes events after `.began` internally and
-/// bypasses `NSEvent.addLocalMonitorForEvents`.
-private final class HistoryStripScrollView: NSScrollView {
-    override class var isCompatibleWithResponsiveScrolling: Bool { false }
-}

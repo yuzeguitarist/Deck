@@ -30,8 +30,8 @@
 set -euo pipefail
 
 # The Orbit that Deck's settings install, from its public release.
-readonly ORBIT_VERSION=1.7
-readonly ORBIT_SHA256=6aa3e5dc4058264e43aff46ccdea072214f86eb4210128d15a79a36e3f4e283a
+readonly ORBIT_VERSION=1.9
+readonly ORBIT_SHA256=9124c9eb42d5b82d8d2750ecdfd2e5033a4462ef10bec67e0d77f08a8f15dc78
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 WORK="$(cd "${RUNNER_TEMP:-${TMPDIR:-/tmp}}" && pwd -P)/deck-release"

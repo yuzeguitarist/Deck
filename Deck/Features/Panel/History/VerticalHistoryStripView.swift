@@ -34,7 +34,7 @@ final class VerticalHistoryStripView: NSView {
     private static let dwellSettleInterval: TimeInterval = 0.060
     private static let surveyEstimatedHeight: CGFloat = 112
 
-    let scrollView: NSScrollView = VerticalHistoryStripScrollView()
+    let scrollView: NSScrollView = HistoryStripScrollView()
     private let document = VerticalFlippedDocumentView()
     private var transition: HistoryEditAnimation?
     private var rows: [Int: VerticalHistoryRowView] = [:]
@@ -592,8 +592,4 @@ final class VerticalHistoryStripView: NSView {
 
 private final class VerticalFlippedDocumentView: NSView {
     override var isFlipped: Bool { true }
-}
-
-private final class VerticalHistoryStripScrollView: NSScrollView {
-    override class var isCompatibleWithResponsiveScrolling: Bool { false }
 }

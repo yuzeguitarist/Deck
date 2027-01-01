@@ -4758,6 +4758,33 @@ theorem oversized (start stop old extent : Int) (large : extent < stop - start) 
   unfold origin
   omega
 
+-- A resize preserves the exact origin unless the new document bounds exclude it.
+def resize (old content extent : Int) : Int :=
+  min (max 0 old) (max 0 (content - extent))
+
+theorem resizeStays (old content extent : Int)
+    (leading : 0 ≤ old) (trailing : old ≤ max 0 (content - extent)) :
+    resize old content extent = old := by
+  unfold resize
+  omega
+
+theorem shrinkToEnd (old content extent : Int) (past : max 0 (content - extent) ≤ old) :
+    resize old content extent = max 0 (content - extent) := by
+  unfold resize
+  omega
+
+theorem deleteUndoVisibleStays (old extent shorter restored start stop undoStart undoStop : Int)
+    (leading : 0 ≤ old) (trailing : old ≤ max 0 (shorter - extent)) (grows : shorter ≤ restored)
+    (left : old ≤ start) (right : stop ≤ old + extent)
+    (undoLeft : old ≤ undoStart) (undoRight : undoStop ≤ old + extent) :
+    let during := origin start stop (resize old shorter extent) extent
+    during = old ∧ origin undoStart undoStop (resize during restored extent) extent = old := by
+  have fits : old ≤ max 0 (restored - extent) := by omega
+  dsimp only
+  rw [resizeStays _ _ _ leading trailing, visibleStays _ _ _ _ left right,
+      resizeStays _ _ _ leading fits, visibleStays _ _ _ _ undoLeft undoRight]
+  exact ⟨rfl, rfl⟩
+
 theorem slideStartsInPlace (previous oldOrigin current newOrigin : Int) :
     let offset := previous - oldOrigin - current + newOrigin
     current + offset - newOrigin = previous - oldOrigin := by
