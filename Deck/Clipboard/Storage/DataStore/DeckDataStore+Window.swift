@@ -118,23 +118,25 @@ extension DeckDataStore {
     func recordPaste(_ item: ClipboardItem) {
         guard let row = item.historyRowID, row.storageGeneration == sqlManager.currentStorageGeneration else { return }
         func isUsed(_ other: ClipboardItem) -> Bool { other.id == row.id && other.uniqueId == item.uniqueId }
-        let shown = items.first(where: isUsed)
-        if let shown { heldPlaces[row.id] = place(of: shown) }
-        item.updateTimestamp()
-        forEachLoadedItem(id: row.id) { copy in
-            if isUsed(copy) { copy.updateTimestamp(to: item.timestamp) }
+        func setTime(_ timestamp: Int64) {
+            if let shown = items.first(where: isUsed) { heldPlaces[row.id] = place(of: shown) }
+            item.updateTimestamp(to: timestamp)
+            forEachLoadedItem(id: row.id) { copy in
+                if isUsed(copy) { copy.updateTimestamp(to: timestamp) }
+            }
         }
+        setTime(Int64(Date().timeIntervalSince1970))
         UnfinishedWork.begin()
-        sqlManager.recordPasteTimestamp(row: row, uniqueId: item.uniqueId, timestamp: item.timestamp) { [self] isStored in
+        sqlManager.recordPasteTimestamp(row: row, uniqueId: item.uniqueId, timestamp: item.timestamp) { [self] stored in
             Task {
                 defer { UnfinishedWork.end() }
                 guard row.storageGeneration == sqlManager.currentStorageGeneration else { return }
-                guard isStored, let shown, items.contains(where: { $0 === shown }) else {
-                    // A detached clip carries the old payload, not necessarily the row's current metadata, and one
-                    // that could not be stored has a time that the database does not know.
-                    var current = isStored ? openingWindow?.items.filter(isUsed) ?? [] : []
-                    if current.isEmpty { current = await fetchItems(ids: [row.id]) }
+                if let stored { setTime(stored) }
+                guard let shown = items.first(where: isUsed) else {
                     heldPlaces[row.id] = nil
+                    // A detached clip carries the old payload, not necessarily the row's current metadata.
+                    var current = openingWindow?.items.filter(isUsed) ?? []
+                    if current.isEmpty { current = await fetchItems(ids: [row.id]) }
                     return placeInHistory(current, as: .update)
                 }
                 historyDidChange()

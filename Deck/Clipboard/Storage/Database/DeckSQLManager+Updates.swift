@@ -151,20 +151,19 @@ extension DeckSQLManager {
         return persisted || (Col.id == pending.key && Col.uniqueId == "")
     }
 
-    /// Calls back with whether the database has the time now.
+    /// Calls back with the time that the clip has in the database now, whether or not it took the new one.
     nonisolated func recordPasteTimestamp(
-        row: HistoryRowID, uniqueId: String, timestamp: Int64, completion: @escaping @MainActor (Bool) -> Void
+        row: HistoryRowID, uniqueId: String, timestamp: Int64, completion: @escaping @MainActor (Int64?) -> Void
     ) {
         // Submit timestamps in the same order as the paste calls.
         dbQueue.async { [weak self] in
-            let isStored = self?.withDB {
-                guard let self, self.currentStorageGeneration == row.storageGeneration, let db = self.db, let table = self.table else { return false }
-                let identity = self.historyIdentity(uniqueId)
-                let query = table.filter(Col.id == row.id && identity && Col.ts != timestamp)
-                _ = try db.run(query.update(Col.ts <- timestamp))
-                return true
-            } ?? false
-            DispatchQueue.main.async { completion(isStored) }
+            var stored: Int64?
+            if let self, self.currentStorageGeneration == row.storageGeneration, let db = self.db, let table = self.table {
+                let clip = table.filter(Col.id == row.id && self.historyIdentity(uniqueId))
+                self.withDB { _ = try db.run(clip.filter(Col.ts != timestamp).update(Col.ts <- timestamp)) }
+                stored = self.withDB { try db.pluck(clip.select(Col.ts))?.get(Col.ts) } ?? nil
+            }
+            DispatchQueue.main.async { [stored] in completion(stored) }
         }
     }
 

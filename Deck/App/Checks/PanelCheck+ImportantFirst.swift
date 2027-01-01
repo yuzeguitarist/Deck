@@ -61,7 +61,11 @@ extension PanelCheck {
     }
 
     private static func show(_ layout: LayoutMode) async throws {
-        viewModel.layoutMode = layout
+        if viewModel.layoutMode != layout {
+            // The list of the other layout is there for a moment after closing. When it goes, it takes the selection with it.
+            guard await MemOptBenchmark.wait(5, { viewModel.focusedHistoryItemID == nil }) else { throw Failure(description: "the list of the other layout stays") }
+            viewModel.layoutMode = layout
+        }
         panel.applyWindowLevelPreference()
         panel.setPresented(true, animated: false)
         guard await MemOptBenchmark.wait(10, { store.isPanelActive && !store.items.isEmpty && !store.isPreparingInitialPresentation && viewModel.focusedHistoryItemID != nil }) else {
@@ -114,8 +118,18 @@ extension PanelCheck {
         try await settle(100)
     }
 
-    private nonisolated static func occupyReader(of manager: DeckSQLManager) async {
-        _ = await manager.withReadDBAsync { _, _ in Thread.sleep(forTimeInterval: 0.5) }
+    /// Nothing is read from the database until the returned closure is called.
+    private nonisolated static func holdReader(of manager: DeckSQLManager) async -> @Sendable () -> Void {
+        let gate = DispatchSemaphore(value: 0)
+        await withCheckedContinuation { entered in
+            Task.detached {
+                _ = await manager.withReadDBAsync { _, _ in
+                    entered.resume()
+                    gate.wait()
+                }
+            }
+        }
+        return { gate.signal() }
     }
 
     private static var pasted: String? { ClipboardService.shared.pasteboard.string(forType: .string) }
@@ -131,7 +145,7 @@ extension PanelCheck {
         let important = Array(ids[0..<3].reversed()), newest = ids[22]
         try await show(layout)
         expect(store.items.prefix(3).compactMap(\.id) == important, "\(name): the important clips are not in front")
-        expect(viewModel.focusedHistoryItemID == newest, "\(name): the newest copy is not selected")
+        expect(viewModel.focusedHistoryItemID == newest, "\(name): the newest copy \(newest) is not selected, but \(viewModel.focusedHistoryItemID ?? 0) of \(store.items.compactMap(\.id)), opening \(store.listWindow.opening ?? -1)")
         let sight = inSight()
         expect(Set(important + [newest]).isSubset(of: sight), "\(name): of the important clips and the newest copy, \(sight.filter { (important + [newest]).contains($0) }.count) are in sight")
         for id in sight {
@@ -171,12 +185,10 @@ extension PanelCheck {
             if store.items.allSatisfy(\.isImportant) {
                 // The clip of ⌘1 has to be read first. Whoever selects something else meanwhile does not get it.
                 let before = pasted
-                async let reading: Void = occupyReader(of: manager)
-                try await settle(50)
-                try postKey(digits[0], "1", .command)
-                try await settle(100)
+                let release = await holdReader(of: manager)
+                try await press(digits[0], "1", .command)
                 viewModel.markedItemIDs = [ids[ids.count - 2]]
-                await reading
+                release()
                 try await settle(400)
                 expect(pasted == before, "\(name): ⌘1 pastes \(pasted ?? "nothing") after something else was selected")
                 viewModel.markedItemIDs = []
@@ -267,12 +279,15 @@ extension PanelCheck {
                 expect(false, "tag \(tag) leaves the clip in its place")
                 continue
             }
-            try await Task.sleep(for: .milliseconds(30))
-            let moving = clip.map { views(of: HorizontalHistoryCardView.self, in: $0).filter { !$0.isHidden && HistoryEditAnimation.isTransitioning($0) }.count } ?? 0
-            expect(moving > 1, "\(moving) cards slide after the tag \(tag)")
+            let isSliding = await MemOptBenchmark.wait(1) {
+                clip.map { views(of: HorizontalHistoryCardView.self, in: $0).filter { !$0.isHidden && HistoryEditAnimation.isTransitioning($0) }.count > 1 } == true
+            }
+            expect(isSliding, "no cards slide after the tag \(tag)")
             try await settle(600)
-            expect(inSight().starts(with: wanted), "after the tag \(tag) the cards are in another order than the list")
-            expect(viewModel.focusedHistoryItemID == newest && clip?.bounds.origin == offset, "the tag \(tag) of another clip moves the selection or the list")
+            let sight = inSight()
+            expect(sight.count > 2 && store.items.compactMap(\.id).starts(with: sight), "after the tag \(tag) the cards are \(sight), in another order than the list")
+            expect(viewModel.focusedHistoryItemID == newest && clip?.bounds.origin == offset,
+                   "the tag \(tag) of another clip moves the selection to \(viewModel.focusedHistoryItemID ?? 0) instead of \(newest), or the list from \(offset ?? .zero) to \(clip?.bounds.origin ?? .zero)")
         }
 
         // Three selected clips, marked at once.
@@ -340,8 +355,6 @@ extension PanelCheck {
             try await select(tag: nil)
             panel.setPresented(false, animated: false)
             guard await MemOptBenchmark.wait(5, { !store.isPanelActive }) else { throw Failure(description: "the panel does not close") }
-            // The views of one layout go before those of the other come.
-            try await settle(900)
         }
         viewModel.usesCompactRows = false
     }

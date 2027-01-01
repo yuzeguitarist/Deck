@@ -16,9 +16,9 @@ enum HistoryViewportPagingPolicy {
     }
 
     /// A list opens at its start. An item that is beyond the viewport there is shown in the middle, with what is before
-    /// and after it.
-    static func origin(openingAt item: ClosedRange<CGFloat>, in extent: CGFloat) -> CGFloat {
-        item.upperBound <= extent ? 0 : (item.lowerBound + item.upperBound - extent) / 2
+    /// and after it. That is a whole point, which no screen has to round.
+    static func origin(openingAt item: ClosedRange<CGFloat>, in extent: CGFloat, of content: CGFloat) -> CGFloat {
+        item.upperBound <= extent ? 0 : min((item.lowerBound + item.upperBound - extent) / 2, content - extent).rounded(.down)
     }
 
     struct InitialPageMetrics: Equatable, Sendable {

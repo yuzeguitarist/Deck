@@ -873,7 +873,7 @@ final class HistoryStripView: NSView {
             )
         case .opening:
             HistoryViewportPagingPolicy.origin(
-                openingAt: (x - Const.horizontalCardInset)...(x + activeCardSize + Const.horizontalCardInset), in: width
+                openingAt: (x - Const.horizontalCardInset)...(x + activeCardSize + Const.horizontalCardInset), in: width, of: document.frame.width
             )
         }
         return NSPoint(x: min(max(0, target), max(0, document.frame.width - width)), y: clip.bounds.minY)

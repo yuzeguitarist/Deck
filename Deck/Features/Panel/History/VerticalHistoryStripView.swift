@@ -587,7 +587,7 @@ final class VerticalHistoryStripView: NSView {
         case .center: rowRect.midY - viewHeight * 0.5
         case .bottom: rowRect.maxY - viewHeight * 0.74
         case .reveal: HistoryViewportPagingPolicy.origin(revealing: shown, in: clip.bounds.minY...clip.bounds.maxY)
-        case .opening: HistoryViewportPagingPolicy.origin(openingAt: shown, in: viewHeight)
+        case .opening: HistoryViewportPagingPolicy.origin(openingAt: shown, in: viewHeight, of: document.frame.height)
         }
         return min(max(0, targetY), max(0, document.frame.height - viewHeight))
     }

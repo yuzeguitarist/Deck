@@ -634,10 +634,6 @@ final class ClipboardItem: Identifiable, Equatable {
         tagId = newTagId
     }
     
-    func updateTimestamp() {
-        timestamp = Int64(Date().timeIntervalSince1970)
-    }
-
     func updateTimestamp(to newTimestamp: Int64) {
         timestamp = newTimestamp
     }

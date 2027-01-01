@@ -2,6 +2,7 @@
 
 #if DEBUG
 import AppKit
+import os.lock
 @preconcurrency import SQLite
 
 /// The list of the panel against the history in the database, which says by itself what has to be shown.
@@ -448,6 +449,31 @@ extension MemOptBenchmark {
         try await check.checkWindow("\(kind)a paste that could not be stored")
         let stored = try await check.history().first { $0.id == refused.id }
         check.expect(store.items.first { $0.id == refused.id }?.timestamp == stored?.timestamp, "\(kind)a paste that could not be stored changes the time of the clip")
+
+        // In a pinned panel, the same clip is pasted twice at once. Only the second time is stored.
+        let refusals = OSAllocatedUnfairLock(initialState: 1)
+        try await check.manager.syncWork { db in
+            db.createFunction("refuses", argumentCount: 0) { _ in
+                refusals.withLock { left in
+                    defer { left = max(0, left - 1) }
+                    return Int64(left)
+                }
+            }
+            try db.execute("CREATE TRIGGER refuse BEFORE UPDATE OF timestamp ON ClipboardHistory WHEN refuses() = 1 BEGIN SELECT RAISE(ABORT, 'refused'); END")
+        }
+        store.keepsListPosition = true
+        let twice = store.items[6], before = twice.timestamp, places = store.items.compactMap(\.id)
+        guard twice.isImportant else { throw BenchError("no clip that was not used yet") }
+        store.recordPaste(twice)
+        store.recordPaste(twice)
+        guard await wait(5, { UnfinishedWork.isEmpty }) else { throw BenchError("the pastes do not end") }
+        try await check.manager.syncWork { try $0.execute("DROP TRIGGER refuse") }
+        check.expect(refusals.withLock { $0 } == 0 && store.items.compactMap(\.id) == places, "\(kind)a paste that could not be stored moves a clip of a pinned panel")
+        let time = try await check.history().first { $0.id == twice.id }?.timestamp ?? 0
+        check.expect(time > before && store.items.first { $0.id == twice.id }?.timestamp == time, "\(kind)the clip does not have the time of its second paste")
+        store.keepsListPosition = false
+        await store.loadInitialData()
+        try await check.checkWindow("\(kind)after pasting a clip twice")
         check.close()
     }
 

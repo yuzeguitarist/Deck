@@ -164,10 +164,23 @@ struct HistoryViewportPagingTests {
 
     /// The list stays at its start as long as the newest item is in sight there. Otherwise that item is in the middle.
     @Test func opensAtItsStartOrWithTheNewestItemInTheMiddle() {
-        #expect(HistoryViewportPagingPolicy.origin(openingAt: 0...200, in: 1000) == 0)
-        #expect(HistoryViewportPagingPolicy.origin(openingAt: 800...1000, in: 1000) == 0)
-        #expect(HistoryViewportPagingPolicy.origin(openingAt: 801...1001, in: 1000) == 401)
-        #expect(HistoryViewportPagingPolicy.origin(openingAt: 5000...5200, in: 1000) == 4600)
+        #expect(HistoryViewportPagingPolicy.origin(openingAt: 0...200, in: 1000, of: 9000) == 0)
+        #expect(HistoryViewportPagingPolicy.origin(openingAt: 800...1000, in: 1000, of: 9000) == 0)
+        #expect(HistoryViewportPagingPolicy.origin(openingAt: 801...1001, in: 1000, of: 9000) == 401)
+        #expect(HistoryViewportPagingPolicy.origin(openingAt: 5000...5200, in: 1000, of: 9000) == 4600)
+        #expect(HistoryViewportPagingPolicy.origin(openingAt: 5000...5200, in: 1000, of: 5300) == 4300)
+    }
+
+    @Test func opensAtAWholePointWithTheNewestItemInSight() {
+        let lists: [(place: CGFloat, pitch: CGFloat, extent: CGFloat, behind: CGFloat)] = [
+            (30, 76, 769, 9), (30, 76, 769, 0), (24, 213.3, 1439.5, 3), (80, 35, 1001, 1),
+        ]
+        for (place, pitch, extent, behind) in lists {
+            let item = place * pitch...(place + 1) * pitch, content = (place + 1 + behind) * pitch
+            let origin = HistoryViewportPagingPolicy.origin(openingAt: item, in: extent, of: content)
+            #expect(origin == origin.rounded() && origin <= content - extent)
+            #expect(origin <= item.lowerBound && item.upperBound < origin + extent + 1)
+        }
     }
 
     @Test func pagingUnlocksWhereTheListOpens() {
