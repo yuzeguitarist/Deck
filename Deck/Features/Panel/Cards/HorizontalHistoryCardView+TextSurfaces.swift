@@ -101,11 +101,11 @@ extension HorizontalHistoryCardView {
         let dateStr = customTitle.isEmpty ? CardTextSurfacePool.shared.relativeDateString(for: item.timestamp) : ""
         let imageCount = (customTitle.isEmpty && queuePosition == nil && item.pasteboardType == .fileURL) ? item.normalizedFilePaths.count : 0
         let hasAppIcon = customTitle.isEmpty && !appIconLayer.isHidden
-        let hasTimer = customTitle.isEmpty && queuePosition == nil && item.isTemporary
+        let markWidth = hasMark(item) ? Self.markWidth : 0
         let appName = customTitle.isEmpty ? (item.appName.isEmpty ? Self.unknownAppLabel : item.appName) : ""
 
         // Pure content-addressed Tier A key (NO item.uniqueId): all identical headers share ONE IOSurface.
-        let cacheKey = "hh|\(Int(size.rounded()))@\(Int(scale.rounded()))|\(dark ? 1 : 0)|\(queuePosition ?? -1)|\(hasAppIcon ? 1 : 0)|\(hasTimer ? 1 : 0)|\(imageCount)|\(customTitle)|\(appName)|\(dateStr)"
+        let cacheKey = "hh|\(Int(size.rounded()))@\(Int(scale.rounded()))|\(dark ? 1 : 0)|\(queuePosition ?? -1)|\(hasAppIcon ? 1 : 0)|\(Int(markWidth))|\(imageCount)|\(customTitle)|\(appName)|\(dateStr)"
 
         if cacheKey == lastHeaderCacheKey && headerTextSurfaceLayer.contents != nil {
             needsHeaderRender = false
@@ -148,7 +148,7 @@ extension HorizontalHistoryCardView {
                     customTitle,
                     font: Self.cachedScaledFont(kind: 1, size: titleSz),
                     color: primaryColor,
-                    in: CGRect(x: padH, y: floor((headerH - h) * 0.5), width: max(1, size - padH * 2), height: h),
+                    in: CGRect(x: padH + markWidth, y: floor((headerH - h) * 0.5), width: max(1, size - (padH + markWidth) * 2), height: h),
                     alignment: .center
                 )
                 return
@@ -156,7 +156,7 @@ extension HorizontalHistoryCardView {
 
             let leftX = hasAppIcon ? Self.headerIconInset * 2 + Self.headerIconSize : padH
 
-            var rightX = size - padH
+            var rightX = size - padH - markWidth
             if let q = qPos {
                 let qw: CGFloat = 28
                 CardTextSurfacePool.drawSingleLine(
@@ -168,19 +168,17 @@ extension HorizontalHistoryCardView {
                 )
                 rightX -= qw + 4
             } else {
-                var iconRight = rightX
-                if hasTimer { iconRight -= 16 }
-                iconRight -= 20
+                let iconRight = rightX - 20
                 if imageCount > 1 {
                     let countStr = String.localizedStringWithFormat(String(localized: "共 %lld 张"), Int64(imageCount))
                     CardTextSurfacePool.drawSingleLine(
                         countStr,
                         font: Self.multiFont9Medium,
                         color: secondaryColor,
-                        in: CGRect(x: rightX - 44, y: 23, width: 44, height: 13),
+                        in: CGRect(x: size - padH - 44, y: 23, width: 44, height: 13),
                         alignment: .right
                     )
-                    rightX = min(iconRight, rightX - 48)
+                    rightX = min(iconRight, size - padH - 48)
                 } else {
                     rightX = iconRight
                 }

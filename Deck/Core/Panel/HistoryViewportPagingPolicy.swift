@@ -5,11 +5,20 @@ import Foundation
 /// Pure viewport-fill and automatic-paging policy shared by horizontal and vertical history strips.
 /// Guarantees that compact rows on tall displays never stall with an unscrollable under-filled page.
 enum HistoryViewportPagingPolicy {
+    /// The page beyond an end of the list is read when fewer items than this are left before it.
+    static let prefetchMargin = 5
+
     /// The origins that show the whole item are between its end minus a viewport and its start.
     /// Clamp to that interval, preferring the leading edge for an oversized item.
     static func origin(revealing item: ClosedRange<CGFloat>, in viewport: ClosedRange<CGFloat>) -> CGFloat {
         let extent = viewport.upperBound - viewport.lowerBound
         return min(item.lowerBound, max(viewport.lowerBound, item.upperBound - extent))
+    }
+
+    /// A list opens at its start. An item that is beyond the viewport there is shown in the middle, with what is before
+    /// and after it.
+    static func origin(openingAt item: ClosedRange<CGFloat>, in extent: CGFloat) -> CGFloat {
+        item.upperBound <= extent ? 0 : (item.lowerBound + item.upperBound - extent) / 2
     }
 
     struct InitialPageMetrics: Equatable, Sendable {
@@ -28,7 +37,7 @@ enum HistoryViewportPagingPolicy {
             minPageSize: Int = 24,
             maxPageSize: Int = 96,
             overscanItems: Int = 6,
-            prefetchMargin: Int = 5
+            prefetchMargin: Int = HistoryViewportPagingPolicy.prefetchMargin
         ) {
             self.viewportExtent = viewportExtent
             self.itemPitch = itemPitch
@@ -62,7 +71,7 @@ enum HistoryViewportPagingPolicy {
             visibleRange: ClosedRange<Int>?,
             contentExtent: Double,
             viewportExtent: Double,
-            prefetchMargin: Int = 5
+            prefetchMargin: Int = HistoryViewportPagingPolicy.prefetchMargin
         ) {
             self.isPanelActive = isPanelActive
             self.isLoading = isLoading
@@ -96,21 +105,13 @@ enum HistoryViewportPagingPolicy {
         return min(upperBound, max(lowerBound, desired))
     }
 
-    /// Determines whether a warm presentation cache still has older rows in SQLite.
-    static func cachedHasMoreData(totalCount: Int, cachedCount: Int, expectedPageSize: Int) -> Bool {
-        if totalCount > cachedCount {
-            return true
-        }
-        return expectedPageSize > 0 && cachedCount >= expectedPageSize
-    }
-
     /// Whether the currently laid-out content fails to strictly overflow the viewport (preventing scroll).
     static func isViewportUnderfilled(contentExtent: Double, viewportExtent: Double) -> Bool {
         viewportExtent > 0 && contentExtent <= viewportExtent
     }
 
     /// Whether an item at `index` is within the automatic prefetch window near the list tail.
-    static func shouldLoadMore(at index: Int, itemCount: Int, hasMoreData: Bool, prefetchMargin: Int = 5) -> Bool {
+    static func shouldLoadMore(at index: Int, itemCount: Int, hasMoreData: Bool, prefetchMargin: Int = HistoryViewportPagingPolicy.prefetchMargin) -> Bool {
         guard hasMoreData, index >= 0, index < itemCount else {
             return false
         }
@@ -121,12 +122,13 @@ enum HistoryViewportPagingPolicy {
     /// Whether the first viewport observation unlocks automatic paging for the active search publication.
     static func shouldUnlockPaging(
         visibleRange: ClosedRange<Int>?,
+        opening: Int = 0,
         itemCount: Int,
         contentExtent: Double,
         viewportExtent: Double
     ) -> Bool {
         guard itemCount > 0 else { return false }
-        if visibleRange?.contains(0) == true {
+        if visibleRange?.contains(opening) == true {
             return true
         }
         return isViewportUnderfilled(contentExtent: contentExtent, viewportExtent: viewportExtent)

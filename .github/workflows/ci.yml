@@ -436,7 +436,7 @@ jobs:
         run: |
           scenarios=()
           if [[ "$STORAGE" == true ]]; then
-            scenarios+=(paging history-mutations history-transfer app-intents input-lifecycle deferred-text
+            scenarios+=(paging important-first history-mutations history-transfer app-intents input-lifecycle deferred-text
               search-quality storage-upgrade key-access key-access-later old-histories)
           fi
           if [[ "$HISTORY_STRIP" == true ]]; then scenarios+=(history-strip); fi
@@ -462,10 +462,10 @@ jobs:
               "$store/Deck.app/Contents/MacOS/Deck" | tee "$store/fallback-$disabled.log"
             grep -qx MEMOPT_OK "$store/fallback-$disabled.log"
           done
-      - name: Check panel shortcuts, history editing and storage selection
+      - name: Check panel shortcuts, history editing, storage selection and the order of the list
         if: contains(fromJSON(needs.changes.outputs.scenarios), 'panel')
         run: |
-          for run in shortcuts history-edits; do
+          for run in shortcuts history-edits important-first; do
             store="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-ci.XXXXXX")"
             mkdir "$store/home" "$store/history"
             ditto "$RUNNER_TEMP/Deck.app" "$store/Deck.app"

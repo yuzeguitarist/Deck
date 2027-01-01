@@ -19,6 +19,8 @@ final class VerticalHistoryStripView: NSView {
         var quickPasteNumbers: [ClipboardItem.ID: Int]
         var queuePositions: [ClipboardItem.ID: Int]
         var edit: HistoryEdit?
+        /// The item that the list opens with.
+        var opening: Int?
         /// `uniqueId` of the item that is being dragged. An outline is in the place of its row.
         var draggedID: String?
         var showsSurvey: Bool
@@ -43,6 +45,7 @@ final class VerticalHistoryStripView: NSView {
     private let placeholder = DragPlaceholderView()
 
     private var configuration: Configuration?
+    private var opensList = false
     private var markedNumbers: [Int64: Int] = [:]
     private var visibleRange: ClosedRange<Int>?
     private var minuteListenerID: UUID?
@@ -225,6 +228,7 @@ final class VerticalHistoryStripView: NSView {
             document.frame = NSRect(x: 0, y: 0, width: width, height: height)
         }
         layoutSurveyIfNeeded()
+        openListIfNeeded()
         refreshVisible()
         for (idx, row) in rows {
             let target = frame(forIndex: idx)
@@ -246,6 +250,7 @@ final class VerticalHistoryStripView: NSView {
         let movement = HistoryEditAnimation(edit, in: scrollView, cells: rows) { $0.currentItem?.id }
         if let movement { transition = movement }
         let oldItems = self.configuration?.items ?? []
+        opensList = opensList || isWhereListOpens
         let oldCompact = self.configuration?.isCompact
         let oldDraggedID = self.configuration?.draggedID
         self.configuration = configuration
@@ -281,7 +286,9 @@ final class VerticalHistoryStripView: NSView {
 
         if let focus = edit?.visibleSelection(in: configuration.items).last {
             scroll(toID: focus, anchor: .reveal, animated: false)
+            opensList = false
         }
+        openListIfNeeded()
         refreshVisible()
         movement?.play(in: scrollView, pitch: pitch, cells: rows, id: { $0.currentItem?.id }) { [weak self, weak movement] in
             guard let self, let movement, self.transition === movement else { return }
@@ -539,7 +546,20 @@ final class VerticalHistoryStripView: NSView {
     // MARK: - Scrolling to an Item
 
     enum Anchor {
-        case top, center, bottom, reveal
+        case top, center, bottom, reveal, opening
+    }
+
+    /// Whether nobody has scrolled the list since it opened. It then stays there when its items are replaced.
+    private var isWhereListOpens: Bool {
+        guard let opening = configuration?.opening else { return true }
+        return abs(originY(of: opening, anchor: .opening) - scrollView.contentView.bounds.minY) < 1
+    }
+
+    /// The list is where it opens before it is first seen.
+    private func openListIfNeeded() {
+        guard opensList, scrollView.contentView.bounds.height > 0, let opening = configuration?.opening else { return }
+        opensList = false
+        scroll(toY: originY(of: opening, anchor: .opening), animated: false)
     }
 
     func scrollToTop(animated: Bool) {
@@ -553,27 +573,28 @@ final class VerticalHistoryStripView: NSView {
             scrollToTop(animated: animated)
             return
         }
+        scroll(toY: originY(of: index, anchor: anchor), animated: animated)
+    }
+
+    private func originY(of index: Int, anchor: Anchor) -> CGFloat {
+        guard let configuration else { return 0 }
         let clip = scrollView.contentView
         let viewHeight = clip.bounds.height
         let rowRect = frame(forIndex: index)
+        let shown = (rowRect.minY - configuration.topInset - edgeSpacing)...(rowRect.maxY + configuration.bottomInset + edgeSpacing)
         let targetY: CGFloat = switch anchor {
         case .top: rowRect.minY - configuration.topInset
         case .center: rowRect.midY - viewHeight * 0.5
         case .bottom: rowRect.maxY - viewHeight * 0.74
-        case .reveal:
-            HistoryViewportPagingPolicy.origin(
-                revealing: (rowRect.minY - configuration.topInset - edgeSpacing)...(rowRect.maxY + configuration.bottomInset + edgeSpacing),
-                in: clip.bounds.minY...clip.bounds.maxY
-            )
+        case .reveal: HistoryViewportPagingPolicy.origin(revealing: shown, in: clip.bounds.minY...clip.bounds.maxY)
+        case .opening: HistoryViewportPagingPolicy.origin(openingAt: shown, in: viewHeight)
         }
-        scroll(toY: targetY, animated: animated)
+        return min(max(0, targetY), max(0, document.frame.height - viewHeight))
     }
 
     private func scroll(toY targetY: CGFloat, animated: Bool) {
         let clip = scrollView.contentView
-        let maxY = max(0, document.frame.height - clip.bounds.height)
-        let clampedY = min(max(0, targetY), maxY)
-        let origin = NSPoint(x: clip.bounds.minX, y: clampedY)
+        let origin = NSPoint(x: clip.bounds.minX, y: targetY)
         guard abs(origin.y - clip.bounds.minY) > 0.25 else { return }
         if animated {
             NSAnimationContext.runAnimationGroup { context in

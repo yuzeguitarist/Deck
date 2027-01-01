@@ -151,7 +151,9 @@ DECK_MEMOPT_STORAGE="$STORE" DECK_MEMOPT_SCENARIO=search-quality \
   path/to/Debug/Deck.app/Contents/MacOS/Deck
 ```
 
-Scenarios that need no prepared data: `search-quality`, `paging`, `deferred-text`, `key-access`
+Scenarios that need no prepared data: `search-quality`, `paging`, `important-first` (the list of the panel
+against the history in the database, while clips are copied, marked, used and deleted; `DECK_MEMOPT_RUN=measure`
+prints what its first page costs), `deferred-text`, `key-access`
 and `key-access-later` (an encrypted history whose key the person refuses, allows or does not
 answer for, and what follows once they do), `old-histories` (the history of every published
 version, opened by this one).
@@ -198,7 +200,8 @@ fails when it is not where AppKit draws it or when the list is not beside it.
 `panel` selects, pastes, edits, deletes and drags items, recognizes the text of an image and pins the panel,
 behind the desktop. It needs `CFFIXED_USER_HOME` and `DECK_MEMOPT_PASTEBOARD`.
 `DECK_MEMOPT_RUN=dark` does it in the dark appearance, and `dragging` or `dragging-dark` only drags. `vertical` only
-checks the bars of the vertical panel. `image-text` or
+checks the bars of the vertical panel. `important-first` checks where the panel opens, its numbers, keys and marks with
+few and many Important items, and `important-first-pictures` takes pictures of them. `image-text` or
 `image-text-dark` only recognizes the text of images and selects it in the preview. `DECK_MEMOPT_RUN=soak` uses the panel for
 a few minutes instead and fails when it keeps the processor busy or its memory grows.
 

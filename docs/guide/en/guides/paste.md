@@ -48,7 +48,7 @@ Right-click a text item and choose **Convert and Paste** to change the text as y
 
 ## Quick paste
 
-Hold **⌘** in the panel to see numbers 1 to 9 on the first nine cards. Press **⌘1** to **⌘9** to paste one at once.
+Hold **⌘** in the panel to see numbers 1 to 9 on the first nine cards of your history. [Important items](history.md#keep-items-important-and-temporary) in front of it have no number. Press **⌘1** to **⌘9** to paste one at once.
 
 To use **⌥** or **⌃** instead, open **Settings › Shortcuts** and change **Quick Paste Modifier**.
 
@@ -66,7 +66,7 @@ Queue mode ends after the last item. To leave early, press **⌥Q** in the panel
 In **Settings › Shortcuts**, under **Queue Mode**, you can:
 
 - change **Paste in Order**, or clear it to turn it off
-- set **Number From** to **Leftmost card** or **Focused card**, so the numbers start from the first card or from the selected one
+- set **Number From** to **First card in history** or **Focused card**, so the numbers start behind the important items or from the selected card
 
 If you upgraded from 1.4.5 or earlier, the sequential paste shortcut is **⇧⌘V**.
 

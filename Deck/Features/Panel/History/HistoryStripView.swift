@@ -38,6 +38,8 @@ final class HistoryStripView: NSView {
         var quickPasteNumbers: [ClipboardItem.ID: Int]
         var queuePositions: [ClipboardItem.ID: Int]
         var edit: HistoryEdit?
+        /// The item that the list opens with.
+        var opening: Int?
         var previewItemID: ClipboardItem.ID?
         /// `uniqueId` of the item that is being dragged. An outline is in the place of its card.
         var draggedID: String?
@@ -87,6 +89,7 @@ final class HistoryStripView: NSView {
     private var lastDeliveredItemCount = 0
 
     private var mode: Mode = .none
+    private var opensList = false
     private var visible: ClosedRange<Int>?
 
     var currentVisibleRange: ClosedRange<Int>? { visible }
@@ -261,6 +264,7 @@ final class HistoryStripView: NSView {
     override func layout() {
         super.layout()
         document.frame = NSRect(x: 0, y: 0, width: max(contentWidth, scrollView.contentView.bounds.width), height: bounds.height)
+        openListIfNeeded()
         refreshVisible()
         placeVisible(animated: false)
     }
@@ -305,6 +309,7 @@ final class HistoryStripView: NSView {
         let oldCollapsing = activeCollapsing
         var previous: ClipboardConfiguration?
         if case .clipboard(let old, _, _, _, _) = mode { previous = old }
+        opensList = opensList || isWhereListOpens
         let edit = configuration.edit?.after(previous?.edit)
         let movement = HistoryEditAnimation(edit, in: scrollView, cells: cardCells) { $0.item?.id }
         if let movement { transition = movement }
@@ -359,7 +364,9 @@ final class HistoryStripView: NSView {
         applyDocumentWidthAndPlacement(width: width, folds: folds)
         if let focus = edit?.visibleSelection(in: configuration.items).last {
             scroll(toID: focus, anchor: .reveal, animated: false)
+            opensList = false
         }
+        openListIfNeeded()
         refreshVisible()
         movement?.play(in: scrollView, pitch: pitch, cells: cardCells, id: { $0.item?.id }) { [weak self, weak movement] in
             guard let self, let movement, self.transition === movement else { return }
@@ -807,7 +814,21 @@ final class HistoryStripView: NSView {
     // MARK: - Scrolling to a card
 
     enum Anchor {
-        case leading, center, trailing, reveal
+        case leading, center, trailing, reveal, opening
+    }
+
+    /// Whether nobody has scrolled the list since it opened. It then stays there when its items are replaced.
+    private var isWhereListOpens: Bool {
+        guard case .clipboard(let configuration, _, _, _, _) = mode, let opening = configuration.opening else { return true }
+        return abs(origin(of: opening + configuration.itemOffset, anchor: .opening).x - scrollView.contentView.bounds.minX) < 1
+    }
+
+    /// The list is where it opens before it is first seen.
+    private func openListIfNeeded() {
+        guard opensList, scrollView.contentView.bounds.width > 0,
+              case .clipboard(let configuration, _, _, _, _) = mode, let opening = configuration.opening else { return }
+        opensList = false
+        scroll(to: opening + configuration.itemOffset, anchor: .opening, animated: false)
     }
 
     /// Brings the card of `id` into sight, wherever it is when this runs.
@@ -818,23 +839,9 @@ final class HistoryStripView: NSView {
 
     /// Brings `place` into sight the way `ScrollViewProxy.scrollTo` places a slot of a lazy stack.
     func scroll(to place: Int, anchor: Anchor, animated: Bool) {
-        let ids = activeIDs
-        guard ids.indices.contains(place) else { return }
+        guard activeIDs.indices.contains(place) else { return }
         let clip = scrollView.contentView
-        let width = clip.bounds.width
-        let slotW = slotWidth(of: place)
-        let x = minX(of: place)
-        let target: CGFloat = switch anchor {
-        case .leading: x
-        case .center: x + slotW / 2 - width / 2
-        case .trailing: x + slotW - width
-        case .reveal:
-            HistoryViewportPagingPolicy.origin(
-                revealing: (x - Const.horizontalCardInset)...(x + activeCardSize + Const.horizontalCardInset),
-                in: clip.bounds.minX...clip.bounds.maxX
-            )
-        }
-        let origin = NSPoint(x: min(max(0, target), max(0, document.frame.width - width)), y: clip.bounds.minY)
+        let origin = origin(of: place, anchor: anchor)
         guard abs(origin.x - clip.bounds.minX) > 0.25 else { return }
         if animated {
             NSAnimationContext.runAnimationGroup { context in
@@ -848,6 +855,28 @@ final class HistoryStripView: NSView {
             clip.setBoundsOrigin(origin)
             scrollView.reflectScrolledClipView(clip)
         }
+    }
+
+    private func origin(of place: Int, anchor: Anchor) -> NSPoint {
+        let clip = scrollView.contentView
+        let width = clip.bounds.width
+        let slotW = slotWidth(of: place)
+        let x = minX(of: place)
+        let target: CGFloat = switch anchor {
+        case .leading: x
+        case .center: x + slotW / 2 - width / 2
+        case .trailing: x + slotW - width
+        case .reveal:
+            HistoryViewportPagingPolicy.origin(
+                revealing: (x - Const.horizontalCardInset)...(x + activeCardSize + Const.horizontalCardInset),
+                in: clip.bounds.minX...clip.bounds.maxX
+            )
+        case .opening:
+            HistoryViewportPagingPolicy.origin(
+                openingAt: (x - Const.horizontalCardInset)...(x + activeCardSize + Const.horizontalCardInset), in: width
+            )
+        }
+        return NSPoint(x: min(max(0, target), max(0, document.frame.width - width)), y: clip.bounds.minY)
     }
 }
 

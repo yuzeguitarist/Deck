@@ -131,7 +131,7 @@ extension HistoryListView {
         }
         interaction.isSelectionAutomatic = true
 
-        if let firstId = displayItems.first?.id {
+        if let firstId = openingItem?.id {
             if selectedId != firstId {
                 selectedId = firstId
             } else if force {
@@ -144,7 +144,7 @@ extension HistoryListView {
             selectedId = nil
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-            guard let firstId = displayItems.first?.id else { return }
+            guard let firstId = openingItem?.id else { return }
             if force || selectedId == nil {
                 if selectedId != firstId {
                     selectedId = firstId
@@ -210,7 +210,6 @@ extension HistoryListView {
             return nil
         }
         vm.copySelection(around: item)
-        dataStore.moveItemToFirst(item)
         selectedId = item.id
         return nil
     }
@@ -260,15 +259,16 @@ extension HistoryListView {
             }
         }
         // The strip scrolls itself, with the same curve SwiftUI uses for the stack.
+        let opens = id == openingItem?.id
         var scrollStrip: ((Bool) -> Void)?
         if vm.layoutMode == .horizontal, let strip = interaction.historyStrip, Self.usesHistoryStrip,
            let item = items.first(where: { $0.id == id }) {
-            let stripAnchor: HistoryStripView.Anchor = id == first ? .trailing : id == last ? .leading : .center
+            let stripAnchor: HistoryStripView.Anchor = opens ? .opening : id == first ? .trailing : id == last ? .leading : .center
             // Key nil-ID cards by object identity (matching `horizontalStripContent`) so lookup stays at run time.
             let key = item.id.map(AnyHashable.init) ?? AnyHashable(ObjectIdentifier(item))
             scrollStrip = { [weak strip] animated in strip?.scroll(toID: key, anchor: stripAnchor, animated: animated) }
         } else if vm.layoutMode == .vertical, let strip = interaction.verticalStrip {
-            let vAnchor: VerticalHistoryStripView.Anchor = id == first ? .top : id == last ? .bottom : .center
+            let vAnchor: VerticalHistoryStripView.Anchor = opens ? .opening : id == first ? .top : id == last ? .bottom : .center
             scrollStrip = { [weak strip] animated in strip?.scroll(toID: id, anchor: vAnchor, animated: animated) }
         }
 

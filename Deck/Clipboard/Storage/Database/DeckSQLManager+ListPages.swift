@@ -34,18 +34,8 @@ extension DeckSQLManager {
         )
     }
 
-    nonisolated struct RowCursor: Sendable, Equatable {
-        let timestamp: Int64
-        let id: Int64
-
-        var olderRows: SQLite.Expression<Bool> {
-            SQLite.Expression<Bool>("(timestamp, id) < (?, ?)", [timestamp, id])
-        }
-
-        var newerRows: SQLite.Expression<Bool> {
-            SQLite.Expression<Bool>("(timestamp, id) > (?, ?)", [timestamp, id])
-        }
-    }
+    /// Where a scan of the history goes on. Outside the list of the panel, every clip has its place by time alone.
+    typealias RowCursor = HistoryPlace
 
     nonisolated func cursor(from row: Row?) -> RowCursor? {
         guard let row else { return nil }
@@ -53,46 +43,83 @@ extension DeckSQLManager {
         return RowCursor(timestamp: ts, id: id)
     }
 
-    func cursor(from item: ClipboardItem?) -> RowCursor? {
-        guard let item, let id = item.id else { return nil }
-        return RowCursor(timestamp: item.timestamp, id: id)
-    }
-
-    nonisolated enum PageDirection {
-        case older, newer
+    /// Rows that follow each other in a list, and whether there are more beyond them.
+    nonisolated struct ListWindow {
+        var rows: [Row] = []
+        var hasNewer = false
+        var hasOlder = false
     }
 
     /// With no cursor the scan starts at the newest or oldest end of the filtered history.
     /// - This avoids OFFSET scans which get slower as the list grows.
     nonisolated func fetchListPage(
+        in order: HistoryOrder = .newestFirst,
         filter: SQLite.Expression<Bool>? = nil,
         limit: Int,
-        cursor: RowCursor? = nil,
-        direction: PageDirection = .older
+        cursor: HistoryPlace? = nil,
+        direction: HistoryOrder.Direction = .older
     ) async -> [Row] {
-        guard !Task.isCancelled else { return [] }
+        await readList { db, table in
+            try self.listRows(db, table, order.scans(direction, from: cursor), filter: filter, limit: limit, direction: direction)
+        } ?? []
+    }
 
+    /// What a list opens with: a page that begins with the newest clip, and a page of the clips before it.
+    nonisolated func fetchOpeningWindow(in order: HistoryOrder, limit: Int) async -> ListWindow {
+        await readList { db, table in
+            let newest = try db.pluck(table.select(Col.id, Col.ts, Col.tagId).order(Col.ts.desc, Col.id.desc))
+            guard let place = newest.flatMap(order.place) else { return ListWindow() }
+            let scans = order.openingScans(at: place)
+            let older = try self.listRows(db, table, scans.older, limit: limit + 1, direction: .older)
+            let newer = try self.listRows(db, table, scans.newer, limit: limit + 1, direction: .newer)
+            return ListWindow(
+                rows: newer.prefix(limit).reversed() + older.prefix(limit),
+                hasNewer: newer.count > limit, hasOlder: older.count > limit
+            )
+        } ?? ListWindow()
+    }
+
+    /// One snapshot for all scans of a list, so that a clip that moves meanwhile is in exactly one of them.
+    private nonisolated func readList<Result>(_ read: @escaping (Connection, Table) throws -> Result) async -> Result? {
+        guard !Task.isCancelled else { return nil }
         let cancelled = OSAllocatedUnfairLock(initialState: false)
-        let rows: [Row] = await withTaskCancellationHandler {
+        let result: Result?? = await withTaskCancellationHandler {
             await withReadDBAsync { db, table in
-                guard !cancelled.withLock({ $0 }) else { return [] }
-                var query = self.listModeBaseQuery(table: table)
-
-                if let f = filter { query = query.filter(f) }
-                switch direction {
-                case .older:
-                    if let cursor { query = query.filter(cursor.olderRows) }
-                    query = query.order(Col.ts.desc, Col.id.desc)
-                case .newer:
-                    if let cursor { query = query.filter(cursor.newerRows) }
-                    query = query.order(Col.ts.asc, Col.id.asc)
-                }
-                return Array(try db.prepare(query.limit(limit)))
-            } ?? []
+                guard !cancelled.withLock({ $0 }) else { return nil }
+                var result: Result?
+                try db.transaction(.deferred) { result = try read(db, table) }
+                return result
+            }
         } onCancel: {
             cancelled.withLock { $0 = true }
         }
-        return Task.isCancelled ? [] : rows
+        return Task.isCancelled ? nil : result ?? nil
+    }
+
+    private nonisolated func listRows(
+        _ db: Connection, _ table: Table, _ scans: [HistoryOrder.Scan], filter: SQLite.Expression<Bool>? = nil,
+        limit: Int, direction: HistoryOrder.Direction
+    ) throws -> [Row] {
+        var rows: [Row] = []
+        for scan in scans where rows.count < limit {
+            var query = listModeBaseQuery(table: table)
+            if let filter { query = query.filter(filter) }
+            switch scan.stretch {
+            case .everything: break
+            case .important: query = query.filter(Col.tagId == DeckTag.importantTagId)
+            case .others: query = query.filter(Col.tagId != DeckTag.importantTagId)
+            }
+            switch direction {
+            case .older:
+                if let start = scan.start { query = query.filter(start.olderRows) }
+                query = query.order(Col.ts.desc, Col.id.desc)
+            case .newer:
+                if let start = scan.start { query = query.filter(start.newerRows) }
+                query = query.order(Col.ts.asc, Col.id.asc)
+            }
+            rows += try db.prepare(query.limit(limit - rows.count))
+        }
+        return rows
     }
 
     nonisolated func fetchFirstListPage(forTypes types: [String], limit: Int) async -> [Row] {
@@ -125,4 +152,26 @@ extension DeckSQLManager {
         return await fetchListPage(filter: filter, limit: limit)
     }
 
+}
+
+extension HistoryPlace {
+    /// By time alone, which is all that one stretch of a list needs.
+    nonisolated var olderRows: SQLite.Expression<Bool> {
+        SQLite.Expression<Bool>("(timestamp, id) < (?, ?)", [timestamp, id])
+    }
+
+    nonisolated var newerRows: SQLite.Expression<Bool> {
+        SQLite.Expression<Bool>("(timestamp, id) > (?, ?)", [timestamp, id])
+    }
+}
+
+extension HistoryOrder {
+    nonisolated func place(_ row: Row) -> HistoryPlace? {
+        guard let timestamp = try? row.get(Col.ts), let id = try? row.get(Col.id), let tag = try? row.get(Col.tagId) else { return nil }
+        return place(isImportant: tag == DeckTag.importantTagId, timestamp: timestamp, id: id)
+    }
+
+    func place(_ item: ClipboardItem) -> HistoryPlace {
+        place(isImportant: item.isImportant, timestamp: item.timestamp, id: item.id ?? 0)
+    }
 }

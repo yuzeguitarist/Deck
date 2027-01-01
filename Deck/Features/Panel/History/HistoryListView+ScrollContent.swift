@@ -65,6 +65,7 @@ extension HistoryListView {
         if pagingReadyPublication != currentPublication,
            HistoryViewportPagingPolicy.shouldUnlockPaging(
                visibleRange: metrics.visibleRange,
+               opening: dataStore.listWindow.opening ?? 0,
                itemCount: dataStore.items.count,
                contentExtent: metrics.contentExtent,
                viewportExtent: metrics.viewportExtent
@@ -118,7 +119,7 @@ extension HistoryListView {
     func horizontalStripContent() -> some View {
         let items = displayItems
         let publication = dataStore.searchPublicationSerial
-        let quickPasteNumbers = quickPasteOverlayMap(for: items)
+        let quickPasteNumbers = quickPasteOverlayMap()
         var queuePositions: [ClipboardItem.ID: Int] = [:]
         if !pasteQueue.queue.isEmpty {
             queuePositions.reserveCapacity(pasteQueue.queue.count)
@@ -130,6 +131,7 @@ extension HistoryListView {
         }
         let showsSurvey = shouldShowFeedbackSurveyCard
         let offset = showsSurvey ? 1 : 0
+        let _ = dataStore.tagRevision
 
         let configuration = HistoryStripView.ClipboardConfiguration(
             showsSurvey: showsSurvey,
@@ -145,6 +147,7 @@ extension HistoryListView {
             quickPasteNumbers: quickPasteNumbers,
             queuePositions: queuePositions,
             edit: activeHistoryEdit,
+            opening: dataStore.listWindow.opening,
             previewItemID: showPreviewId,
             draggedID: ClipItemDrag.shared.item?.uniqueId,
             onTap: { item in
@@ -229,7 +232,7 @@ extension HistoryListView {
     func horizontalScrollContent() -> some View {
         let items = displayItems
         let publication = dataStore.searchPublicationSerial
-        let quickPasteNumbers = quickPasteOverlayMap(for: items)
+        let quickPasteNumbers = quickPasteOverlayMap()
 
         return ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: 0) {
@@ -285,7 +288,7 @@ extension HistoryListView {
     func verticalScrollContent() -> some View {
         let items = displayItems
         let publication = dataStore.searchPublicationSerial
-        let quickPasteNumbers = quickPasteOverlayMap(for: items)
+        let quickPasteNumbers = quickPasteOverlayMap()
         var queuePositions: [ClipboardItem.ID: Int] = [:]
         if !pasteQueue.queue.isEmpty {
             queuePositions.reserveCapacity(pasteQueue.queue.count)
@@ -296,6 +299,7 @@ extension HistoryListView {
             }
         }
 
+        let _ = dataStore.tagRevision
         let configuration = VerticalHistoryStripView.Configuration(
             items: items,
             isCompact: vm.usesCompactRows,
@@ -306,6 +310,7 @@ extension HistoryListView {
             quickPasteNumbers: quickPasteNumbers,
             queuePositions: queuePositions,
             edit: activeHistoryEdit,
+            opening: dataStore.listWindow.opening,
             draggedID: ClipItemDrag.shared.item?.uniqueId,
             showsSurvey: shouldShowFeedbackSurveyCard,
             surveyCardSize: vm.horizontalCardSize,
@@ -418,8 +423,8 @@ extension HistoryListView {
 
     @ViewBuilder
     func paginationVisibility(at index: Int, axis: Axis, publication: UInt64) -> some View {
-        // Lazy rows can appear at the old offset before the first item of a new result is visible.
-        if index == 0, pagingReadyPublication != publication {
+        // Lazy rows can appear at the old offset before the item that a new result opens with is visible.
+        if index == dataStore.listWindow.opening, pagingReadyPublication != publication {
             Color.clear
                 .onGeometryChange(for: UInt64?.self) { geometry in
                     Self.isVisibleInHistoryViewport(geometry, axis: axis) ? publication : nil

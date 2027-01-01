@@ -52,16 +52,15 @@ extension DeckDataStore {
             }
 
             while !Task.isCancelled && isPanelActive {
-                let cursor = nextListCursor
-                let captures = captureCountRequestSerial
-                guard let page = await listPage(scanning: .older, after: cursor) else { return }
-                // A live insert can replace the last visible row while this page is being read.
-                guard cursor == nextListCursor, captures == captureCountRequestSerial else { continue }
+                let (revision, cursor) = (historyRevision, nextListCursor)
+                guard let page = await listPage(in: listOrder, scanning: .older, after: cursor) else { return }
+                // The page may hold a clip that has another place now, or belong to a list that ended elsewhere.
+                guard historyRevision == revision, nextListCursor == cursor else { continue }
                 hasMoreData = page.hasMore
                 guard !page.items.isEmpty else { return }
                 currentPage += 1
-                paginationCursor = sqlManager.cursor(from: page.items.last)
-                items.append(contentsOf: page.items)
+                paginationCursor = page.items.last.map(listOrder.place)
+                items.append(contentsOf: withoutShown(page.items))
                 if items.count > Const.pageSize * 2 {
                     let keepStart = items.count - Const.pageSize * 2
                     evictOffWindowPayloads(keeping: keepStart..<items.count, padding: 0)
@@ -72,14 +71,21 @@ extension DeckDataStore {
         }
     }
 
-    private var nextListCursor: DeckSQLManager.RowCursor? {
-        isFiltered ? paginationCursor : sqlManager.cursor(from: items.last)
+    private var nextListCursor: HistoryPlace? {
+        isFiltered ? paginationCursor : items.last.map(place(of:))
+    }
+
+    /// A page can have a clip that the list shows elsewhere: one that is held there, or whose change the list has not
+    /// heard of yet.
+    private func withoutShown(_ page: [ClipboardItem]) -> [ClipboardItem] {
+        let shown = Set(items.compactMap(\.id))
+        return page.filter { !($0.id.map(shown.contains) ?? false) }
     }
 
     /// Keep the database order across page boundaries. One further match proves the next page exists,
     /// even when the rules reject entire batches of rows.
     private func listPage(
-        scanning direction: DeckSQLManager.PageDirection, after cursor: DeckSQLManager.RowCursor? = nil
+        in order: HistoryOrder, scanning direction: HistoryOrder.Direction, after cursor: HistoryPlace? = nil
     ) async -> (items: [ClipboardItem], hasMore: Bool)? {
         let serial = searchSerial
         let generation = sqlManager.currentStorageGeneration
@@ -90,7 +96,7 @@ extension DeckDataStore {
         var position = cursor
         var matches: [ClipboardItem] = []
         while matches.count < limit {
-            let rows = await sqlManager.fetchListPage(filter: filter, limit: limit, cursor: position, direction: direction)
+            let rows = await sqlManager.fetchListPage(in: order, filter: filter, limit: limit, cursor: position, direction: direction)
             guard !Task.isCancelled, isPanelActive, searchSerial == serial else { return nil }
             let candidates = await mapRowsToItems(rows)
             await prepareLanguageRuleCacheIfNeeded(rules, for: candidates)
@@ -98,9 +104,12 @@ extension DeckDataStore {
                   sqlManager.currentStorageGeneration == generation,
                   sqlManager.isEncryptedSearchScopeCurrent(scope) else { return nil }
             matches += rules.isEmpty ? candidates : candidates.filter { rules.matches($0) }
-            guard rows.count == limit, let next = sqlManager.cursor(from: rows.last) else { break }
+            guard rows.count == limit, let next = rows.last.flatMap(order.place) else { break }
             position = next
         }
+        #if DEBUG
+        await benchmarkBeforeSearchPublication?(serial)
+        #endif
         return (Array(matches.prefix(Const.pageSize)), matches.count > Const.pageSize)
     }
 
@@ -166,28 +175,42 @@ extension DeckDataStore {
             return true
         }
 
-        guard let cursor = sqlManager.cursor(from: firstItem) else {
-            hasNewerDataBeforeCurrentWindow = false
-            return false
-        }
-
         isLoading = true
         defer { if searchSerial == pageSearchSerial { isLoading = false } }
 
-        guard let page = await listPage(scanning: .newer, after: cursor),
-              sqlManager.cursor(from: items.first) == cursor else { return false }
-        hasNewerDataBeforeCurrentWindow = page.hasMore
-        guard !page.items.isEmpty else { return false }
-        items.insert(contentsOf: page.items.reversed(), at: 0)
-        lastChangeType = .loadPrevious
-        return true
+        while true {
+            let (revision, cursor) = (historyRevision, items.first.map(place(of:)))
+            guard let page = await listPage(in: listOrder, scanning: .newer, after: cursor) else { return false }
+            guard items.first.map(place(of:)) == cursor else { return false }
+            guard historyRevision == revision else { continue }
+            hasNewerDataBeforeCurrentWindow = page.hasMore
+            guard !page.items.isEmpty else { return false }
+            items.insert(contentsOf: withoutShown(page.items.reversed()), at: 0)
+            lastChangeType = .loadPrevious
+            return true
+        }
     }
 
     /// A rule-only search is chronological. After a jump the database cursor owns its continuation,
     /// since the original candidate cache need not include this end of the list.
-    private func jumpToListEnd(scanning direction: DeckSQLManager.PageDirection) async -> Bool {
-        guard let page = await listPage(scanning: direction) else { return false }
+    private func jumpToListEnd(scanning direction: HistoryOrder.Direction) async -> Bool {
+        if direction == .older, !isFiltered {
+            let serial = searchSerial
+            guard let opening = await readOpeningWindow(limit: Const.pageSize), isPanelActive, searchSerial == serial else { return false }
+            openingWindow = opening
+            showHistory(opening, as: .listHead)
+            return true
+        }
+        let order: HistoryOrder = isFiltered ? .newestFirst : .importantFirst
+        var revision: UInt64
+        var page: (items: [ClipboardItem], hasMore: Bool)
+        repeat {
+            revision = historyRevision
+            guard let read = await listPage(in: order, scanning: direction) else { return false }
+            page = read
+        } while historyRevision != revision
         resetSearchCache()
+        beginList(in: order, atOldest: direction == .newer)
         switch direction {
         case .newer:
             items = Array(page.items.reversed())
@@ -199,9 +222,8 @@ extension DeckDataStore {
             hasMoreData = page.hasMore
             hasNewerDataBeforeCurrentWindow = false
             lastChangeType = .listHead
-            if !isFiltered && currentRuleFilters.isEmpty { cacheRecentItems(items) }
         }
-        paginationCursor = sqlManager.cursor(from: items.last)
+        paginationCursor = items.last.map(listOrder.place)
         currentPage = 0
         return true
     }
@@ -266,6 +288,7 @@ extension DeckDataStore {
                 tail = results
             }
 
+            beginList(in: .newestFirst, atOldest: true)
             items = tail
             installSearchWindow(results, visible: tail)
             searchCacheCanExpand = false
@@ -341,6 +364,7 @@ extension DeckDataStore {
                 head = results
             }
 
+            beginList(in: .newestFirst)
             items = head
             installSearchWindow(results, visible: head)
             searchCacheCandidateLimit = cappedLimit

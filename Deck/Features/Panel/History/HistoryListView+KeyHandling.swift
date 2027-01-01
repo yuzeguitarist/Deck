@@ -261,18 +261,17 @@ extension HistoryListView {
         }
         
         // Configurable modifier + 1-9 quick paste (uses context-aware order)
-        if keyModifiers == quickPasteModifierFlags(), vm.markedItemIDs.isEmpty {
-            let items = displayItems
-            if let item = quickPasteItem(for: event.keyCode, in: items) {
-                if PasteQueueService.shared.isQueueMode {
-                    // Queue mode: modifier + 1-9 selects/deselects queue items
-                    if PasteQueueService.shared.isInQueue(item) {
-                        PasteQueueService.shared.removeFromQueue(item)
-                    } else {
-                        PasteQueueService.shared.addToQueue(item)
-                    }
-                } else {
-                    vm.pasteItem(item)
+        if keyModifiers == quickPasteModifierFlags(), vm.markedItemIDs.isEmpty, let index = quickPasteIndex(for: event.keyCode) {
+            if let item = DeckQuickPasteResolver.itemForQuickPasteNumber(index + 1, in: quickPasteList, selectedItemId: selectedId) {
+                useQuickPasteItem(item)
+                return nil
+            }
+            if dataStore.hasMoreData {
+                Task {
+                    let list = await DeckQuickPasteResolver.resolvingHistory(dataStore: dataStore)
+                    guard dataStore.isPanelActive,
+                          let item = DeckQuickPasteResolver.itemForQuickPasteNumber(index + 1, in: list, selectedItemId: selectedId) else { return NSSound.beep() }
+                    useQuickPasteItem(item)
                 }
                 return nil
             }
@@ -490,12 +489,14 @@ extension HistoryListView {
         return keyCodes[keyCode]
     }
 
-    func quickPasteItem(for keyCode: UInt16, in items: [ClipboardItem]) -> ClipboardItem? {
-        guard let offset = quickPasteIndex(for: keyCode) else {
-            return nil
+    private func useQuickPasteItem(_ item: ClipboardItem) {
+        guard PasteQueueService.shared.isQueueMode else { return vm.pasteItem(item) }
+        // Queue mode: modifier + 1-9 selects/deselects queue items
+        if PasteQueueService.shared.isInQueue(item) {
+            PasteQueueService.shared.removeFromQueue(item)
+        } else {
+            PasteQueueService.shared.addToQueue(item)
         }
-        let number = offset + 1
-        return DeckQuickPasteResolver.itemForQuickPasteNumber(number, displayItems: items, selectedItemId: selectedId)
     }
 
     func quickPasteModifierFlags() -> NSEvent.ModifierFlags {
@@ -526,8 +527,11 @@ extension HistoryListView {
         
         let newIndex = max(0, min(currentIndex + offset, count - 1))
         
+        if offset < 0, newIndex < HistoryViewportPagingPolicy.prefetchMargin {
+            loadNewerPage(followingSelection: true)
+        }
         guard newIndex != currentIndex else {
-            NSSound.beep()
+            if interaction.previousPageLoadTask == nil { NSSound.beep() }
             return nil
         }
         

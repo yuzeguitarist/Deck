@@ -143,12 +143,12 @@ class RegressionGuardRulesTests(unittest.TestCase):
             problems = self._run(mutated)
             self.assertTrue(any("onVisibleChange before onAppear" in p for p in problems), (strip_name, problems))
 
-    def test_catches_legacy_cached_page_size_check(self):
+    def test_catches_a_first_page_of_fixed_size(self):
         mutated = dict(self.sources)
         target = next(p for p in mutated if p.name == "DeckDataStore+Loading.swift")
-        mutated[target] = mutated[target] + "\nlet _ = recentItemsCache.count == Const.pageSize\n"
+        mutated[target] = mutated[target].replace("adaptiveInitialPresentationPageSize", "Const.pageSize")
         problems = self._run(mutated)
-        self.assertTrue(any("recentItemsCache.count == Const.pageSize" in p for p in problems), problems)
+        self.assertTrue(any("adaptiveInitialPresentationPageSize" in p for p in problems), problems)
 
     def test_catches_combined_session_state_or_hid_tap_paste(self):
         mutated = dict(self.sources)

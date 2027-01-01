@@ -4,7 +4,7 @@ import AppKit
 
 /// One local edit, delivered with the list it changed. Paging, searching and sync have no edit.
 struct HistoryEdit: Equatable {
-    let id = UUID()
+    var id = UUID()
     let publication: UInt64
     let animated: Bool
     var removing: Int64?

@@ -49,14 +49,13 @@ extension DeckDataStore {
         cancelSupersededSearch()
 
         // Already on the default list with no search state: avoid a redundant full reload (clearing the search field etc. triggers this often).
-        if !isFiltered,
+        if listOrder == .importantFirst,
+           !isFiltered,
            !isSearchCacheActive,
            lastSearchContext == nil,
            currentPage == 0,
            !isLoading,
-           !hasNewerDataBeforeCurrentWindow,
-           lastChangeType != .listTail,
-           lastChangeType != .loadPrevious,
+           !startsAtOldest,
            currentFilter == nil,
            currentRuleFilters.isEmpty {
             resetSearchCache()
@@ -94,104 +93,59 @@ extension DeckDataStore {
         preparedCommittedDuringPresentation = false
         preparedGeneration &+= 1
         let generation = preparedGeneration
-        let source = presentationSource
 
         preparedTask = Task(priority: .userInitiated) { [weak self] in
-            guard let self else { return }
-            let pageLimit = self.adaptiveInitialPresentationPageSize
-            let rows = await self.sqlManager.fetchListPage(limit: pageLimit, cursor: nil)
-            let loaded = await self.sqlManager.preparePresentationItems(rows)
-            guard !Task.isCancelled, self.preparedGeneration == generation else { return }
-            guard let loaded, self.presentationSource == source else {
-                self.retryPreparedPresentation()
-                return
-            }
-            let snapshotItems = self.mergePresentationLiveInserts(into: loaded)
-            let snapshotTotalCount = max(self.totalCount, snapshotItems.count)
-
-            self.preparedSnapshot = PreparedSnapshot(
-                source: source,
-                items: snapshotItems,
-                totalCount: snapshotTotalCount,
-                hasMoreData: rows.count == pageLimit || snapshotTotalCount > snapshotItems.count,
-                cursor: self.sqlManager.cursor(from: rows.last)
-            )
+            guard let self,
+                  let window = await self.readOpeningWindow(limit: self.adaptiveInitialPresentationPageSize),
+                  self.preparedGeneration == generation else { return }
+            self.preparedSnapshot = PreparedSnapshot(source: self.listSource, window: window)
 
             if self.preparedCommitWhenReady || (self.preparedCommitArmed && self.isPanelActive) {
                 guard self.commitPreparedSnapshotIfAvailable() else { return }
             }
 
             let reading = await self.readHistoryCount(reusingUnchanged: true)
-            guard !Task.isCancelled, self.preparedGeneration == generation,
-                  self.presentationSource == source,
-                  self.applyHistoryCount(reading) else { return }
-
-            let totalCount = reading.count
-            if let snapshot = self.preparedSnapshot {
-                self.preparedSnapshot = PreparedSnapshot(
-                    source: snapshot.source,
-                    items: snapshot.items,
-                    totalCount: max(totalCount, snapshot.items.count),
-                    hasMoreData: snapshot.hasMoreData || totalCount > snapshot.items.count,
-                    cursor: snapshot.cursor
-                )
-            } else if self.isPanelActive && self.lastChangeType == .reset {
-                self.hasMoreData = totalCount > self.items.count
-            }
+            guard !Task.isCancelled, self.preparedGeneration == generation else { return }
+            self.applyHistoryCount(reading)
         }
-    }
-
-    private var presentationSource: PreparedSnapshot.Source {
-        .init(storageGeneration: sqlManager.currentStorageGeneration, encryptedScope: sqlManager.encryptedSearchScope)
     }
 
     func retryPreparedPresentation() {
         let commitWhenReady = preparedCommitWhenReady || preparedCommitArmed
-        presentationLiveInserts.removeAll(keepingCapacity: true)
         prepareInitialData(commitWhenReady: commitWhenReady)
     }
 
     @discardableResult
     private func commitPreparedSnapshotIfAvailable() -> Bool {
         guard let snapshot = preparedSnapshot else { return false }
-        guard snapshot.source == presentationSource else {
+        guard snapshot.source == listSource else {
             retryPreparedPresentation()
             return false
         }
-        let committedItems = mergePresentationLiveInserts(into: snapshot.items)
         // The restarted read may precede the write of an edit already visible on a repaired card.
         if !preparedSourceRepairIDs.isEmpty {
-            let live = Dictionary((items + recentItemsCache).map { ($0.uniqueId, $0) }) { first, _ in first }
-            for item in committedItems {
+            let live = Dictionary((items + (openingWindow?.items ?? [])).map { ($0.uniqueId, $0) }) { first, _ in first }
+            for item in snapshot.items {
                 guard let id = item.id, preparedSourceRepairIDs.contains(id), let current = live[item.uniqueId], current.id == id else { continue }
                 item.customTitle = current.customTitle
                 item.updateTag(current.tagId)
             }
             preparedSourceRepairIDs.removeAll()
         }
-        let committedTotalCount = max(snapshot.totalCount, totalCount, committedItems.count)
         preparedSnapshot = nil
         preparedCommitArmed = false
         preparedCommitWhenReady = false
         preparedCommittedDuringPresentation = true
-        presentationLiveInserts.removeAll(keepingCapacity: true)
 
         cancelSupersededSearch()
         resetSearchCache()
         isLoading = false
-        currentPage = 0
-        paginationCursor = nil
         currentFilter = nil
         currentRuleFilters = .init()
         isFiltered = false
-        lastChangeType = .reset
-
-        items = committedItems
-        paginationCursor = sqlManager.cursor(from: committedItems.last) ?? snapshot.cursor
-        totalCount = committedTotalCount
-        cacheRecentItems(committedItems)
-        hasMoreData = snapshot.hasMoreData || committedTotalCount > committedItems.count
-        hasNewerDataBeforeCurrentWindow = false
+        openingWindow = snapshot.window
+        showHistory(snapshot.window)
+        totalCount = max(totalCount, items.count)
         setPreparingInitialPresentation(false)
         return true
     }
@@ -204,7 +158,6 @@ extension DeckDataStore {
         preparedTask?.cancel()
         preparedTask = nil
         preparedSnapshot = nil
-        presentationLiveInserts.removeAll(keepingCapacity: true)
         setPreparingInitialPresentation(false)
     }
 
@@ -217,7 +170,6 @@ extension DeckDataStore {
         cancelCloseOnlySearchMemoryTrim()
         sqlManager.cancelIdleWALCheckpoint()
         sqlManager.setEmbeddingBackfillPaused(true)
-        presentationLiveInserts.removeAll(keepingCapacity: true)
     }
 
     /// Preload the last lightweight history snapshot before the panel becomes visible.
@@ -225,8 +177,7 @@ extension DeckDataStore {
     /// without forcing a fresh DB snapshot to commit during the animation.
     func primePresentationCacheIfNeeded() {
         guard !isPanelActive else { return }
-        guard items.isEmpty else { return }
-        _ = applyRecentItemsCacheIfNeeded()
+        showHistory(openingWindow)
     }
 
     func setPanelActive(_ active: Bool) {
@@ -242,8 +193,8 @@ extension DeckDataStore {
             isPanelActive = true
             SemanticSearchService.shared.setPanelActive(active)
             if !didCommitPrepared && !preparedCommittedDuringPresentation {
-                let appliedCache = applyRecentItemsCacheIfNeeded()
-                if appliedCache || !items.isEmpty {
+                if let openingWindow { showHistory(openingWindow) }
+                if !items.isEmpty {
                     setPreparingInitialPresentation(false)
                 }
             }
@@ -290,41 +241,20 @@ extension DeckDataStore {
 
     /// Keep a small warm cache when the panel closes to avoid full cold rebuilds on next open.
     private func trimForInactivePanel() {
-        let shouldCache = !isFiltered && !isSearchCacheActive && currentRuleFilters.isEmpty
-            && lastChangeType != .search && lastChangeType != .listTail && lastChangeType != .loadPrevious
-        // Keep only the first screen warm: list rows carry their full text, so a
-        // closed panel holding a whole page kept tens of MB of history in memory.
-        let warmLimit = adaptiveInitialPresentationPageSize
-        if shouldCache && !items.isEmpty {
-            cacheRecentItems(items, limit: warmLimit)
-        }
-
         cancelSupersededSearch()
         resetSearchCache()
         isLoading = false
-        currentPage = 0
-        paginationCursor = nil
         currentFilter = nil
         currentRuleFilters = .init()
         isFiltered = false
-        lastChangeType = .reset
 
-        if items.count > warmLimit {
-            items = Array(items.prefix(warmLimit))
-        }
+        // Keep only the first screen warm: list rows carry their full text, so a
+        // closed panel holding a whole page kept tens of MB of history in memory.
+        openingWindow?.narrow(to: adaptiveInitialPresentationPageSize)
+        showHistory(openingWindow)
         for item in items {
             item.evictTransientPayloads()
         }
-        for item in recentItemsCache {
-            item.evictTransientPayloads()
-        }
-        presentationLiveInserts.removeAll(keepingCapacity: false)
-        hasMoreData = HistoryViewportPagingPolicy.cachedHasMoreData(
-            totalCount: totalCount,
-            cachedCount: items.count,
-            expectedPageSize: warmLimit
-        )
-        hasNewerDataBeforeCurrentWindow = false
 
         sqlManager.clearSearchCache(revokingEncryptedSearch: true)
         SearchService.shared.clearPreparedTextCache()
@@ -345,56 +275,14 @@ extension DeckDataStore {
         cancelPreparedSnapshot()
     }
 
-    func applyLiveInsert(_ savedItem: ClipboardItem) {
-        let keepPosition = keepsListPosition || hasNewerDataBeforeCurrentWindow
-        let merged = merging([savedItem], into: items, hasNewer: hasNewerDataBeforeCurrentWindow, hasOlder: !items.isEmpty && hasMoreData)
-        items = keepPosition ? merged : Array(merged.prefix(Const.pageSize))
-        paginationCursor = sqlManager.cursor(from: items.last)
-        if !keepPosition { currentPage = 0 }
-        hasMoreData = hasMoreData || merged.count > items.count || (!hasNewerDataBeforeCurrentWindow && totalCount > items.count)
-        lastChangeType = keepPosition ? .update : .reset
-        updateRecentItemsCache(with: savedItem)
-        recordPresentationLiveInsert(savedItem)
-    }
-
-    func recordPresentationLiveInsert(_ savedItem: ClipboardItem) {
-        guard isPanelPresenting || isPreparingInitialPresentation || preparedSnapshot != nil else { return }
-
-        presentationLiveInserts = Array(merging([savedItem], into: presentationLiveInserts, hasNewer: false, hasOlder: false)
-            .prefix(Const.pageSize))
-
-        guard let snapshot = preparedSnapshot, snapshot.source == presentationSource else { return }
-        let mergedItems = mergePresentationLiveInserts(into: snapshot.items)
-        preparedSnapshot = PreparedSnapshot(
-            source: snapshot.source,
-            items: mergedItems,
-            totalCount: max(snapshot.totalCount, totalCount, mergedItems.count),
-            hasMoreData: snapshot.hasMoreData || totalCount > mergedItems.count,
-            cursor: sqlManager.cursor(from: mergedItems.last)
-        )
-    }
-
-    private func mergePresentationLiveInserts(into baseItems: [ClipboardItem]) -> [ClipboardItem] {
-        guard !presentationLiveInserts.isEmpty else { return baseItems }
-
-        return Array(merging(presentationLiveInserts, into: baseItems, hasNewer: false, hasOlder: !baseItems.isEmpty && totalCount > baseItems.count)
-            .prefix(Const.pageSize))
-    }
-
     private func releaseMemory() {
         cancelSupersededSearch()
         resetSearchCache()
         isLoading = false
-        currentPage = 0
-        paginationCursor = nil
         currentFilter = nil
         currentRuleFilters = .init()
         isFiltered = false
-        hasMoreData = false
-        hasNewerDataBeforeCurrentWindow = false
-        lastChangeType = .reset
-        let preservedPresentationCache = !recentItemsCache.isEmpty ? recentItemsCache : items
-        cacheRecentItems(preservedPresentationCache, limit: memoryPressurePresentationCacheLimit)
-        items.removeAll(keepingCapacity: false)
+        openingWindow?.narrow(to: memoryPressurePresentationCacheLimit)
+        showHistory(nil)
     }
 }

@@ -31,6 +31,8 @@ extension ClipItemCardView {
                 titleEditorHeader
             } else if let title = item.displayTitle {
                 titleDisplayHeader(title)
+                    .padding(.horizontal, item.isImportant ? HorizontalHistoryCardView.markWidth : 0)
+                    .overlay(alignment: .trailing) { importantMark }
             } else {
                 defaultHeaderContent
             }
@@ -76,6 +78,7 @@ extension ClipItemCardView {
                     .font(.system(size: 11, weight: .bold))
                     .monospacedDigit()
                     .foregroundStyle(.orange)
+                importantMark
             } else {
                 VStack(spacing: 1) {
                     HStack(spacing: 4) {
@@ -88,6 +91,7 @@ extension ClipItemCardView {
                                 .font(.system(size: 10))
                                 .foregroundStyle(.orange)
                         }
+                        importantMark
                     }
 
                     if hasMultipleImages {
@@ -98,6 +102,16 @@ extension ClipItemCardView {
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var importantMark: some View {
+        if item.isImportant {
+            Image(systemName: "pin.fill")
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("重要")
         }
     }
 

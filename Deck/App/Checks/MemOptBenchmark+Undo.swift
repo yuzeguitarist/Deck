@@ -137,7 +137,7 @@ extension MemOptBenchmark {
         let tail = store.items
         store.undoPanelDeletion { _ in }
         await store.panelEdits.tail?.value
-        guard store.items == tail, store.recentItemsCache.first?.id == ids[0] else {
+        guard store.items == tail, store.openingWindow?.items.first?.id == ids[0] else {
             throw BenchError("restoring a recent item spliced it onto the oldest page")
         }
         store.deleteFromPanel([tail[0]], confirmPermanent: { false }, beforeRemoval: {})
@@ -150,7 +150,7 @@ extension MemOptBenchmark {
         guard await store.jumpToTrueListHead() else { throw BenchError("cannot jump to first page") }
         store.undoPanelDeletion { _ in }
         await store.panelEdits.tail?.value
-        guard store.items == Array(all.prefix(Const.pageSize)), store.recentItemsCache == store.items else {
+        guard store.items == Array(all.prefix(Const.pageSize)), store.openingWindow?.items == store.items else {
             throw BenchError("restoring an old item spliced it onto the newest page")
         }
         while store.hasMoreData {
@@ -225,7 +225,7 @@ extension MemOptBenchmark {
             }
             if protected {
                 if paste { await manager.updateItemTemporary(id: row.id, isTemporary: false) }
-                guard await manager.updateItemTag(id: row.id, tagId: DeckTag.importantTagId) else {
+                guard await manager.updateItemTags(ids: [row.id], tagId: DeckTag.importantTagId) == [row.id] else {
                     throw BenchError("could not promote the undo fixture")
                 }
             }
