@@ -9,7 +9,7 @@ final class QRCodeWindowController {
 
     /// Over the Paste Stack the keyboard stays with the app in front, and a click closes the code.
     private let takesKeyboard: Bool
-    private var window: QRCodeOverlayPanel?
+    private(set) var window: QRCodeOverlayPanel?
     private var keyMonitor: Any?
     private let viewModel = QRCodeViewModel()
 
@@ -24,12 +24,8 @@ final class QRCodeWindowController {
     func show(url: URL, relativeTo parentWindow: NSWindow?) {
         if takesKeyboard { MainWindowController.shared.setOverlayActive(true) }
         viewModel.update(url: url)
-        let targetScreen = parentWindow?.screen ?? NSScreen.main
-        if window == nil || (targetScreen != nil && window?.screen != targetScreen) {
-            createWindow(on: targetScreen)
-        } else if let screenFrame = targetScreen?.frame {
-            window?.setFrame(screenFrame, display: true)
-        }
+        if window == nil { createWindow() }
+        if let screen = parentWindow?.screen ?? NSScreen.main { window?.setFrame(screen.frame, display: true) }
 
         configureWindowSharing()
         guard takesKeyboard else {
@@ -54,9 +50,8 @@ final class QRCodeWindowController {
         }
     }
 
-    private func createWindow(on screen: NSScreen?) {
-        let frame = screen?.frame ?? NSScreen.main?.frame ?? .zero
-        let window = QRCodeOverlayPanel(contentRect: frame, takesKeyboard: takesKeyboard)
+    func createWindow() {
+        let window = QRCodeOverlayPanel(contentRect: .zero, takesKeyboard: takesKeyboard)
         window.level = .screenSaver
         window.sharingType = DeckUserDefaults.showDuringScreenShare ? .readOnly : .none
         window.isOpaque = false

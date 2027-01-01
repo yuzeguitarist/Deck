@@ -18,7 +18,7 @@ extension PasteQueueCheck {
         if run == "preview-pictures", let folder { return try await previewPictures(capsule, folder) }
         let checks: [(name: String, check: (NSWindow) async throws -> Void)] = [
             ("contents", wholeContents), ("contents", otherTexts), ("contents", pictures), ("pointer", way), ("pointer", endings), ("windows", keyboard),
-            ("windows", twoOwners), ("edges", everyEdge), ("copies", onlyInMemory), ("copies", copies)
+            ("windows", twoOwners), ("edges", everyEdge), ("edges", codes), ("copies", onlyInMemory), ("copies", copies)
         ]
         let chosen = checks.filter { run == "preview" || run == "preview-\($0.name)" }
         guard !chosen.isEmpty else { throw Failure(description: "there is no run \(run), or it needs DECK_MEMOPT_OUTPUT") }
@@ -292,6 +292,28 @@ extension PasteQueueCheck {
             }
         }
         queue.closeQueue(style: .immediate)
+    }
+
+    /// The QR code follows the stack to another screen, and a click leaves none behind.
+    static func codes(_ capsule: NSWindow) async throws {
+        let code = QRCodeWindowController(takesKeyboard: false)
+        code.createWindow()
+        guard let window = code.window, let url = URL(string: "https://example.com") else { throw Failure(description: "the QR code has no window") }
+        hide(window)
+        let stand = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+        stand.isReleasedWhenClosed = false
+        hide(stand)
+        stand.orderFrontRegardless()
+        defer { stand.close() }
+        func visible() -> [CGRect] { NSApp.windows.filter { $0 is QRCodeOverlayPanel && $0.isVisible }.map(\.frame) }
+        for screen in NSScreen.screens + NSScreen.screens.prefix(1) {
+            stand.setFrame(CGRect(x: screen.frame.midX, y: screen.frame.midY, width: 100, height: 100), display: false)
+            code.show(url: url, relativeTo: stand)
+            expect(visible() == [screen.frame], "on the screen \(screen.frame) there are QR codes at \(visible())")
+        }
+        expect(NSApp.keyWindow == nil && !NSApp.isActive, "a QR code from the stack brings Deck to the front")
+        code.hide()
+        expect(visible().isEmpty, "QR codes stay at \(visible())")
     }
 
     // MARK: - Contents
