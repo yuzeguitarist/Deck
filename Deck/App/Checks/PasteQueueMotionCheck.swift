@@ -118,6 +118,7 @@ enum PasteQueueMotionCheck {
             let times = telemetry.rawFrameDtMs.sorted(), longest = main.answer()
             print(String(format: "HUD_MOTION_PREVIEW shown=%d frames=%d dt_p50=%.2fms dt_p95=%.2fms dt_max=%.2fms main_busy_max=%.1fms",
                          shown.count, times.count, percentile(times, 0.5), percentile(times, 0.95), times.last ?? 0, longest))
+            guard !times.isEmpty else { throw Failure(description: "the capsule did not move") }
             guard !showsPreviews || shown.count >= 3 else { throw Failure(description: "only \(shown.count) previews showed while the stack grew") }
             // Two frames of an ordinary display, and as much again for a build that is not optimized.
             guard longest < 1_000 / 60 * 4 else { throw Failure(description: "the main thread worked for \(longest) ms at a time while the stack moved") }

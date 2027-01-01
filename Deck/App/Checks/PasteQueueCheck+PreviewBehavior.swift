@@ -20,7 +20,9 @@ extension PasteQueueCheck {
             ("contents", wholeContents), ("contents", otherTexts), ("contents", pictures), ("pointer", way), ("pointer", endings), ("windows", keyboard),
             ("windows", twoOwners), ("edges", everyEdge), ("copies", onlyInMemory), ("copies", copies)
         ]
-        for (name, check) in checks where run == "preview" || run == "preview-\(name)" { try await check(capsule) }
+        let chosen = checks.filter { run == "preview" || run == "preview-\($0.name)" }
+        guard !chosen.isEmpty else { throw Failure(description: "there is no run \(run), or it needs DECK_MEMOPT_OUTPUT") }
+        for (_, check) in chosen { try await check(capsule) }
     }
 
     /// What is seen of the preview, without the room for its shadow.

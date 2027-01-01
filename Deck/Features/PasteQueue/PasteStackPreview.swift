@@ -199,7 +199,7 @@ final class PasteStackPreview: NSObject, PreviewOwner {
     /// takes the same way as what the buttons of the preview copy.
     @objc private func menuHasActed() {
         let pasteboard = ClipboardService.shared.pasteboard
-        guard pasteboard.changeCount != changeCountBeforeMenu, let id = hover.shown, let item = remembered[id],
+        guard pasteboard.changeCount != changeCountBeforeMenu, let item, remembered.values.contains(where: { $0 === item }),
               pasteboard.types?.contains(ClipboardService.shared.deckPasteboardType) != true,
               let text = pasteboard.string(forType: .string) else { return }
         ClipboardService.shared.copyPlainTextFromDeck(text, sourceItem: item, from: copyOrigin(of: item))

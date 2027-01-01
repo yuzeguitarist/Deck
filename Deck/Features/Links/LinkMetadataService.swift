@@ -33,6 +33,8 @@ final class LinkMetadataService: @unchecked Sendable {
     private var contentDescriptionCache: [String: String] = [:]
     private var sourceURLCache: [String: URL] = [:]
     private var inFlight: [String: Task<LinkMetadata, Never>] = [:]
+    /// What was forgotten while it was loading.
+    private var unwantedKeys: Set<String> = []
 
     private let faviconCache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
@@ -83,17 +85,15 @@ final class LinkMetadataService: @unchecked Sendable {
         }
     }
 
-    /// Nothing of the page stays in the memory, also if it is still loading.
+    /// Nothing of the page stays in the memory. Who still waits for it gets it all the same.
     func forget(_ url: URL) {
-        let url = normalizedURL(url)
-        let key = url.absoluteString
+        let key = normalizedURL(url).absoluteString
         withCache {
-            inFlight.removeValue(forKey: key)?.cancel()
+            if inFlight[key] != nil { unwantedKeys.insert(key) }
             cacheOrder.removeAll { $0 == key }
             forgetCacheKey(key)
+            heroImageCache.removeObject(forKey: key as NSString)
         }
-        heroImageCache.removeObject(forKey: key as NSString)
-        faviconCache.removeObject(forKey: (url.host ?? key) as NSString)
     }
 
     private func forgetCacheKey(_ key: String) {
@@ -310,7 +310,7 @@ final class LinkMetadataService: @unchecked Sendable {
         }
 
         withCache {
-            guard !Task.isCancelled else { return }
+            guard unwantedKeys.remove(key) == nil else { return }
             if let title, !title.isEmpty { titleCache[key] = title }
             if let summary, !summary.isEmpty { summaryCache[key] = summary }
             if let imageURL { imageURLCache[key] = imageURL }
@@ -320,11 +320,11 @@ final class LinkMetadataService: @unchecked Sendable {
             if let duration { durationCache[key] = duration }
             if let contentDescription, !contentDescription.isEmpty { contentDescriptionCache[key] = contentDescription }
             if let sourceURL { sourceURLCache[key] = sourceURL }
+            if let heroImage { heroImageCache.setObject(heroImage, forKey: key as NSString, cost: Self.decodedByteCost(of: heroImage)) }
             touchCacheKey(key)
         }
 
-        if let favicon, !Task.isCancelled { faviconCache.setObject(favicon, forKey: host as NSString) }
-        if let heroImage, !Task.isCancelled { heroImageCache.setObject(heroImage, forKey: key as NSString, cost: Self.decodedByteCost(of: heroImage)) }
+        if let favicon { faviconCache.setObject(favicon, forKey: host as NSString) }
 
         return LinkMetadata(
             url: url,

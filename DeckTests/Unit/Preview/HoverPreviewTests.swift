@@ -161,6 +161,17 @@ struct HoverPreviewTests {
         #expect(preview.shown == 2)
     }
 
+    @Test("When the row that is shown goes while the pointer is on another one, that one has its own wait")
+    func goneElsewhere() {
+        var now = 0.0
+        var preview = Self.open(0, now: &now)
+        Self.move(&preview, from: Self.middle(of: 0), to: CGPoint(x: 1060, y: 475), for: 0.1, now: &now)
+        preview.keep([1, 2, 3], at: now)
+        #expect(preview.shown == nil && preview.deadline == now + Preview.rest)
+        Self.wait(&preview, Preview.rest, now: &now)
+        #expect(preview.shown == 2)
+    }
+
     @Test("An open menu keeps it, wherever the pointer goes")
     func menu() {
         var now = 0.0

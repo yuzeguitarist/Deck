@@ -145,6 +145,7 @@ extension PasteQueueCheck {
             before = scroll.contentView.bounds.minY
             if still == 40 { return }
         }
+        throw Failure(description: "the wheel comes to no end")
     }
 
     /// As the history gives it to the stack: only the beginning is in the memory.
@@ -247,6 +248,7 @@ extension PasteQueueCheck {
                 let start = ContinuousClock.now
                 pointer.move(to: row(0))
                 while !showsContent(of: item, capsule), ContinuousClock.now - start < .seconds(2) { try await Task.sleep(for: .milliseconds(1)) }
+                guard showsContent(of: item, capsule) else { throw Failure(description: "\(name) does not show") }
                 let time = ContinuousClock.now - start
                 try await Task.sleep(for: .milliseconds(400))
                 times.append(Double(time.components.attoseconds) / 1e15 + Double(time.components.seconds) * 1_000)

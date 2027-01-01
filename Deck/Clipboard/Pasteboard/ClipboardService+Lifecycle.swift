@@ -167,13 +167,13 @@ extension ClipboardService {
     @discardableResult
     func copyPlainTextFromDeck(_ text: String, sourceItem: ClipboardItem? = nil, from origin: CopyOrigin = .history) -> Bool {
         let isEphemeral = origin == .pasteStack(isEphemeral: true)
-        pasteboard.clearContents()
+        let revision = pasteboard.clearContents()
         let didWrite = pasteboard.setString(text, forType: .string)
         guard didWrite else { return false }
 
         // Mark this as a Deck-originated pasteboard write so the poller does not re-parse it; the item is written to history directly below,
         // which records it without redoing type detection and semantic-vector generation.
-        _ = markPasteboardWrite(startedAt: pasteboard.changeCount, transient: isEphemeral)
+        _ = markPasteboardWrite(startedAt: revision, transient: isEphemeral)
         changeCount = pasteboard.changeCount
         lastPastedItem = nil
         lastPastedChangeCount = pasteboard.changeCount

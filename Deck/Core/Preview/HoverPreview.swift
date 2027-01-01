@@ -91,7 +91,10 @@ nonisolated struct HoverPreview<Row: Hashable> {
 
     /// Rows that are gone show nothing.
     mutating func keep(_ rows: some Collection<Row>, at now: TimeInterval) {
-        if let shown, !rows.contains(shown) { close() }
+        if let shown, !rows.contains(shown) {
+            close()
+            if !isHeld, !isSettled { deadline = now + Self.rest }
+        }
         if case .row(let row) = place, !rows.contains(row) { leave(place, at: now) }
     }
 
