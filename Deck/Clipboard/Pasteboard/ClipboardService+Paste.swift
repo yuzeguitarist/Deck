@@ -11,7 +11,7 @@ extension ClipboardService {
         let filePaths: [String]?
     }
 
-    private struct SmartPasteDecision {
+    struct SmartPasteDecision {
         let forcePlainText: Bool
         /// True when the target app needs rich-text sanitizing such as stripping background colors.
         /// Note: even when true, sanitizedData may not be produced if resolvedData is empty or exceeds the size limit.
@@ -232,10 +232,50 @@ extension ClipboardService {
 
         var restoreSnapshot: [PasteboardRestoreSnapshotItem]?
         var writeRevision: Int?
-        func beginWrite() {
-            guard restoreSnapshot == nil else { return }
+        let smartPaste = resolveSmartPurePaste(for: item, resolvedData: nil, forcePlainText: asPlainText)
+        let didWrite = writeContent(of: item, as: smartPaste) {
             restoreSnapshot = capturePasteboardSnapshotForRestore(pasteboard)
             writeRevision = pasteboard.clearContents()
+        }
+
+        if didWrite, let writeRevision, markPasteboardWrite(startedAt: writeRevision, transient: !recordInHistory) {
+            lastPastedChangeCount = writeRevision
+            changeCount = writeRevision
+            if recordInHistory && !deferBookkeeping {
+                lastPastedItem = item
+                lastPastedAsText = asPlainText && item.ocrTextForImage != nil
+                // Only record paste timestamp/recency after the pasteboard write succeeded (CL-01).
+                commitPasteBookkeeping(for: item)
+            } else {
+                // Zero-leak ephemeral replay or deferred queued staging: do not retain item or delete temporary clips yet.
+                lastPastedItem = nil
+                lastPastedAsText = false
+            }
+        } else {
+            write?.finish(didWrite ? .clipboardChanged : .writeFailed)
+            lastPastedItem = nil
+            lastPastedChangeCount = nil
+            // Never restore the old snapshot over a newer copy from another app.
+            if !didWrite, let restoreSnapshot, let writeRevision, pasteboard.changeCount == writeRevision,
+               !restorePasteboardSnapshot(restoreSnapshot, pasteboard: pasteboard) {
+                log.error("Paste failed and pasteboard snapshot restore failed")
+            }
+            return false
+        }
+
+        write?.finish()
+        return true
+    }
+
+    /// - Parameter prepare: Empties the pasteboard. Called once, when there is something to write.
+    func writeContent(of item: ClipboardItem, as decision: SmartPasteDecision, prepare: () -> Void) -> Bool {
+        var smartPaste = decision
+        let asPlainText = decision.forcePlainText
+        var hasBegun = false
+        func beginWrite() {
+            guard !hasBegun else { return }
+            hasBegun = true
+            prepare()
         }
 
         func writeData(_ data: Data, forType type: NSPasteboard.PasteboardType) -> Bool {
@@ -258,20 +298,12 @@ extension ClipboardService {
         }
 
         var didWrite = false
-        let recognizedText = asPlainText ? item.ocrTextForImage : nil
-        if let recognizedText {
+        if asPlainText, let recognizedText = item.ocrTextForImage {
             didWrite = writeText(recognizedText)
         } else if item.isUnsupported, let data = loadResolvedData(),
            restoreUnsupportedPasteboard(from: data, beforeWrite: beginWrite) {
             didWrite = true
         } else {
-            // Only richText needs target-app smart paste decisions. For everything else we only care about
-            // the explicit "asPlainText" flag.
-            var smartPaste = SmartPasteDecision(forcePlainText: asPlainText, shouldSanitize: false, sanitizedData: nil)
-            if item.itemType == .richText {
-                smartPaste = resolveSmartPurePaste(for: item, resolvedData: nil, forcePlainText: asPlainText)
-            }
-
             if !smartPaste.shouldSanitize,
                let archive = item.resolvedRepresentationData(),
                let representations = ClipboardRepresentations.decode(archive) {
@@ -360,34 +392,7 @@ extension ClipboardService {
                 }
             }
         }
-
-        if didWrite, let writeRevision, markPasteboardWrite(startedAt: writeRevision, transient: !recordInHistory) {
-            lastPastedChangeCount = writeRevision
-            changeCount = writeRevision
-            if recordInHistory && !deferBookkeeping {
-                lastPastedItem = item
-                lastPastedAsText = recognizedText != nil
-                // Only record paste timestamp/recency after the pasteboard write succeeded (CL-01).
-                commitPasteBookkeeping(for: item)
-            } else {
-                // Zero-leak ephemeral replay or deferred queued staging: do not retain item or delete temporary clips yet.
-                lastPastedItem = nil
-                lastPastedAsText = false
-            }
-        } else {
-            write?.finish(didWrite ? .clipboardChanged : .writeFailed)
-            lastPastedItem = nil
-            lastPastedChangeCount = nil
-            // Never restore the old snapshot over a newer copy from another app.
-            if !didWrite, let restoreSnapshot, let writeRevision, pasteboard.changeCount == writeRevision,
-               !restorePasteboardSnapshot(restoreSnapshot, pasteboard: pasteboard) {
-                log.error("Paste failed and pasteboard snapshot restore failed")
-            }
-            return false
-        }
-
-        write?.finish()
-        return true
+        return didWrite
     }
 
     /// The revision returned by clearContents belongs to this copy. A later sample may belong to another app.

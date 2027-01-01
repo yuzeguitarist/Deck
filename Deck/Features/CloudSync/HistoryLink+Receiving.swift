@@ -79,6 +79,8 @@ extension HistoryLink {
 
         var writes: [DeckSQLManager.SyncWrite] = []
         var receivedOriginals: [String] = []
+        /// When other devices copied the clips whose content is new here or was copied again.
+        var copies: [String: Date] = [:]
         var sourcesChanged = false
         for (id, document) in documents {
             let clip = Clip(id: id, document)
@@ -121,6 +123,7 @@ extension HistoryLink {
                         add(.insert(item, original: arrival == nil ? nil : version), waits: wantsBlob)
                     }
                     if arrival != nil { receivedOriginals.append(id) }
+                    copies[id] = clip.used
                 } else {
                     add(.nothing, waits: arrival == nil && clip?.needsBlob == true)
                 }
@@ -131,6 +134,7 @@ extension HistoryLink {
                 if isPlain, rows[id]?.hasArchive == false { update.archive = payload?.usableArchive }
                 add(update.isEmpty ? .nothing : .update(update), waits: isPlain && wantsBlob)
                 if arrival != nil, update.archive != nil { receivedOriginals.append(id) }
+                if update.timestamp != nil || update.archive != nil { copies[id] = clip?.used }
             }
         }
         let result = try await store.applySync(writes, from: place, to: sequence)
@@ -146,8 +150,15 @@ extension HistoryLink {
             }
             for id in receivedOriginals { await originalReceived(id) }
         }
-        await DeckDataStore.shared.showSynced(result, sourcesChanged: sourcesChanged)
+        let saved = await DeckDataStore.shared.showSynced(result, sourcesChanged: sourcesChanged)
+        await Self.offerLast(of: saved, copies)
         fetchBlobs()
+    }
+
+    /// The last copy is what the person wants to paste next.
+    @MainActor private static func offerLast(of saved: [ClipboardItem], _ copies: [String: Date]) {
+        let copied = saved.compactMap { item in copies[item.uniqueId].map { (item: item, date: $0) } }
+        if let last = copied.max(by: { $0.date < $1.date }) { ClipboardService.shared.receive(last.item, copied: last.date) }
     }
 
     private func tag(of document: Document, _ identities: TagIdentities, orNone: Bool) async throws -> RemoteClip.Tag {

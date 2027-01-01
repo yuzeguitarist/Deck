@@ -47,9 +47,9 @@ extension DeckDataStore {
     }
 
     /// Shows clips that another device added, changed or deleted, each at its place in time. The
-    /// selection stays where it is.
-    func showSynced(_ result: DeckSQLManager.SyncResult, sourcesChanged: Bool) async {
-        guard !result.saved.isEmpty || !result.deleted.isEmpty else { return }
+    /// selection stays where it is. Returns those that it added or changed.
+    func showSynced(_ result: DeckSQLManager.SyncResult, sourcesChanged: Bool) async -> [ClipboardItem] {
+        guard !result.saved.isEmpty || !result.deleted.isEmpty else { return [] }
         let saved = await fetchItems(ids: result.saved)
         applyHistoryCount(await readHistoryCount())
         removeFromHistory(Set(result.deleted))
@@ -58,6 +58,7 @@ extension DeckDataStore {
             await SmartContentCache.shared.invalidate(id: item.uniqueId)
         }
         placeInHistory(update(with: saved), as: .synced)
+        return saved
     }
 
     /// Gives the items that lists already show their new values, and returns those instead of the

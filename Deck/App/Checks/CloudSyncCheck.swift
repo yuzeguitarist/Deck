@@ -21,6 +21,9 @@ final class CloudSyncCheck {
         guard DeckUserDefaults.userTags.isEmpty else {
             throw Failure(description: "the run changes tags; use a bundle identifier of its own")
         }
+        guard ProcessInfo.processInfo.environment["DECK_MEMOPT_PASTEBOARD"] != nil else {
+            throw Failure(description: "set DECK_MEMOPT_PASTEBOARD to a name; the run writes to the clipboard")
+        }
         let domain = Bundle.main.bundleIdentifier ?? ""
         let savedPreferences = UserDefaults.standard.persistentDomain(forName: domain)
         defer {
@@ -38,6 +41,7 @@ final class CloudSyncCheck {
         try await check.upkeep()
         try await check.privateClips()
         try await check.receiving()
+        try await check.clipboard()
         try await check.tags()
         try await check.reassignedTag()
         try await check.restoringExistingClips()
@@ -315,7 +319,10 @@ final class CloudSyncCheck {
 
     private func receiving() async throws {
         await store.loadInitialData()
-        let pasteboard = NSPasteboard.general.changeCount
+        let pasteboard = ClipboardService.shared.pasteboard
+        pasteboard.clearContents()
+        pasteboard.setString("on the clipboard", forType: .string)
+        await ClipboardService.shared.checkForChanges()
         let neighbours = store.items
         guard neighbours.count > 4 else { throw Failure(description: "the panel is too empty") }
         let place = neighbours[3].timestamp
@@ -327,6 +334,7 @@ final class CloudSyncCheck {
         try await expect(index.map { $0 > 3 } == true, "a clip from the phone is at \(index ?? -1) in the panel")
         try await expect(isSorted(store.items), "the panel is out of order")
         try await expect(store.openingWindow.map { isSorted($0.items) } == true, "the recent clips are out of order")
+        try await expect(pasteboard.string(forType: .string) == "on the clipboard", "a clip between others replaced what was copied last")
         try await expect(store.lastChangeType == .synced, "a clip from the phone would move the selection")
         try await expect(store.items.first { $0.uniqueId == id }?.customTitle == "From the phone", "the name of a new clip is missing")
         try await expect(try await outbox().isEmpty, "a clip from the phone came back as an echo")
@@ -350,7 +358,6 @@ final class CloudSyncCheck {
         try await expect(try await row(id) == nil, "a clip that was deleted on the phone is still in the history")
         try await expect(!store.items.contains { $0.uniqueId == id }, "a clip that was deleted on the phone is still in the panel")
         try await expect(store.openingWindow?.items.contains { $0.uniqueId == id } == false, "a clip that was deleted on the phone is still remembered")
-        try await expect(NSPasteboard.general.changeCount == pasteboard, "sync wrote to the clipboard")
         try await expectQuiet("after receiving")
     }
 
