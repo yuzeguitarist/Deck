@@ -4,7 +4,7 @@ import worker from "./index.ts";
 
 function report() {
   return {
-    schemaVersion: 2, reportId: crypto.randomUUID(), clientId: crypto.randomUUID(), day: "2026-12-01",
+    reportId: crypto.randomUUID(), clientId: crypto.randomUUID(), day: "2026-12-01",
     environment: {
       appVersion: "1.5.0", appBuild: "7", osVersion: "15.1.0", architecture: "arm64",
       access: { accessibility: "missing", inputMonitoring: false, historyEncryption: false },
@@ -22,9 +22,9 @@ function report() {
   };
 }
 
-function post(value, REPORTS, token = "upload") {
-  return worker.fetch(new Request("https://diagnostics.example.test/v2/report", {
-    method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+function post(value, REPORTS, token = "upload", headers = {}) {
+  return worker.fetch(new Request("https://diagnostics.example.test/report", {
+    method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", ...headers },
     body: JSON.stringify(value),
   }), { REPORTS, UPLOAD_TOKEN: "upload" }, {});
 }
@@ -42,9 +42,10 @@ test("daily reports are authenticated, write-once and idempotent on a lost respo
   const input = report();
   assert.equal((await post(input, REPORTS, "wrong")).status, 401);
   assert.equal((await post(input, REPORTS)).status, 201);
-  assert.equal((await post(input, REPORTS)).status, 200);
+  const length = String(Buffer.byteLength(JSON.stringify(input)));
+  assert.equal((await post(input, REPORTS, "upload", { "Content-Length": length })).status, 200);
   assert.equal(values.size, 1);
-  assert.deepEqual(values.get("v2/" + input.day + "/" + input.reportId + ".json"), input);
+  assert.deepEqual(values.get(input.day + "/" + input.reportId + ".json"), input);
 });
 
 test("rejects free text, unrecognized dimensions and malformed distributions before writing", async () => {
@@ -140,12 +141,12 @@ test("remote summaries read every page with the read credential and merge repeat
   const b = report();
   b.clientId = a.clientId.toUpperCase();
   b.day = "2026-12-02";
-  const objects = new Map([a, b].map(r => ["v2/" + r.day + "/" + r.reportId + ".json", r]));
+  const objects = new Map([a, b].map(r => [r.day + "/" + r.reportId + ".json", r]));
   const [first, second] = objects.keys();
   const cursors = [];
   const REPORTS = {
     async list({ prefix, cursor }) {
-      assert.equal(prefix, "v2/");
+      assert.equal(prefix, "");
       cursors.push(cursor);
       return cursor
         ? { objects: [{ key: second }], truncated: false }

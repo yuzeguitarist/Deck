@@ -4,8 +4,6 @@ import Foundation
 
 /// A report has no event timeline. Dimensions come from the program, never from items or error descriptions.
 nonisolated struct DiagnosticsReport: Codable, Equatable, Sendable {
-    static let version = 2
-
     struct Access: Codable, Equatable, Sendable {
         let accessibility: PastePermission
         let inputMonitoring: Bool
@@ -79,7 +77,6 @@ nonisolated struct DiagnosticsReport: Codable, Equatable, Sendable {
         var pressureCritical = 0
     }
 
-    private(set) var schemaVersion = version
     private(set) var reportId = UUID()
     let clientId: UUID
     let day: String

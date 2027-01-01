@@ -9,27 +9,11 @@ export interface Env {
 }
 
 const MAX_BYTES = 5 * 1024 * 1024; // 5 MB; raise if needed
-const ALLOWED_CONTENT_TYPES = new Set(["application/json", "application/octet-stream"]);
-const ALLOWED_CONTENT_ENCODINGS = new Set(["", "gzip"]);
-
-function cleanId(raw: string): string {
-  // Allow only safe characters to prevent key injection
-  return (raw || "unknown")
-    .trim()
-    .replace(/[^a-zA-Z0-9._-]/g, "_")
-    .slice(0, 80);
-}
 
 function parseLimit(raw: string | null, fallback = 50, max = 200): number {
   const n = Number.parseInt(raw || "", 10);
   if (!Number.isFinite(n) || n <= 0) return fallback;
   return Math.min(n, max);
-}
-
-function randomSuffix(size = 6): string {
-  const arr = new Uint8Array(size);
-  crypto.getRandomValues(arr);
-  return Array.from(arr, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 function safeDecodeURIComponent(raw: string): string | null {
@@ -51,15 +35,9 @@ function isValidReportKey(key: string): boolean {
   return segments.every((seg) => seg.length > 0 && seg !== "." && seg !== "..");
 }
 
-function normalizeContentType(raw: string | null): string | null {
-  if (!raw || !raw.trim()) return "application/octet-stream";
-  const mediaType = raw.split(";", 1)[0].trim().toLowerCase();
-  return ALLOWED_CONTENT_TYPES.has(mediaType) ? mediaType : null;
-}
-
-function normalizeContentEncoding(raw: string | null): string | null {
-  const normalized = (raw || "").trim().toLowerCase();
-  return ALLOWED_CONTENT_ENCODINGS.has(normalized) ? normalized : null;
+function isPlainJSON(headers: Headers): boolean {
+  const mediaType = (headers.get("content-type") || "").split(";", 1)[0].trim().toLowerCase();
+  return mediaType === "application/json" && !headers.get("content-encoding");
 }
 
 function json(data: unknown, status = 200): Response {
@@ -156,18 +134,10 @@ export default {
       }
 
       // Upload
-      const daily = url.pathname === "/v2/report";
-      if (req.method === "POST" && (daily || url.pathname === "/v1/report")) {
+      if (req.method === "POST" && url.pathname === "/report") {
         if (!(await isAuthorized(req, uploadToken))) return unauthorized();
 
-        const contentType = normalizeContentType(req.headers.get("content-type"));
-        if (!contentType) {
-          return new Response("Unsupported Media Type", { status: 415 });
-        }
-        const contentEncoding = normalizeContentEncoding(req.headers.get("content-encoding"));
-        if (contentEncoding === null) {
-          return badRequest("Unsupported Content-Encoding");
-        }
+        if (!isPlainJSON(req.headers)) return new Response("Expected JSON", { status: 415 });
 
         const clHeader = req.headers.get("content-length");
         let declaredLength: number | null = null;
@@ -195,58 +165,25 @@ export default {
           return badRequest("Content-Length mismatch");
         }
 
-        if (daily) {
-          if (contentType !== "application/json" || contentEncoding) return new Response("Expected JSON", { status: 415 });
-          let report: unknown;
-          try {
-            report = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(payload));
-          } catch {
-            return badRequest("Invalid JSON");
-          }
-          if (!validReport(report)) return badRequest("Invalid diagnostics report");
-          // Never store raw bytes or caller-provided metadata on this route. A replay must not reset retention.
-          const key = `v2/${report.day}/${report.reportId.toLowerCase()}.json`;
-          const stored = await env.REPORTS.put(key, JSON.stringify(report), {
-            onlyIf: new Headers({ "If-None-Match": "*" }),
-            httpMetadata: { contentType: "application/json" },
-            customMetadata: { clientId: report.clientId, schema: "2" },
-          });
-          return json({ reportId: report.reportId }, stored ? 201 : 200);
+        let report: unknown;
+        try {
+          report = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(payload));
+        } catch {
+          return badRequest("Invalid JSON");
         }
-
-        const clientId = cleanId(req.headers.get("X-Client-Id") || "unknown");
-        const appVersion = cleanId(req.headers.get("X-App-Version") || "");
-        const fromTs = cleanId(req.headers.get("X-Report-From") || "");
-        const toTs = cleanId(req.headers.get("X-Report-To") || "");
-        const encrypted = cleanId(req.headers.get("X-Encrypted") || "0");
-        const schema = cleanId(req.headers.get("X-Schema-Version") || "1");
-
-        // clientId/YYYY-MM-DD/ISO-random.bin; the random suffix keeps same-millisecond uploads apart
-        const now = new Date();
-        const day = now.toISOString().slice(0, 10);
-        const isoSafe = now.toISOString().replace(/[:.]/g, "-");
-        const key = `${clientId}/${day}/${isoSafe}-${randomSuffix()}.bin`;
-
-        await env.REPORTS.put(key, payload, {
-          httpMetadata: {
-            contentType,
-            contentEncoding, // Kept when the client uploads gzip
-          },
-          customMetadata: {
-            clientId,
-            appVersion,
-            fromTs,
-            toTs,
-            encrypted,
-            schema,
-          },
+        if (!validReport(report)) return badRequest("Invalid diagnostics report");
+        // Never store raw bytes or caller-provided metadata. A replay must not reset retention.
+        const key = `${report.day}/${report.reportId.toLowerCase()}.json`;
+        const stored = await env.REPORTS.put(key, JSON.stringify(report), {
+          onlyIf: new Headers({ "If-None-Match": "*" }),
+          httpMetadata: { contentType: "application/json" },
+          customMetadata: { clientId: report.clientId },
         });
-
-        return json({ ok: true, key }, 201);
+        return json({ reportId: report.reportId }, stored ? 201 : 200);
       }
 
       // List
-      if (req.method === "GET" && url.pathname === "/v1/list") {
+      if (req.method === "GET" && url.pathname === "/list") {
         if (!readToken) return new Response("Not Found", { status: 404 });
         if (!(await isAuthorized(req, readToken))) return unauthorized();
 
@@ -270,11 +207,11 @@ export default {
       }
 
       // Download
-      if (req.method === "GET" && url.pathname.startsWith("/v1/report/")) {
+      if (req.method === "GET" && url.pathname.startsWith("/report/")) {
         if (!readToken) return new Response("Not Found", { status: 404 });
         if (!(await isAuthorized(req, readToken))) return unauthorized();
 
-        const rawKey = url.pathname.slice("/v1/report/".length);
+        const rawKey = url.pathname.slice("/report/".length);
         const key = safeDecodeURIComponent(rawKey);
         if (!key || !isValidReportKey(key)) return badRequest("Bad key");
 
@@ -282,9 +219,7 @@ export default {
         if (!obj) return new Response("Not found", { status: 404 });
 
         const headers = new Headers();
-        obj.writeHttpMetadata(headers);
-        const safeDownloadType = normalizeContentType(headers.get("content-type")) ?? "application/octet-stream";
-        headers.set("content-type", safeDownloadType);
+        headers.set("content-type", "application/json");
         headers.set("etag", obj.httpEtag);
         headers.set("cache-control", "no-store");
         headers.set("content-disposition", "attachment");

@@ -4,64 +4,25 @@ import worker from "./index.ts";
 
 const origin = "https://diagnostics.example.test";
 
-test("accepted reports preserve exact bytes and gzip metadata", async () => {
-  const bytes = Uint8Array.of(0x1f, 0x8b, 0x00, 0xff);
-  for (const knownLength of [true, false]) {
-    const records = [];
-    const REPORTS = {
-      async put(key, input, metadata) {
-        const body = await new Response(input).arrayBuffer();
-        records.push({ key, bytes: new Uint8Array(body), ...metadata });
-      },
-    };
-    const headers = {
-      Authorization: "Bearer fixture-upload",
-      "Content-Type": "application/octet-stream",
-      "Content-Encoding": "gzip",
-      "X-Client-Id": "test/client",
-      "X-App-Version": "6.2",
-    };
-    if (knownLength) headers["Content-Length"] = String(bytes.length);
-
-    const response = await worker.fetch(new Request(origin + "/v1/report", {
-      method: "POST",
-      headers,
-      body: bytes,
-    }), { REPORTS, UPLOAD_TOKEN: "fixture-upload" }, {});
-
-    assert.equal(response.status, 201);
-    assert.equal(records.length, 1);
-    const [report] = records;
-    assert.deepEqual(await response.json(), { ok: true, key: report.key });
-    assert.match(report.key, /^test_client\/\d{4}-\d{2}-\d{2}\/.+-[a-f0-9]{12}\.bin$/);
-    assert.deepEqual(report.bytes, bytes);
-    assert.deepEqual(report.httpMetadata, {
-      contentType: "application/octet-stream",
-      contentEncoding: "gzip",
-    });
-    assert.equal(report.customMetadata.appVersion, "6.2");
-  }
-});
-
 test("listing forwards the input cursor, clamps page size and returns the storage cursor", async () => {
   const uploaded = new Date("2026-01-02T03:04:05.000Z");
   const REPORTS = {
     async list(options) {
-      assert.deepEqual(options, { prefix: "client/", limit: 200, cursor: "previous" });
-      return { cursor: "next", truncated: true, objects: [{ key: "client/report.bin", size: 4, uploaded }] };
+      assert.deepEqual(options, { prefix: "2026-01-02/", limit: 200, cursor: "previous" });
+      return { cursor: "next", truncated: true, objects: [{ key: "2026-01-02/report.json", size: 4, uploaded }] };
     },
   };
-  const response = await worker.fetch(new Request(origin + "/v1/list?prefix=client%2F&limit=250&cursor=previous", {
+  const response = await worker.fetch(new Request(origin + "/list?prefix=2026-01-02%2F&limit=250&cursor=previous", {
     headers: { Authorization: "Bearer fixture-read" },
   }), { REPORTS, READ_TOKEN: "fixture-read" }, {});
 
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), {
     ok: true,
-    prefix: "client/",
+    prefix: "2026-01-02/",
     cursor: "next",
     truncated: true,
-    objects: [{ key: "client/report.bin", size: 4, uploaded: uploaded.toISOString() }],
+    objects: [{ key: "2026-01-02/report.json", size: 4, uploaded: uploaded.toISOString() }],
   });
 });
 
@@ -73,7 +34,7 @@ test("rejects malformed Content-Length and forged or oversized streamed bodies",
   const env = { REPORTS, UPLOAD_TOKEN: "fixture-upload" };
 
   // Malformed Content-Length (e.g. "10foo") must return 400.
-  const malformed = await worker.fetch(new Request(origin + "/v1/report", {
+  const malformed = await worker.fetch(new Request(origin + "/report", {
     method: "POST",
     headers: {
       Authorization: "Bearer fixture-upload",
@@ -92,11 +53,11 @@ test("rejects malformed Content-Length and forged or oversized streamed bodies",
       controller.enqueue(new Uint8Array(1024 * 1024));
     },
   });
-  const unannounced = await worker.fetch(new Request(origin + "/v1/report", {
+  const unannounced = await worker.fetch(new Request(origin + "/report", {
     method: "POST",
     headers: {
       Authorization: "Bearer fixture-upload",
-      "Content-Type": "application/octet-stream",
+      "Content-Type": "application/json",
     },
     body: oversizedStream,
     duplex: "half",
@@ -111,11 +72,11 @@ test("rejects malformed Content-Length and forged or oversized streamed bodies",
       controller.enqueue(new Uint8Array(2 * 1024 * 1024));
     },
   });
-  const spoofed = await worker.fetch(new Request(origin + "/v1/report", {
+  const spoofed = await worker.fetch(new Request(origin + "/report", {
     method: "POST",
     headers: {
       Authorization: "Bearer fixture-upload",
-      "Content-Type": "application/octet-stream",
+      "Content-Type": "application/json",
       "Content-Length": "4",
     },
     body: spoofedStream,
@@ -124,7 +85,7 @@ test("rejects malformed Content-Length and forged or oversized streamed bodies",
   assert.equal(spoofed.status, 413);
 
   // Mismatched small Content-Length returns 400.
-  const mismatched = await worker.fetch(new Request(origin + "/v1/report", {
+  const mismatched = await worker.fetch(new Request(origin + "/report", {
     method: "POST",
     headers: {
       Authorization: "Bearer fixture-upload",
@@ -141,7 +102,7 @@ test("rejects disallowed media types, wrong bearer tokens, and hardens download 
   const REPORTS = {
     async put() { assert.fail("should not store"); },
     async get(key) {
-      assert.equal(key, "client/2026-01-02/report.bin");
+      assert.equal(key, "2026-01-02/report.json");
       return {
         body: new Uint8Array([0x7b, 0x7d]),
         httpEtag: '"etag-1"',
@@ -153,7 +114,7 @@ test("rejects disallowed media types, wrong bearer tokens, and hardens download 
   };
   const env = { REPORTS, UPLOAD_TOKEN: "fixture-upload", READ_TOKEN: "fixture-read" };
 
-  const wrongAuth = await worker.fetch(new Request(origin + "/v1/report", {
+  const wrongAuth = await worker.fetch(new Request(origin + "/report", {
     method: "POST",
     headers: {
       Authorization: "Bearer wrong-token",
@@ -163,7 +124,7 @@ test("rejects disallowed media types, wrong bearer tokens, and hardens download 
   }), env, {});
   assert.equal(wrongAuth.status, 401);
 
-  const htmlUpload = await worker.fetch(new Request(origin + "/v1/report", {
+  const htmlUpload = await worker.fetch(new Request(origin + "/report", {
     method: "POST",
     headers: {
       Authorization: "Bearer fixture-upload",
@@ -173,27 +134,26 @@ test("rejects disallowed media types, wrong bearer tokens, and hardens download 
   }), env, {});
   assert.equal(htmlUpload.status, 415);
 
-  const badEncoding = await worker.fetch(new Request(origin + "/v1/report", {
-    method: "POST",
-    headers: {
-      Authorization: "Bearer fixture-upload",
-      "Content-Type": "application/json",
-      "Content-Encoding": "br",
-    },
-    body: "{}",
-  }), env, {});
-  assert.equal(badEncoding.status, 400);
+  for (const headers of [{}, { "Content-Type": "application/octet-stream" },
+    { "Content-Type": "application/json", "Content-Encoding": "gzip" }]) {
+    const raw = await worker.fetch(new Request(origin + "/report", {
+      method: "POST",
+      headers: { Authorization: "Bearer fixture-upload", ...headers },
+      body: Uint8Array.of(0x1f, 0x8b, 0x00, 0xff),
+    }), env, {});
+    assert.equal(raw.status, 415);
+  }
 
-  const traversalDownload = await worker.fetch(new Request(origin + "/v1/report/..%2Fsecret", {
+  const traversalDownload = await worker.fetch(new Request(origin + "/report/..%2Fsecret", {
     headers: { Authorization: "Bearer fixture-read" },
   }), env, {});
   assert.equal(traversalDownload.status, 400);
 
-  const download = await worker.fetch(new Request(origin + "/v1/report/client%2F2026-01-02%2Freport.bin", {
+  const download = await worker.fetch(new Request(origin + "/report/2026-01-02%2Freport.json", {
     headers: { Authorization: "Bearer fixture-read" },
   }), env, {});
   assert.equal(download.status, 200);
-  assert.equal(download.headers.get("content-type"), "application/octet-stream");
+  assert.equal(download.headers.get("content-type"), "application/json");
   assert.equal(download.headers.get("content-disposition"), "attachment");
   assert.equal(download.headers.get("x-content-type-options"), "nosniff");
   assert.equal(download.headers.get("content-security-policy"), "default-src 'none'; sandbox");

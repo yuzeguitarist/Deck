@@ -7,7 +7,7 @@ final class DiagnosticsUploadService {
     static let shared = DiagnosticsUploadService()
 
     private static let file = URL.applicationSupportDirectory.appending(path: "Deck/Diagnostics/analytics.json")
-    private static let transport = DiagnosticsTransport(endpoint: URL(string: "https://deck-diagnostics-ingest.deckclip.app/v2/report")!)
+    private static let transport = DiagnosticsTransport(endpoint: URL(string: "https://deck-diagnostics-ingest.deckclip.app/report")!)
     private static let token = [
         ProcessInfo.processInfo.environment["DECK_DIAGNOSTICS_UPLOAD_TOKEN"],
         Bundle.main.object(forInfoDictionaryKey: "DeckDiagnosticsUploadToken") as? String
