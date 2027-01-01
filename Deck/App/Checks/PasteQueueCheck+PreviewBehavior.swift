@@ -312,8 +312,10 @@ extension PasteQueueCheck {
             expect(visible() == [screen.frame], "on the screen \(screen.frame) there are QR codes at \(visible())")
         }
         expect(NSApp.keyWindow == nil && !NSApp.isActive, "a QR code from the stack brings Deck to the front")
+        try await click(window, at: NSPoint(x: window.frame.minX + 40, y: window.frame.minY + 40))
+        let isGone = await MemOptBenchmark.wait(5) { visible().isEmpty }
+        expect(isGone, "after a click QR codes stay at \(visible())")
         code.hide()
-        expect(visible().isEmpty, "QR codes stay at \(visible())")
     }
 
     // MARK: - Contents
