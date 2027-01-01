@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // SLH-DSA-SHA2-256f from slhdsa-c, as one file. Its functions get names of their own, because another
 // library in the app may have some with the same ones.

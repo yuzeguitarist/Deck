@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // A command-line agent kept running between turns: its output read line by line, lines written to
 // its input in order, the end of its error output kept for messages, and the agent stopped together

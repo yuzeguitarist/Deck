@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // App-Sandboxed JavaScriptCore helper for Deck script plugins (D04 / CLI-07 / CLI-15).
 //

@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 /// One entry per committed gesture. Only a successful restore consumes the newest entry.
 nonisolated struct DeletionHistory<Batch> {

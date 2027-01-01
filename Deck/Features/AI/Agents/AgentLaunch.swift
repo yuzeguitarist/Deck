@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // What starts a command-line agent's process for a session: the tool, its folder and environment,
 // Deck's instructions and tools, the model, and the agent's session to continue.

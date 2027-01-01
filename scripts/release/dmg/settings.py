@@ -1,4 +1,4 @@
-# Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+# Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 # The disk image for dmgbuild, which runs this file with the names given on its command line in
 # `defines`: app (Deck.app) and folder (this folder).

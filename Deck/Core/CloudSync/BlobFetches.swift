@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 /// Which clips of other devices get their data now. A few at a time, so that one whose parts are still on their way
 /// holds up none of the others, and one whose data did not come waits longer each time before it is asked for again.

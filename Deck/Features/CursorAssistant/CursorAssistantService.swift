@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Cursor Assistant - Context-aware clipboard suggestions at cursor position
 // Triggered by triple-tap modifier key (default: Shift)

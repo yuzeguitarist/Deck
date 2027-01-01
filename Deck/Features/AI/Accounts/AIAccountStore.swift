@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // The AI accounts added in settings: who is signed in to each, and the models each one offers,
 // read from the provider itself (its command-line tool or its models endpoint).

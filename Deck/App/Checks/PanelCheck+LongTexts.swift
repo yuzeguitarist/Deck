@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 #if DEBUG
 // Long texts below bars (DECK_MEMOPT_SCENARIO=panel): the notes of an update and a plain text begin at their first

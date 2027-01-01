@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // The agents Deck speaks ACP with, and how each is started so that it answers with Deck's tools
 // only: the Antigravity CLI with its own file, command and web tools denied by a policy given at

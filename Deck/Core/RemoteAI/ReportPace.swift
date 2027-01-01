@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 /// Says when the next report is due. The first goes out at once, then there is a pause between two.
 nonisolated struct ReportPace: Sendable {

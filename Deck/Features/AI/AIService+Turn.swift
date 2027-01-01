@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // One turn of a chat: the person's message, the model's answer with the tools it used, and saving
 // both. An answer that is stopped or fails halfway is saved as far as it got.

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+# Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 #
 # Runs the TLA+ model checker (TLC) on every configuration in this folder, or on the named configs.
 # A configuration named *-bug-* enables a deliberate defect and must fail with a property violation.

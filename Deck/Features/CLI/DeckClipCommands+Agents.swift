@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 extension DeckClipCommands {
     /// Calls from the MCP server an AI chat's agent started, to list and run Deck's tools for that chat.

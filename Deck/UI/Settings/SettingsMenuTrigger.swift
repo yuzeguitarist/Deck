@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Menus in the settings window: pickers, "···" actions and add menus, and cards of information.
 // A menu is drawn inside the view that hosts its button (`settingsMenuHost()`),

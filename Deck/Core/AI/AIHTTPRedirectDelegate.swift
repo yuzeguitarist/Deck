@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Strips credentials on cross-origin HTTP redirects and blocks HTTPS-to-HTTP downgrades
 // for AI provider API requests.

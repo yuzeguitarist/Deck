@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+# Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 """Validates Developer ID provisioning profiles and renders Production iCloud entitlements for Deck releases.
 
     python3 scripts/release/icloud.py find --team 9A3Z3BZGG8 [--identity "Developer ID Application: ..."]

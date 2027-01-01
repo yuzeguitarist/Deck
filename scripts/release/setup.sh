@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+# Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 # Gives the Release workflow what it signs and notarizes with. The owner of the repository runs this once, on the
 # Mac that has the Developer ID certificate, and again when the certificate or the key is replaced. Apple issues the

@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Claude Code's stream-json protocol, both ways: the lines Deck writes to a running Claude Code
 // (user turns and control requests) and the lines it reads back, turned into agent events.

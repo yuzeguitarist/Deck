@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // What the command-line agents that carry an AI plan (Claude Code, Cursor CLI, Antigravity CLI)
 // report during a turn, in one vocabulary for all of them.

@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // The Agent Client Protocol (JSON-RPC 2.0, one message per line over stdio) as Deck speaks it to
 // the Cursor and Antigravity command-line agents: the requests Deck sends, the session updates it

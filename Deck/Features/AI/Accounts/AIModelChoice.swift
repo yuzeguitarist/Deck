@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 /// A model of a provider, and the effort to run it at (empty: the model's own default).
 struct AIModelChoice: Codable, Equatable, Sendable {

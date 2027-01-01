@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // What a command-line agent's session has been sent, kept per conversation, so the next turn can
 // continue the session when it has seen exactly the conversation so far, and start a new one when

@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // The algorithms that CryptoKit does not have on every system that Deck supports. They come from
 // the projects in `upstream/`, unchanged. This header is the only way to them.

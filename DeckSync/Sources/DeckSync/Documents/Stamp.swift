@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 /// When and where a value was written. Stamps are unique and have one order on all devices.
 public struct Stamp: Hashable, Comparable, Sendable {

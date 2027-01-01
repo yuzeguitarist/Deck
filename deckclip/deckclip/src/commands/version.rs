@@ -50,7 +50,7 @@ pub fn run(as_json: bool) {
     }
     output::put(&format!("deckclip {version}\n"));
     output::put("\x1b]8;;https://deckclip.app\x07DeckClip@Deck\x1b]8;;\x07\n");
-    output::put("© 2024-2026 Yuze Pan. All rights reserved.\n");
+    output::put("© 2024-2027 Yuze Pan. All rights reserved.\n");
 }
 
 fn scaled_logo() -> &'static str {

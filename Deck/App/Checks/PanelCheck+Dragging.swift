@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 #if DEBUG
 // Drags cards and rows in the panel (DECK_MEMOPT_SCENARIO=panel, alone with DECK_MEMOPT_RUN=dragging): an outline takes

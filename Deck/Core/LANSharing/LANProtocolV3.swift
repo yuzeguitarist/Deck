@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Deck 1.4.8+ LAN Sharing Protocol v3 cryptography and state invariants.
 // Intentionally breaks compatibility with 1.4.7 (v1/v2); all participating devices must run 1.4.8+.

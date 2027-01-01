@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Renders the background of the disk image window, so that packaging needs neither the font nor a
 // drawing tool.
@@ -115,7 +115,7 @@ func lettering() -> CGPath {
     place(outline("Install", size: 92, weight: 400, tracking: -0.012), x: middle, y: 128)
     place(outline("Deck", size: 92, weight: 400, tracking: -0.012), x: middle, y: 210)
     place(arrow(length: 108, height: 64, thin: 4, thick: 9.5), x: (layout.app.x + layout.applications.x) / 2, y: layout.app.y)
-    place(outline("Copyright © 2024–2026 Yuze Pan. All rights reserved.", size: 15, weight: 430, tracking: 0.01), x: middle, y: 642)
+    place(outline("Copyright © 2024–2027 Yuze Pan. All rights reserved.", size: 15, weight: 430, tracking: 0.01), x: middle, y: 642)
     place(outline("All content and assets are property of their respective owners.", size: 15, weight: 430, tracking: 0.01), x: middle, y: 664)
     return path
 }

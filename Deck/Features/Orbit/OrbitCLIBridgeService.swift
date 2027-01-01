@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+// Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Local HTTP bridge for Orbit clipboard access
 // Automation that matches the panel (paste by history index, panel switching, etc.) should use the main CLI Bridge (`CLIBridgeService`) and

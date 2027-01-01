@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+# Copyright © 2024–2027 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 """Check that THIRD_PARTY_NOTICES.md names every component that a release ships.
 
     scripts/check_third_party_notices.py
