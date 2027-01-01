@@ -56,6 +56,8 @@ final class VerticalHistoryRowView: NSView, NSTextFieldDelegate, DeferredTextSur
     private let iconContentLayer = CALayer()
     let textSurfaceLayer = CALayer()
     private let typeSymbolLayer = CALayer()
+    /// The mark of an Important item: beside the kind or the badge, or in a column of its own on a compact row.
+    let pinLayer = CALayer()
 
     var textSurfaceOwnerID: ObjectIdentifier { ObjectIdentifier(textSurfaceLayer) }
     private var lastTextSurfaceWidth: CGFloat = 0
@@ -83,6 +85,7 @@ final class VerticalHistoryRowView: NSView, NSTextFieldDelegate, DeferredTextSur
     }
     private var isHovered = false
     private var isSelected = false
+    private(set) var hasPin = false
     var isCompact = false
     var currentItem: ClipboardItem?
     private var currentItemID: String?
@@ -172,6 +175,12 @@ final class VerticalHistoryRowView: NSView, NSTextFieldDelegate, DeferredTextSur
         typeSymbolLayer.actions = Self.disabledActions
         typeSymbolLayer.contentsGravity = .resizeAspect
         root.addSublayer(typeSymbolLayer)
+
+        pinLayer.contentsFormat = .RGBA8Uint
+        pinLayer.drawsAsynchronously = false
+        pinLayer.actions = Self.disabledActions
+        pinLayer.contentsGravity = .resizeAspect
+        root.addSublayer(pinLayer)
     }
 
     /// Hover state is driven by a single shared tracking area on `VerticalHistoryStripView`
@@ -249,7 +258,7 @@ final class VerticalHistoryRowView: NSView, NSTextFieldDelegate, DeferredTextSur
         allowAsyncLoad: Bool
     ) {
         let itemChanged = currentItem !== item || currentItemID != item.uniqueId
-        let layoutChanged = self.isCompact != isCompact
+        let layoutChanged = self.isCompact != isCompact || hasPin != item.isImportant
         let selectionChanged = self.isSelected != isSelected ||
             self.currentSelectionNumber != selectionNumber ||
             self.currentQuickPasteNumber != quickPasteNumber ||
@@ -268,6 +277,7 @@ final class VerticalHistoryRowView: NSView, NSTextFieldDelegate, DeferredTextSur
         }
 
         self.isCompact = isCompact
+        self.hasPin = item.isImportant
         self.isSelected = isSelected
         self.currentQuickPasteNumber = quickPasteNumber
         self.currentSelectionNumber = selectionNumber
@@ -367,7 +377,7 @@ final class VerticalHistoryRowView: NSView, NSTextFieldDelegate, DeferredTextSur
         let trailingWidth: CGFloat = isCompact ? 56 : Const.verticalRowTrailingWidth
         let trailingX = max(hPad + iconSize + Const.space8, w - hPad - trailingWidth)
         let textX = hPad + iconSize + Const.space8
-        let textWidth = max(20, trailingX - textX - Const.space8)
+        let textWidth = max(20, trailingX - textX - Const.space8 - pinWidth)
         let surfaceW = max(1, w - hPad - textX)
         let hasMulti = currentItem.map(showsImageCount) ?? false
         let (surfaceTopY, surfaceH) = textSurfaceVerticalBand(rowHeight: h, hasMulti: hasMulti)
@@ -376,22 +386,25 @@ final class VerticalHistoryRowView: NSView, NSTextFieldDelegate, DeferredTextSur
         lastTextSurfaceWidth = w
         lastTextSurfaceHeight = h
 
+        pinLayer.isHidden = !hasPin
+        typeSymbolLayer.isHidden = isCompact || badge != nil
         if isCompact {
-            typeSymbolLayer.isHidden = true
+            pinLayer.frame = CGRect(x: trailingX - Const.space8 - Self.pinSize, y: ((h - Self.pinSize) * 0.5).rounded(), width: Self.pinSize, height: Self.pinSize)
         } else {
             let dateY: CGFloat = hasMulti ? 12 : 18
-            if badge != nil {
-                typeSymbolLayer.isHidden = true
-            } else {
-                typeSymbolLayer.isHidden = false
-                let symSize: CGFloat = 14
-                typeSymbolLayer.frame = CGRect(
-                    x: trailingX + trailingWidth - symSize,
-                    y: hasMulti ? h - 24 : dateY + 18,
-                    width: symSize,
-                    height: symSize
-                )
-            }
+            let symSize: CGFloat = 14
+            typeSymbolLayer.frame = CGRect(
+                x: trailingX + trailingWidth - symSize,
+                y: hasMulti ? h - 24 : dateY + 18,
+                width: symSize,
+                height: symSize
+            )
+            let neighbour = badge.map { badge in
+                CGRect(x: trailingX + trailingWidth - badge.size.width, y: badgeTop(rowHeight: h), width: badge.size.width, height: badge.size.height)
+            } ?? typeSymbolLayer.frame
+            pinLayer.frame = CGRect(
+                x: neighbour.minX - Const.space4 - Self.pinSize, y: neighbour.midY - Self.pinSize * 0.5, width: Self.pinSize, height: Self.pinSize
+            )
         }
 
         if let editor = inlineEditor {
@@ -434,6 +447,9 @@ final class VerticalHistoryRowView: NSView, NSTextFieldDelegate, DeferredTextSur
         let dark = isDarkAppearance
         let color = dark ? NSColor.white.withAlphaComponent(0.35) : NSColor.black.withAlphaComponent(0.30)
         typeSymbolLayer.contents = Self.cachedSymbolCGImage(name: item.itemType.icon, pointSize: 11, color: color, isDark: dark)
+        pinLayer.contents = Self.cachedSymbolCGImage(
+            name: "pin.fill", pointSize: 10, color: dark ? Self.secondaryDarkColor : Self.secondaryLightColor, isDark: dark
+        )
     }
 
     // MARK: - Icons & Async Thumbnails
@@ -606,7 +622,7 @@ final class VerticalHistoryRowView: NSView, NSTextFieldDelegate, DeferredTextSur
 
     override func accessibilityLabel() -> String? {
         guard isAccessibilityElement(), let item = currentItem else { return nil }
-        return item.displayTitle ?? primaryText(for: item)
+        return item.spokenMark + (item.displayTitle ?? primaryText(for: item))
     }
 
     override func accessibilityValue() -> Any? {

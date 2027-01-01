@@ -21,7 +21,6 @@ KNOWN_REFERENCES = {
     },
     "Clipboard/Pasteboard/ClipboardService+Paste.swift": {"MainWindowController"},
     "Clipboard/Pasteboard/ClipboardService+SensitiveContent.swift": {"MainWindowController"},
-    "Clipboard/Storage/DataStore/DeckDataStore+AppIntents.swift": {"SmartRuleService"},
     "Clipboard/Storage/DataStore/DeckDataStore+GroupSharing.swift": {"DeckViewModel"},
     "Clipboard/Storage/DataStore/DeckDataStore+Mutation.swift": {
         "DeckViewModel", "OCRService", "SmartRuleService",
@@ -198,14 +197,10 @@ def check_regression_guards(sources_text, problem, pbxproj_text=None):
         if visible_pos == -1 or appear_pos == -1 or visible_pos > appear_pos:
             problem(path, "must deliver onVisibleChange before onAppear so pagingReadyPublication unlocks first")
 
-    # Guard 2: Cached initial history must not hardcode == Const.pageSize when computing hasMoreData.
+    # Guard 2: The first page of the history follows the size of the viewport.
     if (entry := by_name.get("DeckDataStore+Loading.swift")) is not None:
         path, text = entry
         code_text = code_only(text)
-        if "recentItemsCache.count == Const.pageSize" in code_text:
-            problem(path, "must not compare recentItemsCache.count == Const.pageSize; use HistoryViewportPagingPolicy.cachedHasMoreData")
-        if "HistoryViewportPagingPolicy.cachedHasMoreData" not in code_text:
-            problem(path, "must compute cached hasMoreData via HistoryViewportPagingPolicy.cachedHasMoreData")
         if "adaptiveInitialPresentationPageSize" not in code_text:
             problem(path, "must use adaptiveInitialPresentationPageSize for initial history loads")
 

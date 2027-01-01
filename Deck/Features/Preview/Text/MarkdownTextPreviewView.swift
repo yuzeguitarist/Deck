@@ -35,6 +35,13 @@ enum MarkdownPreviewCache {
         return result
     }
 
+    /// Formats a text of ordinary length off the main thread, before its preview asks for it.
+    static func prepare(_ text: String) async {
+        guard cache.object(forKey: key(text)) == nil, text.utf16.count <= immediateLength else { return }
+        let result = await Task.detached(priority: .userInitiated) { MarkdownPreviewRenderer.render(text) }.value
+        if !Task.isCancelled { store(result, for: text) }
+    }
+
     static func store(_ result: MarkdownPreviewRenderResult, for text: String) {
         cache.setObject(Box(result), forKey: key(text), cost: text.utf16.count)
     }

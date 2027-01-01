@@ -13,6 +13,7 @@ struct LargeTextPreviewView: View {
 
     @State private var vm = DeckViewModel.shared
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.marksPanelSearch) private var marksPanelSearch
 
     /// Hard cap on displayed characters. Previews show as much as possible, but an upper bound is still
     /// needed so huge text cannot make NSTextStorage and layout memory unbounded.
@@ -23,6 +24,7 @@ struct LargeTextPreviewView: View {
     }
 
     private var regexPattern: String? {
+        guard marksPanelSearch else { return nil }
         let trimmed = vm.searchKeyword
         guard !trimmed.isEmpty else { return nil }
 
@@ -119,9 +121,6 @@ private struct HighlightableScrollTextView: NSViewRepresentable {
     let font: NSFont
     let textInset: NSSize
     let ends: ScrollEnds
-
-    private static let maxEagerLayoutCharacterCount = 120_000
-    private static let maxLazyDocumentHeight: CGFloat = 200_000
 
     final class TrackingClipView: NSClipView {
         var onGeometryChange: (() -> Void)?
@@ -260,6 +259,8 @@ private struct HighlightableScrollTextView: NSViewRepresentable {
         ]
         textView.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: baseAttrs))
         Self.prewarmScrollableLayout(for: textView, coordinator: context.coordinator)
+        // The text before it may have been scrolled.
+        if textChanged { textView.scroll(NSPoint(x: 0, y: -ends.top.rest)) }
 
         context.coordinator.lastText = text
         context.coordinator.lastPattern = highlightPattern
@@ -337,46 +338,9 @@ private struct HighlightableScrollTextView: NSViewRepresentable {
 
     private static func prewarmScrollableLayout(for textView: NSTextView, coordinator: Coordinator? = nil) {
         guard coordinator?.isApplyingScrollableLayout != true else { return }
-        guard let scrollView = textView.enclosingScrollView,
-              let container = textView.textContainer,
-              let layoutManager = textView.layoutManager else { return }
-
         coordinator?.isApplyingScrollableLayout = true
-        defer {
-            coordinator?.isApplyingScrollableLayout = false
-        }
-
-        let viewportSize = scrollView.contentView.bounds.size
-        let contentInsets = scrollView.contentInsets
-        let targetWidth = max(viewportSize.width, 1)
-        let provisionalHeight = max(textView.frame.height, viewportSize.height, 1)
-        if abs(textView.frame.width - targetWidth) > 0.5 || abs(textView.frame.height - provisionalHeight) > 0.5 {
-            textView.setFrameSize(NSSize(width: targetWidth, height: provisionalHeight))
-        }
-
-        let textLength = textView.textStorage?.length ?? 0
-        guard textLength <= Self.maxEagerLayoutCharacterCount else {
-            let lazyHeight = min(max(textView.frame.height, viewportSize.height, 1), Self.maxLazyDocumentHeight)
-            let lazySize = NSSize(width: targetWidth, height: lazyHeight)
-            if abs(textView.frame.width - lazySize.width) > 0.5 || abs(textView.frame.height - lazySize.height) > 0.5 {
-                textView.setFrameSize(lazySize)
-            }
-            return
-        }
-
-        layoutManager.ensureLayout(for: container)
-        let usedRect = layoutManager.usedRect(for: container)
-        let inset = textView.textContainerInset
-        // The insets of the scroll view are room beside the text, not a part of it.
-        let targetHeight = max(
-            viewportSize.height - contentInsets.top - contentInsets.bottom,
-            ceil(usedRect.height + inset.height * 2)
-        )
-        let targetSize = NSSize(width: targetWidth, height: targetHeight)
-
-        if abs(textView.frame.width - targetSize.width) > 0.5 || abs(textView.frame.height - targetSize.height) > 0.5 {
-            textView.setFrameSize(targetSize)
-        }
+        defer { coordinator?.isApplyingScrollableLayout = false }
+        textView.layOutVisibleText()
     }
 
     private static func disableAutomaticTextChecking(for textView: NSTextView) {

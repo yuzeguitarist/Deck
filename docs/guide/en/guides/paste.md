@@ -48,7 +48,7 @@ Right-click a text item and choose **Convert and Paste** to change the text as y
 
 ## Quick paste
 
-Hold **⌘** in the panel to see numbers 1 to 9 on the first nine cards. Press **⌘1** to **⌘9** to paste one at once.
+Hold **⌘** in the panel to see numbers 1 to 9 on the first nine cards of your history. [Important items](history.md#keep-items-important-and-temporary) in front of it have no number. Press **⌘1** to **⌘9** to paste one at once.
 
 To use **⌥** or **⌃** instead, open **Settings › Shortcuts** and change **Quick Paste Modifier**.
 
@@ -66,7 +66,7 @@ Queue mode ends after the last item. To leave early, press **⌥Q** in the panel
 In **Settings › Shortcuts**, under **Queue Mode**, you can:
 
 - change **Paste in Order**, or clear it to turn it off
-- set **Number From** to **Leftmost card** or **Focused card**, so the numbers start from the first card or from the selected one
+- set **Number From** to **First card in history** or **Focused card**, so the numbers start behind the important items or from the selected card
 
 If you upgraded from 1.4.5 or earlier, the sequential paste shortcut is **⇧⌘V**.
 
@@ -78,6 +78,8 @@ Paste Stack collects items as you copy them and pastes them out in order.
 2. If text or a file is selected when you press the Paste Stack shortcut, Deck copies it into the stack right away. Otherwise the floating stack opens ready to collect.
 3. Keep copying with **⌘C** or cutting with **⌘X** in any app. Each copy appends to the floating stack (up to 50 items).
 4. Switch to your destination app and press **⌘V** to paste the top item, or **⌥⇧⌘V** to paste it as plain text. Click any row in the floating stack to paste that item out of order, drag a row to reorder it, or use **Oldest / Newest**, **Aa** (plain text), **Undo**, and **Paste All** (when every item is text) right in the stack.
+
+To see the whole content of an item, rest the pointer on its row. Its [preview](previews.md) opens beside the stack. Move the pointer into the preview to scroll, zoom, or click its buttons, or to another row to see the next item. The app you are working in keeps the keyboard, so **⌘V** still pastes, and the arrow and page keys work in that app rather than in the preview. To copy selected text, right-click it. While Paste Stack is collecting, what you copy from a preview joins the stack too.
 
 When you paste the last item, Paste Stack closes automatically and restores normal **⌘V**. To close early, press your Paste Stack shortcut again, click **×**, or choose **Close Paste Stack** from the menu bar; right-click the floating stack to **Clear Stack** while keeping it open.
 

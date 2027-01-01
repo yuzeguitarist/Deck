@@ -63,6 +63,69 @@ enum PasteQueueMotionCheck {
         }
     }
 
+    /// The room for the shadow of the capsule lies over the near part of the preview, which takes clicks and the wheel all the same.
+    private static func reach(_ capsule: NSWindow) async throws {
+        // Like `hide`, but `ignoresMouseEvents` would change what is measured here.
+        capsule.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+        try await PasteQueueCheck.stack([(PasteQueueCheck.makeTextItem(PasteQueueCheck.longText(lines: 80)), false)], at: try PasteQueueCheck.middle())
+        let pointer = PasteQueueCheck.Pointer(over: capsule)
+        try await pointer.rest(on: PasteQueueCheck.row(0)) { PasteQueueCheck.beside(capsule) != nil }
+        try await PasteQueueCheck.settle()
+        guard let preview = PasteQueueCheck.beside(capsule), let frame = PasteQueueCheck.previewFrame(capsule) else { throw Failure(description: "no preview") }
+        // Everything of other apps is in front of the two, so the search begins below that.
+        let order = (CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []).compactMap { $0[kCGWindowNumber as String] as? Int }
+        guard let place = order.firstIndex(of: capsule.windowNumber) else { throw Failure(description: "the stack is not on the screen") }
+        let front = place > 0 ? order[place - 1] : 0, isRight = frame.midX > PasteQueueHUDController.shared.capsuleFrame.midX
+        for distance in [1, 4, 10, 20, 30, 36, 40, 100] as [CGFloat] {
+            for height in [0.2, 0.5, 0.8] as [CGFloat] {
+                let point = NSPoint(x: isRight ? frame.minX + distance : frame.maxX - distance, y: frame.minY + frame.height * height)
+                guard NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: front) == preview.windowNumber else {
+                    throw Failure(description: "the preview takes no clicks \(distance) pt from its edge beside the stack")
+                }
+            }
+        }
+        PasteQueueService.shared.closeQueue(style: .immediate)
+    }
+
+    /// The stack grows while the pointer goes from row to row and each shows something large. The capsule stays behind the desktop.
+    private static func previews(_ capsule: NSWindow) async throws {
+        try await reach(capsule)
+        PasteQueueCheck.hide(capsule)
+        let telemetry = PasteQueueHUDMotionTelemetry.shared
+        let main = PasteQueueCheck.Busy()
+        for showsPreviews in [false, true] {
+            let items = (0..<4).flatMap { round in
+                [PasteQueueCheck.makeTextItem("\(round) " + PasteQueueCheck.longText(lines: 1_600)), PasteQueueCheck.makeCodeItem("// \(round)\n" + PasteQueueCheck.longCode(lines: 900))]
+            }
+            try await PasteQueueCheck.stack(items.prefix(3).map { ($0, false) }, at: try PasteQueueCheck.middle())
+            let pointer = PasteQueueCheck.Pointer(over: capsule), preview = PasteQueueHUDController.shared.preview
+            if showsPreviews { try await pointer.rest(on: PasteQueueCheck.row(0)) { preview.item != nil } }
+            telemetry.reset()
+            _ = main.answer()
+            var shown = Set<String>(), step = 0
+            for (index, item) in items.dropFirst(3).enumerated() {
+                PasteQueueService.shared.handlePasteStackCapture(PasteStackCaptureEvent(item: item, isEphemeral: false, changeCount: 3_000 + index))
+                for _ in 0..<2 where showsPreviews {
+                    try await Task.sleep(for: .milliseconds(60))
+                    step += 1
+                    pointer.move(to: PasteQueueCheck.row(step % 5))
+                    try await Task.sleep(for: .milliseconds(60))
+                    (preview.item?.uniqueId).map { _ = shown.insert($0) }
+                }
+                if !showsPreviews { try await Task.sleep(for: .milliseconds(240)) }
+            }
+            try await Task.sleep(for: .milliseconds(300))
+            let times = telemetry.rawFrameDtMs.sorted(), longest = main.answer()
+            print(String(format: "HUD_MOTION_PREVIEW shown=%d frames=%d dt_p50=%.2fms dt_p95=%.2fms dt_max=%.2fms main_busy_max=%.1fms",
+                         shown.count, times.count, percentile(times, 0.5), percentile(times, 0.95), times.last ?? 0, longest))
+            guard !times.isEmpty else { throw Failure(description: "the capsule did not move") }
+            guard !showsPreviews || shown.count >= 3 else { throw Failure(description: "only \(shown.count) previews showed while the stack grew") }
+            // Two frames of an ordinary display, and as much again for a build that is not optimized.
+            guard longest < 1_000 / 60 * 4 else { throw Failure(description: "the main thread worked for \(longest) ms at a time while the stack moved") }
+            PasteQueueService.shared.closeQueue(style: .immediate)
+        }
+    }
+
     private static func plain(_ white: CGFloat, size: CGSize) -> CGImage? {
         let context = CGContext(
             data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
@@ -118,6 +181,7 @@ enum PasteQueueMotionCheck {
         guard let capsule = controller.window else {
             throw Failure(description: "capsule has no window")
         }
+        if environment["DECK_MEMOPT_RUN"] == "preview" { return try await previews(capsule) }
         try await clicks(capsule, at: anchor)
         capsule.ignoresMouseEvents = true
 

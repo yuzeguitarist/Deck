@@ -41,11 +41,19 @@ enum PasteQueueCheck {
         controller.createWindow()
         guard let capsule = controller.window else { throw Failure(description: "the capsule has no window") }
         hide(capsule)
+        if let run = environment["DECK_MEMOPT_RUN"], run.hasPrefix("preview") {
+            try await previews(capsule, run: run, folder)
+            return try finish()
+        }
         try await opening(capsule)
         try await shortcut(capsule, folder: folder)
         try await dragging(capsule)
         try await pasteStack(capsule, folder: folder)
+        try await previews(capsule, run: "preview", folder)
+        try finish()
+    }
 
+    private static func finish() throws {
         for problem in problems { print("PASTE_QUEUE_PROBLEM \(problem)") }
         guard problems.isEmpty else { throw Failure(description: "\(problems.count) problems") }
     }
@@ -527,7 +535,7 @@ enum PasteQueueCheck {
             PasteQueueHUDController.shared.configureWindowSharing()
             DeckPanelTooltipController.shared.show(
                 text: "Shareable preview",
-                placement: .leading,
+                placement: .top,
                 ownerID: tooltipOwner,
                 relativeTo: anchorView
             )
@@ -541,7 +549,7 @@ enum PasteQueueCheck {
             PasteQueueHUDController.shared.configureWindowSharing()
             DeckPanelTooltipController.shared.show(
                 text: "Secret line 1\nSecret line 2",
-                placement: .leading,
+                placement: .top,
                 ownerID: tooltipOwner,
                 relativeTo: anchorView
             )
@@ -716,9 +724,9 @@ enum PasteQueueCheck {
         queue.closeQueue(style: .immediate)
         try await settle()
         queue.startPasteStackFromMenuBar()
-        let ephemeralSecret = "Ephemeral Mimestream note \(UUID().uuidString)"
+        let ephemeralNote = "Ephemeral Mimestream note \(UUID().uuidString)"
         queue.handlePasteStackCapture(
-            PasteStackCaptureEvent(item: makeTextItem(ephemeralSecret), isEphemeral: true, changeCount: 200)
+            PasteStackCaptureEvent(item: makeTextItem(ephemeralNote), isEphemeral: true, changeCount: 200)
         )
         try await settle()
 
@@ -731,7 +739,7 @@ enum PasteQueueCheck {
         let hasTransientMarker = pb.types?.contains(ClipboardService.shared.transientPasteboardType) == true
 
         expect(finalTaken, "Final ephemeral item Cmd+V was not intercepted")
-        expect(pastedString == ephemeralSecret, "Ephemeral replay did not write expected text to isolated pasteboard")
+        expect(pastedString == ephemeralNote, "Ephemeral replay did not write expected text to isolated pasteboard")
         expect(hasTransientMarker, "Ephemeral replay did not stamp org.nspasteboard.TransientType")
         expect(historyCountAfter == historyCountBefore, "Ephemeral replay leaked a record into history SQLite")
         expect(!queue.isQueueMode && !queue.isCollectingCopies, "Final paste did not disarm Paste Stack")
@@ -782,7 +790,7 @@ enum PasteQueueCheck {
         )
     }
 
-    private static func makeRichTextItem(_ text: String) -> ClipboardItem {
+    static func makeRichTextItem(_ text: String) -> ClipboardItem {
         let attributed = NSAttributedString(
             string: text,
             attributes: [.font: NSFont.boldSystemFont(ofSize: 14)]
@@ -804,7 +812,7 @@ enum PasteQueueCheck {
         )
     }
 
-    private static func makeURLItem(_ url: String) -> ClipboardItem {
+    static func makeURLItem(_ url: String) -> ClipboardItem {
         ClipboardItem(
             pasteboardType: .string,
             data: Data(url.utf8),
@@ -818,7 +826,7 @@ enum PasteQueueCheck {
         )
     }
 
-    private static func makeColorItem(_ hex: String) -> ClipboardItem {
+    static func makeColorItem(_ hex: String) -> ClipboardItem {
         ClipboardItem(
             pasteboardType: .string,
             data: Data(hex.utf8),
@@ -832,7 +840,7 @@ enum PasteQueueCheck {
         )
     }
 
-    private static func makeCodeItem(_ code: String) -> ClipboardItem {
+    static func makeCodeItem(_ code: String) -> ClipboardItem {
         ClipboardItem(
             pasteboardType: .string,
             data: Data(code.utf8),

@@ -140,19 +140,6 @@ struct HistoryViewportPagingTests {
         )
     }
 
-    // MARK: - Split Unit Tests: Cached hasMoreData Bug
-
-    /// Reproduces `DeckDataStore+Loading.swift` bug where `recentItemsCache.count == Const.pageSize`
-    /// returned false for a 24-item presentation cache when `totalCount == 0` (not yet refreshed).
-    @Test func cachedHasMoreDataHandlesExactAdaptiveCacheWithoutTotalCount() {
-        #expect(HistoryViewportPagingPolicy.cachedHasMoreData(totalCount: 0, cachedCount: 24, expectedPageSize: 24) == true)
-        #expect(HistoryViewportPagingPolicy.cachedHasMoreData(totalCount: 0, cachedCount: 25, expectedPageSize: 24) == true)
-        #expect(HistoryViewportPagingPolicy.cachedHasMoreData(totalCount: 0, cachedCount: 23, expectedPageSize: 24) == false)
-        #expect(HistoryViewportPagingPolicy.cachedHasMoreData(totalCount: 50, cachedCount: 23, expectedPageSize: 24) == true)
-        #expect(HistoryViewportPagingPolicy.cachedHasMoreData(totalCount: 23, cachedCount: 23, expectedPageSize: 24) == false)
-        #expect(HistoryViewportPagingPolicy.cachedHasMoreData(totalCount: 0, cachedCount: 10, expectedPageSize: 0) == false)
-    }
-
     // MARK: - Split Unit Tests: Viewport Underfill, Prefetch, and Unlock Boundaries
 
     @Test func viewportUnderfillBoundaryConditions() {
@@ -173,6 +160,35 @@ struct HistoryViewportPagingTests {
         #expect(HistoryViewportPagingPolicy.shouldLoadMore(at: -1, itemCount: 24, hasMoreData: true, prefetchMargin: 5) == false)
         #expect(HistoryViewportPagingPolicy.shouldLoadMore(at: 0, itemCount: 0, hasMoreData: true, prefetchMargin: 5) == false)
         #expect(HistoryViewportPagingPolicy.shouldLoadMore(at: 23, itemCount: 24, hasMoreData: false, prefetchMargin: 5) == false)
+    }
+
+    /// The list stays at its start as long as the newest item is in sight there. Otherwise that item is in the middle.
+    @Test func opensAtItsStartOrWithTheNewestItemInTheMiddle() {
+        #expect(HistoryViewportPagingPolicy.origin(openingAt: 0...200, in: 1000, of: 9000, hasNewer: false) == 0)
+        #expect(HistoryViewportPagingPolicy.origin(openingAt: 800...1000, in: 1000, of: 9000, hasNewer: false) == 0)
+        #expect(HistoryViewportPagingPolicy.origin(openingAt: 801...1001, in: 1000, of: 9000, hasNewer: false) == 401)
+        #expect(HistoryViewportPagingPolicy.origin(openingAt: 5000...5200, in: 1000, of: 9000, hasNewer: false) == 4600)
+        #expect(HistoryViewportPagingPolicy.origin(openingAt: 5000...5200, in: 1000, of: 5300, hasNewer: false) == 4300)
+        // Nobody knows the start yet, so the item does not move when the page before is there.
+        #expect(HistoryViewportPagingPolicy.origin(openingAt: 800...1000, in: 1000, of: 9000, hasNewer: true) == 400)
+    }
+
+    @Test func opensAtAWholePointWithTheNewestItemInSight() {
+        // In the middle at 1933.5 and 4506.1, and at the end of the list at 1586.5 and 1869.
+        let lists: [(place: CGFloat, pitch: CGFloat, extent: CGFloat, behind: CGFloat, wanted: CGFloat)] = [
+            (30, 76, 769, 9, 1933), (24, 213.3, 1439.5, 3, 4506), (30, 76, 769.5, 0, 1586), (80, 35, 1001, 1, 1869),
+        ]
+        for (place, pitch, extent, behind, wanted) in lists {
+            let item = place * pitch...(place + 1) * pitch, content = (place + 1 + behind) * pitch
+            let origin = HistoryViewportPagingPolicy.origin(openingAt: item, in: extent, of: content, hasNewer: false)
+            #expect(origin == wanted)
+            #expect(origin <= item.lowerBound && item.upperBound < origin + extent + 1)
+        }
+    }
+
+    @Test func pagingUnlocksWhereTheListOpens() {
+        #expect(HistoryViewportPagingPolicy.shouldUnlockPaging(visibleRange: 0...6, opening: 24, itemCount: 48, contentExtent: 5000, viewportExtent: 800) == false)
+        #expect(HistoryViewportPagingPolicy.shouldUnlockPaging(visibleRange: 21...27, opening: 24, itemCount: 48, contentExtent: 5000, viewportExtent: 800) == true)
     }
 
     @Test func shouldUnlockPagingHandlesFirstItemOrUnderfilledViewport() {

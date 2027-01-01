@@ -15,7 +15,7 @@ extension PreviewWindowContent {
     var content: some View {
         if item.isMissingFile {
             missingFilePreviewContent
-                .frame(height: heightMode.contentHeight)
+                .frame(height: contentHeight)
         } else if let path = shownPath {
             FilePreview(
                 path: path, topInset: files.count > 1 ? FileSwitcher.height : 0, copy: copyText, pdfScale: $pdfScaleMultiplier, barLook: $barLook
@@ -28,11 +28,11 @@ extension PreviewWindowContent {
             case .image:
                 ClipboardImagePreviewView(picture: .clip(item))
                     .frame(maxWidth: .infinity)
-                    .frame(height: heightMode.contentHeight)
+                    .frame(height: contentHeight)
             case .color:
                 if let color = item.colorValue.flatMap(ColorNotation.init) {
                     ColorPreview(color: color, copy: copyText)
-                        .frame(height: heightMode.contentHeight)
+                        .frame(height: contentHeight)
                 }
             case .url:
                 if let url = item.url {
@@ -45,11 +45,11 @@ extension PreviewWindowContent {
                 }
             case .file:
                 FileFallbackPreviewView(path: "", message: "无法读取文件")
-                    .frame(height: heightMode.contentHeight)
+                    .frame(height: contentHeight)
             case .text, .richText, .code:
                 if let soleValue {
                     RecognizedValuePreview(value: soleValue, source: item.searchText, copy: copyText)
-                        .frame(height: heightMode.contentHeight)
+                        .frame(height: contentHeight)
                 } else {
                     textContent
                 }
@@ -87,7 +87,7 @@ extension PreviewWindowContent {
         if shouldUseAppleStreamingLayout(for: url) {
             detail
                 .frame(maxWidth: .infinity)
-                .frame(height: heightMode.contentHeight, alignment: .top)
+                .frame(height: contentHeight, alignment: .top)
         } else {
             scrolling(detail)
         }
@@ -97,7 +97,7 @@ extension PreviewWindowContent {
         ScrollView {
             view.padding(Const.space16)
         }
-        .frame(maxHeight: heightMode.contentHeight)
+        .frame(maxHeight: contentHeight)
     }
 
     var missingFileMessage: String {

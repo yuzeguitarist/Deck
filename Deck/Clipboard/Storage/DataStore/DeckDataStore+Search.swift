@@ -241,6 +241,7 @@ extension DeckDataStore {
                     isLoading = false
                     lastSearchContext = nil
                     searchCacheCandidateLimit = 0
+                    beginList(in: .newestFirst)
                     items = []
                     hasMoreData = false
                     hasNewerDataBeforeCurrentWindow = false
@@ -335,6 +336,7 @@ extension DeckDataStore {
             search?.finish(finalResults.isEmpty ? .empty : .success)
             published = true
             isLoading = false
+            beginList(in: .newestFirst)
             items = finalResults
             hasNewerDataBeforeCurrentWindow = false
             if isSearchCacheActive {

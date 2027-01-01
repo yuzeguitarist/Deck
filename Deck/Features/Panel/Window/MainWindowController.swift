@@ -19,6 +19,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     private var pendingPreApp: NSRunningApplication?
     
     let viewController = MainViewController()
+    @ObservationIgnored private(set) lazy var preview = PreviewWindowController(owner: self)
     let vm = DeckViewModel.shared
     private let dataStore = DeckDataStore.shared
     @ObservationIgnored var adaptiveBackdropDark: Bool?
@@ -131,6 +132,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         } else {
             win.sharingType = .none
         }
+        preview.configureWindowSharing()
     }
     
     func layoutPanel(screen: NSScreen? = nil) {
@@ -158,9 +160,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
             height: round(windowHeight + verticalOffset)
         )
         window?.setFrame(rect, display: true)
-        if PreviewWindowController.isInitialized {
-            PreviewWindowController.shared.syncPosition(relativeTo: window)
-        }
+        preview.syncPosition(relativeTo: window)
     }
 
     func layoutToSide(screen: NSScreen? = nil) {
@@ -187,9 +187,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
             height: round(panelHeight)
         )
         window?.setFrame(rect, display: true)
-        if PreviewWindowController.isInitialized {
-            PreviewWindowController.shared.syncPosition(relativeTo: window)
-        }
+        preview.syncPosition(relativeTo: window)
     }
 
     private func activeScreen() -> NSScreen? {
@@ -425,9 +423,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         )
         vm.horizontalPanelHeight = newHeight
         win.setFrame(newFrame, display: true)
-        if PreviewWindowController.isInitialized {
-            PreviewWindowController.shared.syncPosition(relativeTo: win)
-        }
+        preview.syncPosition(relativeTo: win)
     }
 
 
@@ -448,7 +444,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
                 ClipboardImagePreviewCache.removeAll()
                 LinkMetadataService.clearArtworkCachesIfInitialized()
                 self.dataStore.clearTransientVisualCachesForPanelDismiss()
-                PreviewWindowController.releaseResourcesIfInitialized()
+                self.preview.releaseResources()
                 DeckPanelTooltipController.releaseResourcesIfInitialized()
                 SearchRulePickerPanelController.releaseResourcesIfInitialized()
                 if let win = self.window, !win.isVisible {
@@ -659,9 +655,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
             PanelMinuteClock.shared.stop()
             ScrollGestureGuard.shared.endAllScrolling(in: win)
             setPinned(false)
-            if PreviewWindowController.isInitialized {
-                PreviewWindowController.shared.hide()
-            }
+            preview.hide()
             PanelMenu.shared.close()
             vm.dismissRulePicker()
             SearchRulePickerPanelController.hideIfInitialized()
@@ -871,7 +865,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     private func handleOutsideClick(at clickPoint: NSPoint) {
         guard let win = window else { return }
         let insidePanel = visiblePanelFrame(in: win).contains(clickPoint)
-        let insidePreview = PreviewWindowController.isInitialized && PreviewWindowController.shared.isPointInside(clickPoint)
+        let insidePreview = preview.isPointInside(clickPoint)
         let textEditorOpen = TextEditorWindow.shared.isOpen
         let insideTextEditor = textEditorOpen && TextEditorWindow.shared.contains(clickPoint)
         let canAttemptEditorClose = win.isVisible

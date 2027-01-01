@@ -39,8 +39,6 @@ struct PasteQueueHUDRowView: View, Equatable {
     @State private var imageDimensions: CGSize?
     @State private var isRemoveHovered = false
     @State private var coalesceScale: CGFloat = 1.0
-    @State private var tooltipAnchorView: NSView?
-    @State private var tooltipOwnerID = UUID()
 
     private var entry: PasteStackEntry<ClipboardItem> { snapshot.entry }
     private var item: ClipboardItem { snapshot.entry.payload }
@@ -132,7 +130,6 @@ struct PasteQueueHUDRowView: View, Equatable {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture {
-                cancelPeekTooltip()
                 actions.onPaste(entry.id)
             }
             .accessibilityElement(children: .combine)
@@ -140,12 +137,13 @@ struct PasteQueueHUDRowView: View, Equatable {
             .accessibilityHint(NSLocalizedString("点按立即粘贴", comment: "HUD row accessibility hint"))
             .accessibilityAddTraits(.isButton)
             .accessibilityAction {
-                cancelPeekTooltip()
                 actions.onPaste(entry.id)
             }
             .accessibilityAction(named: removeActionTitle) {
-                cancelPeekTooltip()
                 actions.onRemove(entry.id)
+            }
+            .accessibilityAction(named: NSLocalizedString("预览", comment: "Preview")) {
+                PasteQueueHUDController.shared.preview.toggle(entry.id)
             }
 
             if showsTrailingSlot {
@@ -193,52 +191,11 @@ struct PasteQueueHUDRowView: View, Equatable {
         .overlay {
             PasteStackRowPulse(epoch: coalesceEpoch)
         }
-        .background {
-            if isHovered && !isDragging {
-                DeckTooltipAnchorView(anchorView: $tooltipAnchorView)
-            }
-        }
         .scaleEffect(coalesceScale)
         .contentShape(shape)
         .accessibilityElement(children: .contain)
-        .onHover { hovering in
-            actions.onHoverChanged(entry.id, hovering)
-        }
-        .onDisappear {
-            cancelPeekTooltip()
-        }
-        .task(id: isHovered && !isDragging) {
-            guard isHovered, !isDragging else {
-                cancelPeekTooltip()
-                return
-            }
-            #if DEBUG
-            if MemOptIsolation.isActive { return }
-            #endif
-            guard PasteQueueHUDPreview.shouldShowPeekTooltip(for: item, primaryText: primaryText) else {
-                return
-            }
-
-            do {
-                try await Task.sleep(for: .milliseconds(500))
-            } catch {
-                return
-            }
-            let previewTooltip = PasteQueueHUDPreview.tooltipText(for: item, imageDimensions: imageDimensions)
-            guard !previewTooltip.isEmpty,
-                  !Task.isCancelled,
-                  !PasteQueueHUDController.shared.isDismissing,
-                  let anchorView = tooltipAnchorView,
-                  anchorView.window?.isVisible == true else {
-                return
-            }
-            PasteQueueHUDController.activeTooltipOwnerID = tooltipOwnerID
-            DeckPanelTooltipController.shared.show(
-                text: previewTooltip,
-                placement: .leading,
-                ownerID: tooltipOwnerID,
-                relativeTo: anchorView
-            )
+        .onContinuousHover(coordinateSpace: .named(PasteQueueHUDView.rootSpace)) { phase in
+            if case .active(let point) = phase { actions.onPointer(entry.id, point) } else { actions.onPointer(entry.id, nil) }
         }
         .task(id: entry.id) {
             guard item.itemType == .image, !item.isUnsupported, !item.isFigmaClipboard else { return }
@@ -417,7 +374,6 @@ struct PasteQueueHUDRowView: View, Equatable {
 
     private var removeRowButton: some View {
         Button {
-            cancelPeekTooltip()
             actions.onRemove(entry.id)
         } label: {
             Image(systemName: "xmark")
@@ -440,13 +396,6 @@ struct PasteQueueHUDRowView: View, Equatable {
                 Int64(position)
             )
         )
-    }
-
-    private func cancelPeekTooltip() {
-        DeckPanelTooltipController.hideIfInitialized(ownerID: tooltipOwnerID)
-        if PasteQueueHUDController.activeTooltipOwnerID == tooltipOwnerID {
-            PasteQueueHUDController.activeTooltipOwnerID = nil
-        }
     }
 }
 

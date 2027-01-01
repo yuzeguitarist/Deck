@@ -80,17 +80,8 @@ extension DeckDataStore {
         return await sqlManager.count(typeFilter: typeFilter)
     }
 
-    func updateItemTagById(
-        id: Int64, tagId: Int, cancelAutoDeletion: Bool = true,
-        storageGeneration: UInt64 = DeckSQLManager.shared.currentStorageGeneration
-    ) async {
-        guard await sqlManager.updateItemTag(id: id, tagId: tagId, storageGeneration: storageGeneration),
-              sqlManager.currentStorageGeneration == storageGeneration else { return }
-        forEachLoadedItem(id: id) { $0.updateTag(tagId) }
-
-        if cancelAutoDeletion && tagId != -1 {
-            SmartRuleService.shared.cancelAutoDeletion(itemId: id)
-        }
+    func updateItemTagById(id: Int64, tagId: Int, cancelAutoDeletion: Bool = true) async {
+        await updateItemTags(ids: [id], tagId: tagId, cancelAutoDeletion: cancelAutoDeletion)
     }
 
     func deleteItemById(id: Int64, isUpkeep: Bool = false) async {

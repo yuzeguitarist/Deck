@@ -44,7 +44,8 @@ enum PanelCheck {
         DeckUserDefaults.pasteDirectly = false
         DeckUserDefaults.contextAwareEnabled = false
         let run = environment["DECK_MEMOPT_RUN"]
-        if run == "history-edits" || run == "shortcuts" || run == "undo" || run == "history-motion" {
+        let important = run.flatMap { $0.hasPrefix("important-first") ? $0.dropFirst("important-first".count) : nil }
+        if run == "history-edits" || run == "shortcuts" || run == "undo" || run == "history-motion" || important != nil {
             MainWindowController.isStaged = true
             guard let window = panel.window, !window.canBecomeKey, !window.canBecomeMain else {
                 throw Failure(description: "a staged history panel could take keyboard focus")
@@ -57,6 +58,10 @@ enum PanelCheck {
             if run == "shortcuts" {
                 try await rapidToggles()
                 try await reopening()
+            }
+            if let important {
+                try await importantFirst(manager, part: important, output.isEmpty ? nil : URL(fileURLWithPath: output, isDirectory: true))
+                return try finish()
             }
             _ = try await fill(manager)
             if run == "shortcuts" { try await slide() }
@@ -428,8 +433,8 @@ enum PanelCheck {
     /// panel's, whatever it changes to, or the panel covers the menu.
     private static func previewStandsWithPanel() async throws {
         guard let window = panel.window else { throw Failure(description: "no panel window") }
-        PreviewWindowController.shared.show(item: try item(1), relativeTo: window)
-        defer { PreviewWindowController.shared.hide() }
+        MainWindowController.shared.preview.show(item: try item(1), relativeTo: window)
+        defer { MainWindowController.shared.preview.hide() }
         try await settle(300)
         guard let preview = NSApp.windows.first(where: { $0 !== window && $0.isVisible && $0.styleMask.contains(.nonactivatingPanel) }) else {
             throw Failure(description: "no preview")
@@ -447,7 +452,7 @@ enum PanelCheck {
                 expect(false, "the preview or the panel is not on screen")
             }
         }
-        PreviewWindowController.shared.hide()
+        MainWindowController.shared.preview.hide()
         expect(preview.parent == nil && !preview.isVisible, "a hidden preview stays tied to the panel")
     }
 
@@ -463,7 +468,7 @@ enum PanelCheck {
         if image.hasOCRTextForImage {
             let position = store.items.firstIndex(of: image) ?? 0
             try await click(position)
-            PreviewWindowController.shared.show(item: image, relativeTo: panel.window)
+            MainWindowController.shared.preview.show(item: image, relativeTo: panel.window)
             try await settle(2_500)
             if let preview = NSApp.windows.first(where: { $0 !== panel.window && $0.isVisible && $0.styleMask.contains(.nonactivatingPanel) }) {
                 try await picture("image-preview", of: preview, folder)
@@ -473,7 +478,7 @@ enum PanelCheck {
                 expect(pasteboard.string(forType: .string) == whole, "the button copies “\(pasteboard.string(forType: .string) ?? "no text")” instead of “\(whole)”")
                 try await expectNewest(whole, from: image)
             }
-            PreviewWindowController.shared.hide()
+            MainWindowController.shared.preview.hide()
             try await selectInScreenshot(manager, folder)
             try await press(KeyCode.return, "\r", .shift)
             expect(pasteboard.string(forType: .string)?.contains("4711") == true, "⇧Return pastes \(pasteboard.string(forType: .string) ?? "no text")")
@@ -620,7 +625,7 @@ enum PanelCheck {
         try await open(.horizontal)
         let old = try item(5)
         guard let id = old.id else { return }
-        await manager.updateItemTag(id: id, tagId: 7)
+        await manager.updateItemTags(ids: [id], tagId: 7)
         old.updateTag(7)
         expect(await store.replaceText(of: old, with: "Item 5: changed") != nil, "the edit is not saved")
         try await settle(1_000)

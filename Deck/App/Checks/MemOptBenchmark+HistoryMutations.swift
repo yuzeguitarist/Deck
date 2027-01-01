@@ -78,7 +78,7 @@ extension MemOptBenchmark {
         rules.cancelAutoDeletion(itemId: repeatedID)
         let expiring = await save(.makeFromCLI(text: "tagged before deadline", tagId: -1))
         guard let expiringID = expiring.id else { throw BenchError("missing expiry fixture") }
-        try await expire(expiringID) { await manager.updateItemTag(id: expiringID, tagId: DeckTag.importantTagId) }
+        try await expire(expiringID) { await manager.updateItemTags(ids: [expiringID], tagId: DeckTag.importantTagId) }
         check(await manager.fetch(id: expiringID) != nil, "a deadline ignored a later tag")
         guard let eligible = await save(.makeFromCLI(text: "scheduled", tagId: -1)).id else {
             throw BenchError("missing eligible fixture")

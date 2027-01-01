@@ -33,6 +33,8 @@ final class LinkMetadataService: @unchecked Sendable {
     private var contentDescriptionCache: [String: String] = [:]
     private var sourceURLCache: [String: URL] = [:]
     private var inFlight: [String: Task<LinkMetadata, Never>] = [:]
+    /// How often something was forgotten. What began to load before that is not kept.
+    private var forgotten = 0
 
     private let faviconCache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
@@ -79,17 +81,31 @@ final class LinkMetadataService: @unchecked Sendable {
 
     private func trimCacheIfNeeded() {
         while cacheOrder.count > cacheLimit {
-            let victim = cacheOrder.removeFirst()
-            titleCache.removeValue(forKey: victim)
-            summaryCache.removeValue(forKey: victim)
-            imageURLCache.removeValue(forKey: victim)
-            providerNameCache.removeValue(forKey: victim)
-            providerSymbolCache.removeValue(forKey: victim)
-            publishedAtCache.removeValue(forKey: victim)
-            durationCache.removeValue(forKey: victim)
-            contentDescriptionCache.removeValue(forKey: victim)
-            sourceURLCache.removeValue(forKey: victim)
+            forgetCacheKey(cacheOrder.removeFirst())
         }
+    }
+
+    /// Nothing of the page stays in the memory. Who still waits for it gets it all the same.
+    func forget(_ url: URL) {
+        let key = normalizedURL(url).absoluteString
+        withCache {
+            forgotten += 1
+            cacheOrder.removeAll { $0 == key }
+            forgetCacheKey(key)
+            heroImageCache.removeObject(forKey: key as NSString)
+        }
+    }
+
+    private func forgetCacheKey(_ key: String) {
+        titleCache.removeValue(forKey: key)
+        summaryCache.removeValue(forKey: key)
+        imageURLCache.removeValue(forKey: key)
+        providerNameCache.removeValue(forKey: key)
+        providerSymbolCache.removeValue(forKey: key)
+        publishedAtCache.removeValue(forKey: key)
+        durationCache.removeValue(forKey: key)
+        contentDescriptionCache.removeValue(forKey: key)
+        sourceURLCache.removeValue(forKey: key)
     }
 
     func prefetch(for url: URL, includeImage: Bool = true) {
@@ -202,6 +218,7 @@ final class LinkMetadataService: @unchecked Sendable {
     private func loadMetadata(for url: URL, includeImage: Bool) async -> LinkMetadata {
         let key = url.absoluteString
         let host = url.host ?? url.absoluteString
+        let forgottenBefore = withCache { forgotten }
 
         var title: String?
         var summary: String?
@@ -294,6 +311,7 @@ final class LinkMetadataService: @unchecked Sendable {
         }
 
         withCache {
+            guard forgotten == forgottenBefore else { return }
             if let title, !title.isEmpty { titleCache[key] = title }
             if let summary, !summary.isEmpty { summaryCache[key] = summary }
             if let imageURL { imageURLCache[key] = imageURL }
@@ -303,11 +321,11 @@ final class LinkMetadataService: @unchecked Sendable {
             if let duration { durationCache[key] = duration }
             if let contentDescription, !contentDescription.isEmpty { contentDescriptionCache[key] = contentDescription }
             if let sourceURL { sourceURLCache[key] = sourceURL }
+            if let heroImage { heroImageCache.setObject(heroImage, forKey: key as NSString, cost: Self.decodedByteCost(of: heroImage)) }
             touchCacheKey(key)
         }
 
         if let favicon { faviconCache.setObject(favicon, forKey: host as NSString) }
-        if let heroImage { heroImageCache.setObject(heroImage, forKey: key as NSString, cost: Self.decodedByteCost(of: heroImage)) }
 
         return LinkMetadata(
             url: url,

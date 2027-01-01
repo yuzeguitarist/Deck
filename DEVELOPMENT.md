@@ -151,7 +151,9 @@ DECK_MEMOPT_STORAGE="$STORE" DECK_MEMOPT_SCENARIO=search-quality \
   path/to/Debug/Deck.app/Contents/MacOS/Deck
 ```
 
-Scenarios that need no prepared data: `search-quality`, `paging`, `deferred-text`, `key-access`
+Scenarios that need no prepared data: `search-quality`, `paging`, `important-first` (the list of the panel
+against the history in the database, while clips are copied, marked, used and deleted; `DECK_MEMOPT_RUN=measure`
+prints what its first page costs), `deferred-text`, `key-access`
 and `key-access-later` (an encrypted history whose key the person refuses, allows or does not
 answer for, and what follows once they do), `old-histories` (the history of every published
 version, opened by this one).
@@ -198,7 +200,8 @@ fails when it is not where AppKit draws it or when the list is not beside it.
 `panel` selects, pastes, edits, deletes and drags items, recognizes the text of an image and pins the panel,
 behind the desktop. It needs `CFFIXED_USER_HOME` and `DECK_MEMOPT_PASTEBOARD`.
 `DECK_MEMOPT_RUN=dark` does it in the dark appearance, and `dragging` or `dragging-dark` only drags. `vertical` only
-checks the bars of the vertical panel. `image-text` or
+checks the bars of the vertical panel. `important-first` checks where the panel opens, its numbers, keys and marks with
+few and many Important items, and `important-first-pictures` writes pictures of them into `DECK_MEMOPT_OUTPUT`. `image-text` or
 `image-text-dark` only recognizes the text of images and selects it in the preview. `DECK_MEMOPT_RUN=soak` uses the panel for
 a few minutes instead and fails when it keeps the processor busy or its memory grows.
 
@@ -213,7 +216,16 @@ approval. It needs `CFFIXED_USER_HOME` and `DECK_MEMOPT_PASTEBOARD`.
 
 `paste-queue` changes and clears the shortcut of a running queue and drags its capsule, behind the
 desktop. It needs `CFFIXED_USER_HOME` and `DECK_MEMOPT_PASTEBOARD`, and reads what the capsule shows
-through the accessibility interface of its own process.
+through the accessibility interface of its own process. Then a pointer of its own goes from the rows to their
+previews: everything in them can be read to its end, they stay on the way and close afterwards, take no keyboard,
+stand beside the stack at every edge of every display, leave the preview of the panel alone, and keep what is only
+in the memory out of the history. `DECK_MEMOPT_RUN=preview` checks only the previews, and each of `preview-contents`,
+`preview-pointer`, `preview-windows`, `preview-edges` and `preview-copies` checks a part of that. `preview-times` prints how
+long they take, and `preview-pictures` saves pictures of them.
+
+`paste-queue-motion` measures the animations of the capsule on the display. With `DECK_MEMOPT_RUN=preview` the capsule
+stays behind the desktop and grows while the pointer goes from one large preview to the next, and the scenario fails when
+the main thread is busy for long.
 
 ### Diagnostics
 

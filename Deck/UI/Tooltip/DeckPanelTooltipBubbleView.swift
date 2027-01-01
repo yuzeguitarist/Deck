@@ -11,8 +11,6 @@ struct DeckPanelTooltipBubbleView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     let text: String
-    var alignment: TextAlignment = .center
-    var maxLines: Int = 4
 
     var body: some View {
         tooltipContent
@@ -35,9 +33,9 @@ struct DeckPanelTooltipBubbleView: View {
             Text(text)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.primary)
-                .lineLimit(maxLines)
-                .multilineTextAlignment(alignment)
-                .frame(width: contentWidth, alignment: alignment == .leading ? .leading : .center)
+                .lineLimit(4)
+                .multilineTextAlignment(.center)
+                .frame(width: contentWidth)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, tooltipHorizontalPadding)
                 .padding(.vertical, tooltipVerticalPadding)
@@ -46,7 +44,6 @@ struct DeckPanelTooltipBubbleView: View {
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
-                .multilineTextAlignment(alignment)
                 .padding(.horizontal, tooltipHorizontalPadding)
                 .padding(.vertical, tooltipVerticalPadding)
                 .fixedSize()

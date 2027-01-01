@@ -94,12 +94,7 @@ final class DeckPanelTooltipController {
         if panel.appearance?.name != anchorWindow.appearance?.name {
             panel.appearance = anchorWindow.appearance
         }
-        let isPeekTooltip = placement == .leading
-        hostingView.rootView = DeckPanelTooltipBubbleView(
-            text: text,
-            alignment: isPeekTooltip ? .leading : .center,
-            maxLines: isPeekTooltip ? 6 : 4
-        )
+        hostingView.rootView = DeckPanelTooltipBubbleView(text: text)
         hostingView.layoutSubtreeIfNeeded()
         let size = hostingView.fittingSize
         hostingView.setFrameSize(size)
@@ -127,7 +122,7 @@ final class DeckPanelTooltipController {
     }
 
     func releaseResources() {
-        // Keep the tooltip panel alive if another visible window (e.g. Paste Queue HUD) is currently showing it.
+        // Keep the tooltip panel alive if another visible window (e.g. the preview of the Paste Stack) is currently showing it.
         if let parentWindow, parentWindow.isVisible, panel?.isVisible == true {
             return
         }
@@ -166,19 +161,10 @@ final class DeckPanelTooltipController {
             ?? NSScreen.screens.first(where: { $0.frame.intersects(anchorRectOnScreen) })
             ?? NSScreen.main
         let visibleFrame = screen?.visibleFrame ?? anchorRectOnScreen.insetBy(dx: -400, dy: -400)
-        let gap: CGFloat = 6
         let margin: CGFloat = 8
 
         var origin: NSPoint
         switch placement {
-        case .leading:
-            let leftX = anchorWindow.frame.minX - size.width - gap
-            let rightX = anchorWindow.frame.maxX + gap
-            let preferredX = (leftX >= visibleFrame.minX + margin) ? leftX : rightX
-            origin = NSPoint(
-                x: preferredX,
-                y: anchorRectOnScreen.midY - size.height / 2
-            )
         case .top:
             origin = NSPoint(
                 x: anchorRectOnScreen.midX - size.width / 2,
