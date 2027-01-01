@@ -26,11 +26,15 @@ When both **iCloud Sync** and **Sync with Nearby Devices** are on, you can choos
 Use nearby sync to share history and tags over your local network and Bluetooth without an internet connection, or to pair devices when **Share Encryption Key** is set to **Only by Pairing**.
 
 1. Open **Settings › Sync** on both devices and turn on **Sync with Nearby Devices**.
-2. On one device, click **Show QR Code** under **Add Device**.
+2. On one device, click **Show Code** under **Add Device**.
 3. On the other device, scan the QR code or click **Enter Link**, paste the pairing link, and click **Connect**.
 
 > [!NOTE]
-> If this Mac is already paired with other nearby devices, entering a new pairing link replaces the current pairing key and disconnects existing nearby-only devices. To add a new device to your existing group, click **Show QR Code** on this Mac and scan or paste the link on the new device instead.
+> If this Mac is already paired with other nearby devices, entering a new pairing link replaces the current pairing key and disconnects existing nearby-only devices. To add a new device to your existing group, click **Show Code** on this Mac and scan or paste the link on the new device instead.
+
+## Paste what you copied on another device
+
+Once an item you copied on another device arrives, press **⌘V** in any app on this Mac. You don't need to open Deck. If you copied something else on this Mac later, that stays on the clipboard. An item you copy inside Deck on iPhone syncs when you leave Deck, and counts as copied at that moment. While recording is paused, Deck leaves the clipboard as it is.
 
 ## What syncs and what stays on this Mac
 

@@ -63,11 +63,10 @@ Deck reads the text in images you copy, on your Mac, so you can search for it. T
 
 To copy the recognized text, right-click the image and choose **Copy OCR Text**. To copy part of it, select the text in the image's preview and press **⌘C**.
 
-Deck also reads images you imported from other apps. To read the images in your history that Deck has not read yet, click **Recognize** next to **Images in History** under **Text Recognition** in **Settings › General**.
+Deck also reads images you imported from other apps. To read all images in your history again, for example after you change the recognition languages, click **Recognize** next to **Images in History** under **Text Recognition** in **Settings › General**.
 
 Change the options in **Settings › General** under **Text Recognition**:
 
-- **Recognition Quality**: **High Accuracy** (default) or **Fast**.
 - **Text Correction**: uses the system language model to correct results. On by default.
 - **Max Text Length**: how many characters of recognized text to keep. The default is 10000.
 - **Recognition Languages**: Chinese (Simplified), Chinese (Traditional), English, German, Japanese, and Korean. If none is selected, Deck uses the system default.

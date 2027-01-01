@@ -27,8 +27,12 @@ In the vertical layout, turn on **Compact List** to show each item on one line.
 
 Right-click an item to change how Deck treats it:
 
-- **Mark as Important** keeps the item out of automatic cleanup and lists it under the **Important** chip. Choose **Remove Important** to undo it.
+- **Mark as Important** puts the item at the front of the list under **All**, before the rest of your history, and keeps it out of automatic cleanup. A pin on the card shows that it is important. Choose **Remove Important** to put it back where it was.
 - **Mark as Temporary** deletes the item right after you paste it. Choose **Remove Temporary** to undo it.
+
+You can also drag an item onto the **Important** chip. The chip lists only the important items.
+
+New items appear behind the important ones. Deck still opens with your newest item selected, and **⌘1** to **⌘9** count from the first item behind the important ones. Press **←**, or **↑** in the vertical layout, to reach the important items from there. Searches, tags, and the other chips keep their own order.
 
 ## Select several items
 
@@ -55,7 +59,7 @@ Tags group items. In the item menu they are called groups.
 
 1. Click the **+** button at the end of the chip row.
 2. Type a name, such as `Work`, and press **Return**.
-3. Right-click the item, choose **Add to Group**, and pick the tag.
+3. Drag the item onto the tag. Or right-click the item, choose **Add to Group**, and pick the tag.
 
 Right-click a tag chip to choose **Edit**, change its color, or **Delete** it. Deleting a tag keeps its items in your history. To take an item out of a tag, right-click it and choose **Remove from Group**.
 
@@ -66,6 +70,14 @@ To see only the items copied from one app, right-click an item and choose **Show
 ## Delete items
 
 Select an item and press **⌫** to delete it. To ask for confirmation first, turn on **Ask Before Deleting** in **Settings › General**. Deck always asks before deleting several items.
+
+With the history list focused, press **⌘Z** before closing the panel. Each press undoes one deletion, newest first. Items deleted together come back together, in their original places. If the list is empty, you can also click **Undo Deletion**. Undo leaves the system clipboard and your current filter alone. If you copied an item again, Deck keeps the newer copy.
+
+With iCloud sync on, Deck syncs deletions as usual. Undo syncs the restored items to your other devices. The undo history stays on this Mac.
+
+Deck keeps up to **32 MiB** of undo data in memory across all deletions in the open panel. It drops the oldest whole deletions first. Closing the panel, locking your Mac, changing storage or protection, clearing history, or low memory releases undo data. A file copied from Finder needs only its path.
+
+Deck warns you before a permanent deletion, including when a selection exceeds the budget or deleting an item also removes its received files. Confirming it clears previous undo data. Automatic cleanup and **Clear All Data** cannot be undone.
 
 ## Keep history for a set time
 

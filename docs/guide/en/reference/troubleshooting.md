@@ -15,10 +15,12 @@ To paste manually, double-click the item in Deck or press **Return** with the it
 ## A shortcut does nothing
 
 - Another app may use the same keys. Choose a different shortcut in **Settings › Shortcuts**.
-- Double-tap **⌥** or **⌘**, paste by typing, and Cursor Assistant need Accessibility permission.
+- Paste by typing and Cursor Assistant need Accessibility permission.
+- Queue paste, Paste Stack, paste by typing, and Cursor Assistant can also need **Input Monitoring**. If Deck is on under **System Settings › Privacy & Security › Input Monitoring** and a shortcut still does nothing, select Deck, click **−** to remove it, then click **+** to add it again, and reopen Deck. An old entry can stop working after an update.
 - **⌘1** to **⌘9** and **Return** work when the list has focus. If you were typing in the search field, press **Return** first.
 - Cursor Assistant and the double-tap shortcuts are off by default. Turn them on in Settings.
 - While you record a new shortcut, the old shortcuts pause.
+- If Deck is running but you cannot bring it up, open it again from Applications or Spotlight. If the Settings window is open or minimized, that window comes up instead; close it first.
 
 ## A Keychain prompt appears after upgrading
 

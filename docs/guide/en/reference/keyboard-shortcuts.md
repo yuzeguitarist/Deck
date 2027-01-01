@@ -7,12 +7,12 @@ Shortcuts marked with an asterisk (*) need Accessibility permission. The name of
 
 ## Global shortcuts
 
-These work in any app. Queue-paste, Paste Stack, and typing-paste shortcuts can also require **Input Monitoring** to detect their keys while another app is active. On macOS versions that require it, macOS asks the first time they are used; if you deny it, turn Deck on in **System Settings › Privacy & Security › Input Monitoring**.
+These work in any app. Queue-paste, Paste Stack, and typing-paste shortcuts can also require **Input Monitoring** to detect their keys while another app is active. On macOS versions that require it, macOS or Deck asks the first time they are used; if you deny it, turn Deck on in **System Settings › Privacy & Security › Input Monitoring**.
 
 | Shortcut | Action | Change it in |
 |---|---|---|
 | **⇧⌘V** | Show or hide the panel. On installs upgraded from 1.4.5 or earlier it is **⌘P**. | **Settings › Shortcuts**, **Show/Hide Deck** |
-| Double-tap **⌥** or **⌘** * | Show or hide the panel. Off by default. | **Settings › Shortcuts**, **Press Option Twice** and **Press Command Twice** |
+| Double-tap **⌥** or **⌘** | Show or hide the panel. Off by default. | **Settings › Shortcuts**, **Press Option Twice** and **Press Command Twice** |
 | Unset by default * | Start or close Paste Stack. | **Settings › Shortcuts**, **Paste Stack** |
 | **⌃⌘V** | Paste the next item in queue mode. **⇧⌘V** on upgraded installs. | **Settings › Shortcuts**, **Paste in Order** |
 | **⌥⌘V** * | Paste by typing. | **Settings › Shortcuts**, **Paste by Typing** |
@@ -36,9 +36,10 @@ These work in any app. Queue-paste, Paste Stack, and typing-paste shortcuts can 
 | **⌘E** | Edit the text of the selected item. |
 | **⌘O** | Open the selected item in its default app. |
 | **⌥P** | Keep the panel open while you use other apps, or let it close again. |
-| **⌘1** to **⌘9** * | Paste item 1 to 9. The modifier can be **⌥** or **⌃**. |
+| **⌘1** to **⌘9** * | Paste item 1 to 9 of your history, not counting the important items in front. The modifier can be **⌥** or **⌃**. |
 | **Space** | Open or close the preview. |
 | **⌫** | Delete the selected items. Deck asks before deleting several. |
+| **⌘Z** | Undo the last deletion while the history list has focus. Repeat before closing the panel to undo earlier deletions. |
 | **⌘C** | Copy the selected items and close the panel, or the text selected in an image preview. |
 | **Tab** **⇧Tab** | Switch to the next or previous category chip. |
 | **⌘F** | Move to the search field and select its text. |
