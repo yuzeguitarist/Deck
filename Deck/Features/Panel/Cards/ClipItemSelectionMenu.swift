@@ -33,7 +33,7 @@ struct ClipItemSelectionMenu: View {
         Divider()
 
         Button {
-            items.compactMap(\.id).forEach { DeckDataStore.shared.updateItemTag(itemId: $0, tagId: DeckTag.importantTagId) }
+            DeckDataStore.shared.updateItemTags(itemIds: items.compactMap(\.id), tagId: DeckTag.importantTagId)
         } label: {
             Label(ClipItemContextMenuText.markImportant, systemImage: "pin.fill")
         }
@@ -42,7 +42,7 @@ struct ClipItemSelectionMenu: View {
             Menu {
                 ForEach(userTags) { tag in
                     Button {
-                        items.compactMap(\.id).forEach { DeckDataStore.shared.updateItemTag(itemId: $0, tagId: tag.id) }
+                        DeckDataStore.shared.updateItemTags(itemIds: items.compactMap(\.id), tagId: tag.id)
                     } label: {
                         Text(tag.name)
                     }

@@ -50,10 +50,10 @@ enum DeckCLIBridgeActions {
             guard ok else { return .failure(.authenticationRequired) }
         }
 
-        let displayItems = await DeckQuickPasteResolver.displayItemsForQuickPasteResolvingHistory(dataStore: DeckDataStore.shared)
+        let list = await DeckQuickPasteResolver.resolvingHistory(dataStore: DeckDataStore.shared)
         guard let item = DeckQuickPasteResolver.itemForQuickPasteNumber(
             index,
-            displayItems: displayItems,
+            in: list,
             selectedItemId: selectedItemId
         ) else {
             return .failure(.indexOutOfRange)

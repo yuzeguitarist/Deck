@@ -151,16 +151,19 @@ extension DeckSQLManager {
         return persisted || (Col.id == pending.key && Col.uniqueId == "")
     }
 
-    nonisolated func recordPasteTimestamp(row: HistoryRowID, uniqueId: String, timestamp: Int64) {
+    /// Calls back with the time that the clip has in the database now, whether or not it took the new one.
+    nonisolated func recordPasteTimestamp(
+        row: HistoryRowID, uniqueId: String, timestamp: Int64, completion: @escaping @MainActor (Int64?) -> Void
+    ) {
         // Submit timestamps in the same order as the paste calls.
         dbQueue.async { [weak self] in
-            guard let self, self.currentStorageGeneration == row.storageGeneration else { return }
-            self.withDB {
-                guard let db = self.db, let table = self.table else { return }
-                let identity = self.historyIdentity(uniqueId)
-                let query = table.filter(Col.id == row.id && identity && Col.ts != timestamp)
-                _ = try db.run(query.update(Col.ts <- timestamp))
+            var stored: Int64?
+            if let self, self.currentStorageGeneration == row.storageGeneration, let db = self.db, let table = self.table {
+                let clip = table.filter(Col.id == row.id && self.historyIdentity(uniqueId))
+                self.withDB { _ = try db.run(clip.filter(Col.ts != timestamp).update(Col.ts <- timestamp)) }
+                stored = self.withDB { try db.pluck(clip.select(Col.ts))?.get(Col.ts) } ?? nil
             }
+            DispatchQueue.main.async { [stored] in completion(stored) }
         }
     }
 
@@ -353,19 +356,26 @@ extension DeckSQLManager {
         return kept
     }
 
+    /// Returns the rows that have the tag now.
     @discardableResult
-    func updateItemTag(
-        id: Int64, tagId: Int, storageGeneration: UInt64 = DeckSQLManager.shared.currentStorageGeneration
-    ) async -> Bool {
+    func updateItemTags(
+        ids: [Int64], tagId: Int, storageGeneration: UInt64 = DeckSQLManager.shared.currentStorageGeneration
+    ) async -> [Int64] {
         await withDBAsync {
             guard self.currentStorageGeneration == storageGeneration,
-                  let db = self.db, let table = self.table else { return false }
-            var query = table.filter(Col.id == id)
-            if tagId == DeckTag.importantTagId {
-                query = query.filter(Col.isTemporary == false)
+                  let db = self.db, let table = self.table else { return [] }
+            var changed: [Int64] = []
+            try db.transaction(.immediate) {
+                for id in ids {
+                    var query = table.filter(Col.id == id)
+                    if tagId == DeckTag.importantTagId {
+                        query = query.filter(Col.isTemporary == false)
+                    }
+                    if try db.run(query.update(Col.tagId <- tagId)) > 0 { changed.append(id) }
+                }
             }
-            return try db.run(query.update(Col.tagId <- tagId)) > 0
-        } == true
+            return changed
+        } ?? []
     }
 
     /// The tag deletion travels in its own document. Clearing references on this Mac is not

@@ -55,7 +55,7 @@ enum ClipItemMenu {
         menu.addSeparator()
 
         menu.add(ClipItemContextMenuText.markImportant, symbol: "pin.fill") {
-            items.compactMap(\.id).forEach { DeckDataStore.shared.updateItemTag(itemId: $0, tagId: DeckTag.importantTagId) }
+            DeckDataStore.shared.updateItemTags(itemIds: items.compactMap(\.id), tagId: DeckTag.importantTagId)
         }
 
         let userTags = vm.tags.filter { !$0.isSystem }
@@ -63,7 +63,7 @@ enum ClipItemMenu {
             let tagMenu = PanelMenuList()
             for tag in userTags {
                 tagMenu.add(tag.name, icon: .dot(tag.color)) {
-                    items.compactMap(\.id).forEach { DeckDataStore.shared.updateItemTag(itemId: $0, tagId: tag.id) }
+                    DeckDataStore.shared.updateItemTags(itemIds: items.compactMap(\.id), tagId: tag.id)
                 }
             }
             menu.addSubmenu(NSLocalizedString("添加到分组", comment: "Add to group"), symbol: "folder.badge.plus", tagMenu)

@@ -28,14 +28,14 @@ extension PanelCheck {
                              shouldScheduleSemanticEmbedding: false)
         }
         guard let capturedID = captured.id, capturedID > 0 else { throw Failure(description: "the new clip could not be saved") }
-        let closed = await DeckQuickPasteResolver.displayItemsForQuickPasteResolvingHistory(dataStore: store)
+        let closed = await DeckQuickPasteResolver.resolvingHistory(dataStore: store).items
         expect(closed.first?.id == captured.id, "closed-panel quick paste returned \(closed.first?.searchText ?? "nothing")")
-        store.recentItemsCache.removeAll()
-        let cold = await DeckQuickPasteResolver.displayItemsForQuickPasteResolvingHistory(dataStore: store)
+        store.openingWindow = nil
+        let cold = await DeckQuickPasteResolver.resolvingHistory(dataStore: store).items
         expect(cold.first?.id == captured.id, "closed-panel quick paste without a cache returned \(cold.first?.searchText ?? "nothing")")
         store.isPanelActive = true
         store.items = []
-        let empty = await DeckQuickPasteResolver.displayItemsForQuickPasteResolvingHistory(dataStore: store)
+        let empty = await DeckQuickPasteResolver.resolvingHistory(dataStore: store).items
         expect(empty.isEmpty, "quick paste chose a hidden result for an empty list")
         store.isPanelActive = false
 

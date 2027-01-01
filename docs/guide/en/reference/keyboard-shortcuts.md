@@ -36,7 +36,7 @@ These work in any app. Queue-paste, Paste Stack, and typing-paste shortcuts can 
 | **⌘E** | Edit the text of the selected item. |
 | **⌘O** | Open the selected item in its default app. |
 | **⌥P** | Keep the panel open while you use other apps, or let it close again. |
-| **⌘1** to **⌘9** * | Paste item 1 to 9. The modifier can be **⌥** or **⌃**. |
+| **⌘1** to **⌘9** * | Paste item 1 to 9 of your history, not counting the important items in front. The modifier can be **⌥** or **⌃**. |
 | **Space** | Open or close the preview. |
 | **⌫** | Delete the selected items. Deck asks before deleting several. |
 | **⌘Z** | Undo the last deletion while the history list has focus. Repeat before closing the panel to undo earlier deletions. |

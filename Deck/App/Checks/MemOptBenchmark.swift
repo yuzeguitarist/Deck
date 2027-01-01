@@ -60,6 +60,8 @@ enum MemOptBenchmark {
             try await checkHybridPaging(manager: manager, dbPath: dbPath, active: active)
         case "paging":
             try await checkPaging(manager: manager, dbPath: dbPath)
+        case "important-first":
+            try await checkImportantFirst(manager: manager)
         case "history-mutations":
             try await checkHistoryMutations(manager: manager)
         case "diagnostics":

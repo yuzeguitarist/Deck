@@ -4,6 +4,9 @@ import AppKit
 import QuickLookThumbnailing
 
 extension ClipboardItem {
+    /// What VoiceOver says before the content of a card, for the mark that is on it.
+    var spokenMark: String { isImportant ? String(localized: "重要") + ", " : "" }
+
     var url: URL? {
         analysisLock.lock()
         if urlChecked {

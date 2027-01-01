@@ -45,7 +45,7 @@ extension HistoryListView {
     }
 
     /// The native strips include the reveal in their new layout, before calculating the slide.
-    private func focusAfterEdit(_ id: Int64?) {
+    func focusAfterEdit(_ id: Int64?) {
         let target = id.map(Optional.some)
         if selectedId != target {
             interaction.positionedSelectionID = vm.layoutMode == .vertical || Self.usesHistoryStrip ? id : nil

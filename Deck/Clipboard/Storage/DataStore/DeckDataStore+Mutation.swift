@@ -111,7 +111,7 @@ extension DeckDataStore {
         var committed = false
         await panelEdits.submit { [self] _ in
             let matches: (ClipboardItem) -> Bool = { target.matches($0.id, $0.uniqueId) }
-            let loaded = item ?? items.first(where: matches) ?? recentItemsCache.first(where: matches)
+            let loaded = item ?? items.first(where: matches) ?? openingWindow?.items.first(where: matches)
             guard let deletion = await sqlManager.delete(
                 filter: { manager in
                     switch target {
@@ -298,19 +298,8 @@ extension DeckDataStore {
                 return
             }
 
-            // Short-circuit before touching DeckViewModel.shared while the panel is closed.
-            let panelVisibleOrPresenting = isPanelVisibleOrPresenting
-            let browsingFilteredHistory = panelVisibleOrPresenting && isBrowsingFilteredHistory
-            let publishesLive = panelVisibleOrPresenting && !browsingFilteredHistory
-            if publishesLive {
-                applyLiveInsert(savedItem)
-            } else {
-                if !recentItemsCache.isEmpty {
-                    updateRecentItemsCache(with: savedItem)
-                }
-                if browsingFilteredHistory { recordPresentationLiveInsert(savedItem) }
-            }
-            if panelVisibleOrPresenting {
+            insertIntoHistory(savedItem)
+            if isPanelVisibleOrPresenting {
                 scheduleCaptureCountRefresh(storageGeneration: storageGeneration)
             }
 
@@ -344,33 +333,10 @@ extension DeckDataStore {
                 guard !Task.isCancelled, self.sqlManager.currentStorageGeneration == storageGeneration else { return }
                 // A capture can commit while the reader is still counting its earlier snapshot.
                 guard self.captureCountRequestSerial == request else { continue }
-                if self.applyHistoryCount(reading), self.isPanelVisibleOrPresenting,
-                   self.lastChangeType == .reset, !self.isLoading, !self.hasNewerDataBeforeCurrentWindow,
-                   !self.isBrowsingFilteredHistory {
-                    self.hasMoreData = reading.count > self.items.count || self.items.count >= Const.pageSize
-                }
+                self.applyHistoryCount(reading)
                 return
             }
         })
-    }
-
-    func moveItemToFirst(_ item: ClipboardItem) {
-        // A detached paste carries the old payload, not necessarily the row's current metadata.
-        func matches(_ candidate: ClipboardItem) -> Bool {
-            candidate.historyRowID == item.historyRowID && candidate.uniqueId == item.uniqueId
-        }
-        let index = items.firstIndex(where: matches)
-        guard let current = index.map({ items[$0] }) ?? recentItemsCache.first(where: matches) else {
-            recentItemsCache.removeAll()
-            return
-        }
-        if let index, index != 0, !keepsListPosition {
-            items.remove(at: index)
-            items.insert(current, at: 0)
-            hasNewerDataBeforeCurrentWindow = false
-            lastChangeType = .reset
-        }
-        updateRecentItemsCache(with: current)
     }
 
     func deleteItem(_ item: ClipboardItem) {
@@ -410,21 +376,37 @@ extension DeckDataStore {
         }
     }
 
-    func recordPaste(_ item: ClipboardItem) {
-        guard let row = item.historyRowID, row.storageGeneration == sqlManager.currentStorageGeneration else { return }
-        item.updateTimestamp()
-        forEachLoadedItem(id: row.id) { copy in
-            if copy.uniqueId == item.uniqueId { copy.updateTimestamp(to: item.timestamp) }
-        }
-        sqlManager.recordPasteTimestamp(row: row, uniqueId: item.uniqueId, timestamp: item.timestamp)
-        moveItemToFirst(item)
+    func updateItemTag(itemId: Int64, tagId: Int) {
+        updateItemTags(itemIds: [itemId], tagId: tagId)
     }
 
-    func updateItemTag(itemId: Int64, tagId: Int) {
+    func updateItemTags(itemIds: [Int64], tagId: Int) {
         let generation = sqlManager.currentStorageGeneration
         Task {
-            await updateItemTagById(id: itemId, tagId: tagId, storageGeneration: generation)
+            await updateItemTags(ids: itemIds, tagId: tagId, storageGeneration: generation)
         }
+    }
+
+    func updateItemTags(
+        ids: [Int64], tagId: Int, cancelAutoDeletion: Bool = true,
+        storageGeneration: UInt64 = DeckSQLManager.shared.currentStorageGeneration
+    ) async {
+        let changed = await sqlManager.updateItemTags(ids: ids, tagId: tagId, storageGeneration: storageGeneration)
+        guard !changed.isEmpty, sqlManager.currentStorageGeneration == storageGeneration else { return }
+        var loaded: [Int64: ClipboardItem] = [:]
+        for id in changed {
+            forEachLoadedItem(id: id) { item in
+                item.updateTag(tagId)
+                if loaded[id] == nil { loaded[id] = item }
+            }
+            if cancelAutoDeletion && tagId != -1 {
+                SmartRuleService.shared.cancelAutoDeletion(itemId: id)
+            }
+        }
+        tagRevision &+= 1
+        let others = await fetchItems(ids: changed.filter { loaded[$0] == nil })
+        guard sqlManager.currentStorageGeneration == storageGeneration else { return }
+        placeInHistory(changed.compactMap { loaded[$0] } + others, as: .moved(UUID()))
     }
 
     func updateItemTemporary(itemId: Int64, isTemporary: Bool) {
@@ -488,12 +470,11 @@ extension DeckDataStore {
             guard let index = list.firstIndex(where: { $0.id == kept }) else { return }
             list[index] = saved
         }
-        lastChangeType = .update
         if kept != original.id { removeFromHistory([original.id], localChange: .update) }
+        lastChangeType = .update
         replace(in: &items)
-        replace(in: &recentItemsCache)
         replace(in: &searchResultsCache)
-        replace(in: &presentationLiveInserts)
+        placeInHistory([saved], as: .update)
         if isSearchCacheActive { searchTextOverrides[kept] = text }
         SearchService.shared.invalidatePreparedTextCache(for: item.uniqueId)
         await SmartContentCache.shared.invalidate(id: item.uniqueId)
@@ -553,10 +534,9 @@ extension DeckDataStore {
         }
 
         items.forEach(visitOnce)
-        recentItemsCache.forEach(visitOnce)
+        openingWindow?.items.forEach(visitOnce)
         searchResultsCache.forEach(visitOnce)
         preparedSnapshot?.items.forEach(visitOnce)
-        presentationLiveInserts.forEach(visitOnce)
     }
 
     func clearTransientVisualCachesForPanelDismiss() {
@@ -593,14 +573,10 @@ extension DeckDataStore {
         currentRuleFilters = .init()
         isFiltered = false
         isLoading = false
-        hasMoreData = false
-        hasNewerDataBeforeCurrentWindow = false
-        currentPage = 0
-        paginationCursor = nil
-        lastChangeType = .reset
         totalCount = 0
-        items = []
-        recentItemsCache.removeAll(keepingCapacity: false)
+        historyDidChange()
+        openingWindow = nil
+        showHistory(nil)
         return directory
     }
 }

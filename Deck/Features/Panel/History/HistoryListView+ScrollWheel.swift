@@ -166,18 +166,24 @@ extension HistoryListView {
     }
 
     func loadNewerPageIfNeededPreservingScroll(in scrollView: NSScrollView) {
+        let horizontal = vm.layoutMode == .horizontal
+        let origin = scrollView.contentView.bounds.origin
+        let minimumPrefetch: CGFloat = 320
+        let threshold = horizontal ? max(vm.horizontalCardSize + Const.cardSpace * 2, minimumPrefetch) : minimumPrefetch
+        guard (horizontal ? origin.x : origin.y) <= threshold,
+              !horizontal || isHorizontalScrollPositionSettled(in: scrollView) else { return }
+        loadNewerPage()
+    }
+
+    /// Puts the page before the list in front of it, and keeps what is in sight where it is.
+    func loadNewerPage(followingSelection: Bool = false) {
         guard dataStore.hasNewerDataBeforeCurrentWindow, interaction.previousPageLoadTask == nil,
-              let document = scrollView.documentView else { return }
+              let scrollView = interaction.historyScrollView, let document = scrollView.documentView else { return }
 
         let layout = vm.layoutMode
         let horizontal = layout == .horizontal
         let position = horizontal ? \CGPoint.x : \CGPoint.y
         let extent = horizontal ? \CGSize.width : \CGSize.height
-        let minimumPrefetch: CGFloat = 320
-        let threshold = horizontal ? max(vm.horizontalCardSize + Const.cardSpace * 2, minimumPrefetch) : minimumPrefetch
-        guard scrollView.contentView.bounds.origin[keyPath: position] <= threshold,
-              !horizontal || isHorizontalScrollPositionSettled(in: scrollView) else { return }
-
         let oldExtent = document.bounds.size[keyPath: extent]
         let searchSerial = dataStore.searchSerial
         interaction.previousPageLoadTask = Task { @MainActor in
@@ -197,7 +203,16 @@ extension HistoryListView {
             var origin = clipView.bounds.origin
             let limit = max(0, newExtent - clipView.bounds.size[keyPath: extent])
             origin[keyPath: position] = min(max(0, oldPosition + (newExtent - oldExtent)), limit)
-            clipView.setBoundsOrigin(origin)
+            if followingSelection {
+                // Ends the scroll to the selection that is under way. Its target has moved, so it starts anew.
+                NSAnimationContext.beginGrouping()
+                NSAnimationContext.current.duration = 0
+                clipView.animator().setBoundsOrigin(origin)
+                NSAnimationContext.endGrouping()
+                requestScrollToSelection()
+            } else {
+                clipView.setBoundsOrigin(origin)
+            }
             scrollView.reflectScrolledClipView(clipView)
         }
     }

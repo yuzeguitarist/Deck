@@ -38,7 +38,7 @@ enum QueueQuickSelectAnchor: String, CaseIterable, Identifiable {
     var displayName: String {
         switch self {
         case .leftmost:
-            return NSLocalizedString("最左侧卡片", comment: "Queue quick select anchor: leftmost card")
+            return NSLocalizedString("历史中的第一张卡片", comment: "Queue quick select anchor: first card of the history")
         case .focused:
             return NSLocalizedString("当前聚焦卡片", comment: "Queue quick select anchor: focused card")
         }

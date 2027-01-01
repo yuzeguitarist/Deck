@@ -82,8 +82,8 @@ extension HorizontalHistoryCardView {
         typeIconLayer.contentsGravity = .center
         headerLayer.addSublayer(typeIconLayer)
 
-        timerIconLayer.contentsGravity = .center
-        headerLayer.addSublayer(timerIconLayer)
+        markIconLayer.contentsGravity = .center
+        headerLayer.addSublayer(markIconLayer)
 
         // Content area
         contentLayer.masksToBounds = true
@@ -217,7 +217,7 @@ extension HorizontalHistoryCardView {
             badgeSurfaceLayer.contentsScale = scale
             appIconLayer.contentsScale = scale
             typeIconLayer.contentsScale = scale
-            timerIconLayer.contentsScale = scale
+            markIconLayer.contentsScale = scale
             imagePlaceholderIconLayer.contentsScale = scale
             footerIconLayer.contentsScale = scale
             centerIconLayer.contentsScale = scale
@@ -230,7 +230,6 @@ extension HorizontalHistoryCardView {
         if item.displayTitle != nil {
             appIconLayer.isHidden = true
             typeIconLayer.isHidden = true
-            timerIconLayer.isHidden = true
         } else {
             if let sourcePath = item.sourceIconFilePath {
                 appIconLayer.isHidden = false
@@ -242,19 +241,17 @@ extension HorizontalHistoryCardView {
 
             if queuePosition != nil {
                 typeIconLayer.isHidden = true
-                timerIconLayer.isHidden = true
             } else {
                 typeIconLayer.isHidden = false
                 let symName = headerTypeSymbolName(for: item)
                 typeIconLayer.contents = Self.cachedSymbolCGImage(name: symName, pointSize: 12, color: secondaryColor, colorKey: dark ? 11 : 10)
-
-                if item.isTemporary {
-                    timerIconLayer.isHidden = false
-                    timerIconLayer.contents = Self.cachedSymbolCGImage(name: "timer", pointSize: 10, color: NSColor.systemOrange, colorKey: 20)
-                } else {
-                    timerIconLayer.isHidden = true
-                }
             }
+        }
+        markIconLayer.isHidden = !hasMark(item)
+        if item.isImportant {
+            markIconLayer.contents = Self.cachedSymbolCGImage(name: "pin.fill", pointSize: 10, color: secondaryColor, colorKey: dark ? 11 : 10)
+        } else if !markIconLayer.isHidden {
+            markIconLayer.contents = Self.cachedSymbolCGImage(name: "timer", pointSize: 10, color: NSColor.systemOrange, colorKey: 20)
         }
 
         // Checkerboard pattern
@@ -286,9 +283,16 @@ extension HorizontalHistoryCardView {
         selectionBorderLayer.isHidden = !isSelected
         if queuePosition != nil, item.displayTitle == nil {
             typeIconLayer.isHidden = true
-            timerIconLayer.isHidden = true
         }
     }
+
+    /// An Important item has its mark in every state of the card. It is never temporary.
+    func hasMark(_ item: ClipboardItem) -> Bool {
+        item.isImportant || (item.isTemporary && item.displayTitle == nil && queuePosition == nil)
+    }
+
+    /// What the mark takes from the header, with the space beside it.
+    static let markWidth: CGFloat = 16
 
     /// Below the color, which has the place that a picture has on its card.
     var colorNameFrame: CGRect {
@@ -465,6 +469,8 @@ extension HorizontalHistoryCardView {
         headerLayer.frame = CGRect(x: 0, y: 0, width: size, height: headerH)
         headerTextSurfaceLayer.frame = CGRect(x: 0, y: 0, width: size, height: headerH)
         let padH = Const.space12
+        let middleY = floor((headerH - 16) * 0.5)
+        markIconLayer.frame = CGRect(x: size - padH - 12, y: middleY + 2, width: 12, height: 12)
 
         if item.displayTitle == nil {
             if !appIconLayer.isHidden {
@@ -475,12 +481,11 @@ extension HorizontalHistoryCardView {
             if queuePosition == nil {
                 let imageCount = item.pasteboardType == .fileURL ? item.normalizedFilePaths.count : 0
                 let hasMulti = imageCount > 1
-                let hasTimer = !timerIconLayer.isHidden
-                let topRowY: CGFloat = hasMulti ? 6 : floor((headerH - 16) * 0.5)
+                let topRowY: CGFloat = hasMulti ? 6 : middleY
                 var iconRight = size - padH
-                if hasTimer {
-                    timerIconLayer.frame = CGRect(x: iconRight - 12, y: topRowY + 2, width: 12, height: 12)
-                    iconRight -= 16
+                if !markIconLayer.isHidden {
+                    markIconLayer.frame.origin.y = topRowY + 2
+                    iconRight -= Self.markWidth
                 }
                 typeIconLayer.frame = CGRect(x: iconRight - 16, y: topRowY, width: 16, height: 16)
             }
@@ -596,12 +601,12 @@ extension HorizontalHistoryCardView {
 
     override func accessibilityLabel() -> String? {
         guard isAccessibilityElement(), let item else { return nil }
-        if let title = item.displayTitle { return title }
+        if let title = item.displayTitle { return item.spokenMark + title }
         switch item.itemType {
         case .text, .richText, .code:
-            return String(item.listText.prefix(textPrefixLength))
+            return item.spokenMark + item.listText.prefix(textPrefixLength)
         default:
-            return item.displayDescription()
+            return item.spokenMark + item.displayDescription()
         }
     }
 

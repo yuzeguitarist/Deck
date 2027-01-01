@@ -5,7 +5,7 @@ import AppKit
 
 extension HistoryListView {
     /// Items-change handling shared by horizontal and vertical layouts
-    func handleItemsChanged() {
+    func handleItemsChanged(from previous: [ClipboardItem] = []) {
         let searchPublication = dataStore.searchPublicationSerial
         let didPublishSearch = searchPublication != interaction.appliedSearchPublication
         let restored = interaction.restoredSelection.flatMap { $0.publication == searchPublication ? $0 : nil }
@@ -22,14 +22,14 @@ extension HistoryListView {
         let trimmedQuery = vm.query.trimmingCharacters(in: .whitespacesAndNewlines)
         let isListTail = dataStore.lastChangeType == .listTail
         let isListHead = dataStore.lastChangeType == .listHead
-        let isTailWindow = isListTail || dataStore.lastChangeType == .loadPrevious
+        let isMoved = if case .moved = dataStore.lastChangeType { true } else { false }
         let selectsFirstItem = didPublishSearch || dataStore.lastChangeType == .reset
         let shouldReorder = DeckUserDefaults.contextAwareEnabled &&
             trimmedQuery.isEmpty &&
             !pasteQueue.isQueueMode &&
-            !isTailWindow
+            !dataStore.startsAtOldest
         if shouldReorder {
-            refreshDisplayItems(allowSelectionRepair: !selectsFirstItem)
+            refreshDisplayItems(allowSelectionRepair: !selectsFirstItem && !isMoved)
         } else if rankedHistory != nil || contextSnapshot != nil {
             rankedHistory = nil
             contextSnapshot = nil
@@ -52,7 +52,7 @@ extension HistoryListView {
                 if let selectedId, displayItems.contains(where: { $0.id == selectedId }) { return }
                 interaction.isSelectionAutomatic = true
             }
-            let firstId = displayItems.first?.id
+            let firstId = openingItem?.id
             let selection = firstId.map(Optional.some)
             interaction.pendingSearchScroll = firstId.map { (searchPublication, $0, scrollRequestToken + 1) }
             if selectedId != selection {
@@ -66,7 +66,7 @@ extension HistoryListView {
         }
 
         if selectsFirstItem {
-            let firstId = displayItems.first?.id
+            let firstId = openingItem?.id
             if selectedId == firstId {
                 requestScrollToSelection()
             } else {
@@ -74,7 +74,7 @@ extension HistoryListView {
             }
         } else if dataStore.lastChangeType == .update {
             if let selectedId, !dataStore.items.contains(where: { $0.id == selectedId }) {
-                self.selectedId = displayItems.first?.id
+                self.selectedId = openingItem?.id
             }
         } else if isListTail {
             if dataStore.items.isEmpty {
@@ -96,7 +96,7 @@ extension HistoryListView {
                 NSSound.beep()
             } else {
                 interaction.lastSelectionWasRepeating = false
-                let id = displayItems.first?.id ?? dataStore.items.first?.id
+                let id = openingItem?.id
                 if selectedId == id {
                     requestScrollToSelection()
                 } else {
@@ -108,7 +108,18 @@ extension HistoryListView {
             }
         } else if dataStore.lastChangeType == .synced {
             repairSelectionAfterSync()
+        } else if isMoved {
+            repairSelectionAfterMove(from: previous)
         }
+    }
+
+    /// A clip leaves the list when its new place is not loaded. As after deleting, its neighbour takes the selection.
+    private func repairSelectionAfterMove(from previous: [ClipboardItem]) {
+        let loaded = Set(dataStore.items.compactMap(\.id))
+        guard let selected = selectedId ?? nil, !loaded.contains(selected),
+              let place = previous.firstIndex(where: { $0.id == selected }) else { return }
+        let isLoaded = { (item: ClipboardItem) in item.id.map(loaded.contains) ?? false }
+        focusAfterEdit((previous[place...].first(where: isLoaded) ?? previous[..<place].last(where: isLoaded))?.id)
     }
 
     /// Selects the first clip when the selected one was deleted on another device. Deleting here
@@ -116,7 +127,7 @@ extension HistoryListView {
     private func repairSelectionAfterSync() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
             guard let selected = selectedId, !displayItems.contains(where: { $0.id == selected }) else { return }
-            selectedId = displayItems.first?.id
+            selectedId = openingItem?.id
         }
     }
 }

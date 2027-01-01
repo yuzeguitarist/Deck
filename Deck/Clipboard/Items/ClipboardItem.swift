@@ -628,14 +628,12 @@ final class ClipboardItem: Identifiable, Equatable {
         !(isTemporary && tagId == DeckTag.importantTagId)
     }
 
+    var isImportant: Bool { tagId == DeckTag.importantTagId }
+
     func updateTag(_ newTagId: Int) {
         tagId = newTagId
     }
     
-    func updateTimestamp() {
-        timestamp = Int64(Date().timeIntervalSince1970)
-    }
-
     func updateTimestamp(to newTimestamp: Int64) {
         timestamp = newTimestamp
     }
