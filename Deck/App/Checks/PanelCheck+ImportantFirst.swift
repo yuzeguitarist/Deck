@@ -302,7 +302,7 @@ extension PanelCheck {
             let isSliding = await MemOptBenchmark.wait(1) {
                 clip.map { views(of: HorizontalHistoryCardView.self, in: $0).filter { !$0.isHidden && HistoryEditAnimation.isTransitioning($0) }.count > 1 } == true
             }
-            expect(isSliding, "no cards slide after the tag \(tag)")
+            expect(isSliding != NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, "cards slide after the tag \(tag): \(isSliding), which Reduce Motion does not say")
             try await settle(600)
             let sight = inSight()
             expect(sight.count > 2 && store.items.compactMap(\.id).starts(with: sight), "after the tag \(tag) the cards are \(sight), in another order than the list")

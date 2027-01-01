@@ -240,18 +240,23 @@ extension PanelCheck {
 
     private static func checkDeletionConfirmation(_ manager: DeckSQLManager) async throws {
         func answer(_ choice: NSApplication.ModalResponse) async throws {
-            let reply = Timer(timeInterval: 0.1, repeats: true) { _ in
-                MainActor.assumeIsolated {
-                    if let alert = NSApp.modalWindow {
-                        alert.alphaValue = 0
-                        NSApp.stopModal(withCode: choice)
-                    }
+            let reply = Timer(timeInterval: 0.1, repeats: true) { timer in
+                let isAnswered = MainActor.assumeIsolated {
+                    guard let alert = NSApp.modalWindow else { return false }
+                    alert.alphaValue = 0
+                    NSApp.stopModal(withCode: choice)
+                    return true
                 }
+                if isAnswered { timer.invalidate() }
             }
             reply.fireDate = .distantPast
             RunLoop.main.add(reply, forMode: .modalPanel)
             defer { reply.invalidate() }
             try await press(KeyCode.delete, "\u{7F}")
+            // A slow Mac shows the question late.
+            guard await MemOptBenchmark.wait(10, { !reply.isValid && NSApp.modalWindow == nil }) else {
+                throw Failure(description: "the confirmation did not come or go")
+            }
             await store.panelEdits.tail?.value
             expect(panel.window?.isKeyWindow == false, "closing the confirmation gave the staged panel keyboard focus")
         }
