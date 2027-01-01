@@ -6,12 +6,16 @@
 #   scripts/release/package.sh                 every step
 #   scripts/release/package.sh build sign …    these steps, in this order
 #
-#   build      archives the universal Release app and adds deckclip, Orbit and the third-party notices
-#   sign       signs the app
-#   image      puts the app into a signed disk image
-#   notarize   has Apple notarize the image, and staples the ticket to it
-#   verify     checks the finished image the way a Mac that downloads it does
-#   smoke      launches the signed app from the image and tests basic runtime functions
+#   build           archives the universal Release app and adds deckclip, Orbit and the third-party notices
+#   sign            signs the app
+#   notarize-app    has Apple notarize the app, and staples the ticket to it
+#   image           puts the app into a signed disk image
+#   notarize-image  has Apple notarize the image, and staples the ticket to it
+#   verify          checks the finished image the way a Mac that downloads it does
+#   smoke           launches the signed app from the image and tests basic runtime functions
+#
+# The app leaves the image when it is installed, so each of them carries a ticket of its own. Without one, macOS has to
+# ask Apple when the app is first opened, and refuses the app if it cannot.
 #
 # Results, in build/release/ (ignored by Git): Deck.dmg and Deck.app.dSYM. The steps share a folder
 # outside the checkout: Release builds shorten every path inside it, and dsymutil would look for the
@@ -158,6 +162,7 @@ image() {
   codesign_code "$DMG"
 }
 
+# Has Apple notarize the file $1, and staples the ticket to $2.
 notarize() {
   if is_test; then
     echo "Signed ad hoc: not notarized"
@@ -167,16 +172,26 @@ notarize() {
   if [[ -n "${NOTARY_KEY_FILE:-}" ]]; then
     key=(--key "$NOTARY_KEY_FILE" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID")
   fi
-  echo "Waiting for Apple to notarize the image"
+  echo "Waiting for Apple to notarize $(basename "$2")"
   local result id status
-  result="$(xcrun notarytool submit "$DMG" --wait --timeout 2h --output-format json "${key[@]}")"
+  result="$(xcrun notarytool submit "$1" --wait --timeout 2h --output-format json "${key[@]}")"
   id="$(plutil -extract id raw - <<<"$result")"
   status="$(plutil -extract status raw - <<<"$result")"
   if [[ "$status" != Accepted ]]; then
     xcrun notarytool log "$id" "${key[@]}" >&2 || true
     fail "notarization $id: $status"
   fi
-  xcrun stapler staple "$DMG"
+  xcrun stapler staple "$2"
+}
+
+notarize_app() {
+  # Apple takes an app only inside an archive.
+  ditto -c -k --keepParent "$APP" "$WORK/Deck.zip"
+  notarize "$WORK/Deck.zip" "$APP"
+}
+
+notarize_image() {
+  notarize "$DMG" "$DMG"
 }
 
 verify() {
@@ -210,6 +225,7 @@ verify() {
     codesign --verify --test-requirement "$DEVELOPER_ID" "$app/Contents/Resources/deckclip"
     codesign --verify --test-requirement "$DEVELOPER_ID" "$DMG"
     xcrun stapler validate "$DMG"
+    xcrun stapler validate "$app"
     spctl --assess --type open --context context:primary-signature --verbose "$DMG"
     spctl --assess --type execute --verbose "$app"
     [[ -f "$app/Contents/embedded.provisionprofile" ]] || fail "the signed app has no embedded.provisionprofile"
@@ -453,11 +469,11 @@ PY
 }
 
 if [[ $# -eq 0 ]]; then
-  set -- build sign image notarize verify
+  set -- build sign notarize-app image notarize-image verify
 fi
 for step in "$@"; do
   case "$step" in
-    build | sign | image | notarize | verify | smoke) "$step" ;;
+    build | sign | notarize-app | image | notarize-image | verify | smoke) "${step/-/_}" ;;
     *) fail "unknown step: $step" ;;
   esac
 done

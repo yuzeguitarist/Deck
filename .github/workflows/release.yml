@@ -156,28 +156,22 @@ jobs:
           rm "$RUNNER_TEMP/certificate.p12"
           security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
           security list-keychains -d user -s "$keychain"
-      - name: Sign the app and build the disk image
+      - name: Sign and notarize the app and its disk image
         env:
           PROVISIONING_PROFILE_B64: ${{ secrets.DEVELOPER_ID_PROVISIONING_PROFILE }}
-        run: |
-          export PROVISIONING_PROFILE="$RUNNER_TEMP/Deck.provisionprofile"
-          base64 --decode <<<"$PROVISIONING_PROFILE_B64" > "$PROVISIONING_PROFILE"
-          scripts/release/package.sh sign image
-      - name: Delete the certificate
-        if: always()
-        run: |
-          rm -f "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/Deck.provisionprofile"
-          security delete-keychain "$RUNNER_TEMP/release.keychain-db" || true
-      - name: Notarize
-        env:
           NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
         run: |
-          export NOTARY_KEY_FILE="$RUNNER_TEMP/notary.p8"
-          trap 'rm -f "$NOTARY_KEY_FILE"' EXIT
+          export PROVISIONING_PROFILE="$RUNNER_TEMP/Deck.provisionprofile" NOTARY_KEY_FILE="$RUNNER_TEMP/notary.p8"
+          base64 --decode <<<"$PROVISIONING_PROFILE_B64" > "$PROVISIONING_PROFILE"
           printf '%s\n' "$NOTARY_KEY" > "$NOTARY_KEY_FILE"
-          scripts/release/package.sh notarize
+          scripts/release/package.sh sign notarize-app image notarize-image
+      - name: Delete the certificate and the keys
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/Deck.provisionprofile" "$RUNNER_TEMP/notary.p8"
+          security delete-keychain "$RUNNER_TEMP/release.keychain-db" || true
       - name: Check the finished image
         run: scripts/release/package.sh verify smoke
       - name: Encrypt the debug symbols, sign the image, and write the checksums
