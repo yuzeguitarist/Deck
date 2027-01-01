@@ -104,7 +104,7 @@ export async function summarize(reports, { byDay = false, bySystem = false, byAc
   const seen = new Map();
   const groups = new Map();
   for await (const report of reports) {
-    if (!validReport(report)) throw new Error("Invalid v2 report");
+    if (!validReport(report)) throw new Error("Invalid report");
     const installation = report.clientId.toLowerCase();
     if (selected && installation !== selected) continue;
     const id = report.reportId.toLowerCase();
@@ -142,12 +142,10 @@ export async function* remoteReports(token) {
     if (!response.ok) throw new Error("Reading diagnostics failed (HTTP " + response.status + ")");
     return response.json();
   }
-  const query = new URLSearchParams({ prefix: "v2/" });
+  const query = new URLSearchParams();
   while (true) {
-    const page = await get("/v1/list?" + query);
-    for (const { key } of page.objects) {
-      if (key.endsWith(".json")) yield await get("/v1/report/" + encodeURIComponent(key));
-    }
+    const page = await get("/list?" + query);
+    for (const { key } of page.objects) yield await get("/report/" + encodeURIComponent(key));
     if (!page.truncated) break;
     if (!page.cursor || query.get("cursor") === page.cursor) throw new Error("Missing next page");
     query.set("cursor", page.cursor);

@@ -29,7 +29,7 @@ nonisolated struct DiagnosticsArchive: Codable {
     }
 
     mutating func start(clientId: UUID, environment: DiagnosticsReport.Environment, at date: Date) {
-        guard current.report.clientId == clientId, current.report.schemaVersion == DiagnosticsReport.version else {
+        guard current.report.clientId == clientId else {
             self = DiagnosticsArchive(clientId: clientId, environment: environment, at: date)
             return
         }

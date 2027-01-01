@@ -57,7 +57,7 @@ struct DiagnosticsReportTests {
         #expect(rows.first { $0.outcome == .empty }?.bins == [0, 0, 0, 1])
         let data = try JSONEncoder().encode(report)
         let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        #expect(Set(json.keys) == ["schemaVersion", "clientId", "reportId", "day", "environment", "resources", "metrics", "issues"])
+        #expect(Set(json.keys) == ["clientId", "reportId", "day", "environment", "resources", "metrics", "issues"])
     }
 
     @Test("A retry after relaunch is the same sealed report. Acknowledging it leaves new samples alone")

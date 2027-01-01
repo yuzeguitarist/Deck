@@ -70,9 +70,9 @@ function validIssue(row: unknown): boolean {
 }
 
 export function validReport(value: unknown): value is { reportId: string; clientId: string; day: string } {
-  if (!fields(value, ["schemaVersion", "reportId", "clientId", "day", "environment", "metrics", "issues", "resources"])) return false;
-  const { schemaVersion, reportId, clientId, day, environment, metrics, issues, resources } = value;
-  return schemaVersion === 2 && validIdentifier(reportId) && validIdentifier(clientId) && validDay(day)
+  if (!fields(value, ["reportId", "clientId", "day", "environment", "metrics", "issues", "resources"])) return false;
+  const { reportId, clientId, day, environment, metrics, issues, resources } = value;
+  return validIdentifier(reportId) && validIdentifier(clientId) && validDay(day)
     && fields(environment, ["appVersion", "appBuild", "osVersion", "architecture", "access"])
     && fields(environment.access, ["accessibility", "inputMonitoring", "historyEncryption"])
     && (environment.access.accessibility === "missing" || environment.access.accessibility === "limited"
