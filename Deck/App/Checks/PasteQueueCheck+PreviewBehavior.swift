@@ -297,7 +297,8 @@ extension PasteQueueCheck {
         defer { ClipItemThumbnailDecodeGate.shared.reopenPanel() }
         try await stack([(makeImageItem(), false), (try largeImage(), true)], at: try middle())
         let pointer = Pointer(over: capsule)
-        for (index, isRight) in [{ (color: NSColor) in color.redComponent > color.blueComponent + 0.25 }, { $0.blueComponent > $0.redComponent + 0.5 }].enumerated() {
+        let looks: [(NSColor) -> Bool] = [{ $0.redComponent > $0.blueComponent + 0.25 }, { $0.blueComponent > $0.redComponent + 0.5 }]
+        for (index, isRight) in looks.enumerated() {
             let item = queue.entries[index].payload
             try await pointer.rest(on: row(index)) { hud.preview.item === item }
             func middle() -> NSColor? {
