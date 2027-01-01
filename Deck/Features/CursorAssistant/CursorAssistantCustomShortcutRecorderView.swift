@@ -90,46 +90,20 @@ struct CursorAssistantCustomShortcutRecorderView: View {
         }
         guard isRecording else { return event }
 
-        let keyCode = event.keyCode
-
-        if keyCode == KeyCode.escape {
+        let candidate: KeyboardShortcut
+        switch KeyboardShortcut.Recording(event) {
+        case .ignore:
+            return event
+        case .cancel:
             stopRecording()
             return nil
-        }
-
-        // Backspace deletes the shortcut, Return ends recording
-        let bareModifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        if bareModifiers.isEmpty, keyCode == KeyCode.delete || keyCode == KeyCode.forwardDelete {
+        case .clear:
             stopRecording()
             clearShortcut()
             return nil
+        case .shortcut(let recorded):
+            candidate = recorded
         }
-        if bareModifiers.isEmpty, keyCode == KeyCode.return || keyCode == KeyCode.keypadEnter {
-            stopRecording()
-            return nil
-        }
-
-        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
-
-        // Function keys can be used without modifiers
-        let isFunctionKey = (0x7A...0x7D).contains(keyCode) ||
-            [0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6D, 0x67, 0x6F].contains(keyCode)
-
-        // Require at least one modifier for non-function keys
-        if modifiers.isEmpty, !isFunctionKey {
-            return event
-        }
-
-        guard let chars = event.charactersIgnoringModifiers, !chars.isEmpty else {
-            return event
-        }
-
-        let displayKey = KeyCode.displayString(for: keyCode, characters: chars)
-        let candidate = KeyboardShortcut(
-            modifiersRawValue: modifiers.rawValue,
-            keyCode: keyCode,
-            displayKey: displayKey
-        )
 
         if let message = ShortcutConflictValidator.validate(candidate, for: target) {
             stopRecording()

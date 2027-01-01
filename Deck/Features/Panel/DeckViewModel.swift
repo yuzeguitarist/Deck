@@ -519,12 +519,27 @@ final class DeckViewModel {
         isTagReordering = false
     }
     
-    func addTag(name: String, color: Color) {
-        let maxUserId = DeckUserDefaults.userTags.map(\.id).max() ?? 4
-        let newId = maxUserId + 1
+    @discardableResult
+    func addTag(name: String, color: Color) -> DeckTag {
+        let newId = TagIdentities.nextLocal(after: tags.map(\.id).max())
         let tag = DeckTag(id: newId, name: name, color: color, isSystem: false)
         tags.append(tag)
         saveUserTags()
+        return tag
+    }
+
+    func tagForReceivedItem(_ received: LANSharedTag) -> DeckTag {
+        if received.role == .important { return .important }
+        let color = DeckTag.colorIndex(from: received.colorHex)
+        let personal = tags.filter { !$0.isSystem && $0.name == received.name }
+        if let existing = personal.first(where: { $0.colorIndex == color }) { return existing }
+        // Only a v3 tag without an explicit role needs to be identified by its display fields.
+        if received.role == nil, let system = tags.first(where: {
+            $0.isSystem && $0.isAssignable && $0.name == received.name && $0.colorIndex == color
+        }) {
+            return system
+        }
+        return personal.first ?? addTag(name: received.name, color: DeckTag.colorPalette[color])
     }
     
     func updateTag(_ tag: DeckTag, name: String? = nil, color: Color? = nil) {
@@ -626,13 +641,11 @@ final class DeckViewModel {
 
         guard DeckUserDefaults.pasteDirectly else {
             MainWindowController.shared.returnToPreviousApp()
-            consumeTemporaryItemIfNeeded(item)
             return
         }
         
         MainWindowController.shared.returnToPreviousApp {
             self.simulatePaste(for: item, expectedPasteboardChangeCount: expectedChangeCount)
-            self.consumeTemporaryItemIfNeeded(item)
         }
     }
 
@@ -744,10 +757,7 @@ final class DeckViewModel {
         guard ClipboardService.shared.paste(item, asPlainText: asPlainText) else { return }
         let expectedChangeCount = ClipboardService.shared.pasteboard.changeCount
 
-        if pasteboardOnly {
-            consumeTemporaryItemIfNeeded(item)
-            return
-        }
+        if pasteboardOnly { return }
 
         simulatePaste(
             for: item,
@@ -755,7 +765,6 @@ final class DeckViewModel {
             fallbackToPreviousApplication: fallbackToPreviousApplication,
             expectedPasteboardChangeCount: expectedChangeCount
         )
-        consumeTemporaryItemIfNeeded(item)
     }
     
     func copyItem(_ item: ClipboardItem, asPlainText: Bool = false) {
@@ -764,19 +773,6 @@ final class DeckViewModel {
         }
     }
     
-    func deleteItem(_ item: ClipboardItem) {
-        DeckDataStore.shared.deleteItem(item)
-    }
-
-    func consumeTemporaryItemIfNeeded(_ item: ClipboardItem) {
-        guard item.isTemporary else { return }
-        let uniqueId = item.uniqueId
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 100_000_000)
-            _ = await DeckDataStore.shared.deleteItemByUniqueId(uniqueId)
-        }
-    }
-
     func storeAndCopy(_ item: ClipboardItem) {
         DeckDataStore.shared.insertItem(item) { savedItem in
             ClipboardService.shared.paste(savedItem)

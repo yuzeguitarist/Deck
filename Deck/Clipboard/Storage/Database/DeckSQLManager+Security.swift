@@ -9,7 +9,7 @@ import CryptoKit
 
 extension DeckSQLManager {
     /// What the columns of an item hold that security mode encrypts.
-    struct SealedColumns {
+    nonisolated struct SealedColumns {
         let data: Data
         let previewData: Data?
         let representationData: Data?
@@ -23,9 +23,20 @@ extension DeckSQLManager {
     func sealedColumns(
         of item: ClipboardItem, data: Data, previewData: Data?, representationData: Data?, cipher: HistoryCipher
     ) -> SealedColumns? {
-        let customTitle = ClipboardItem.normalizedCustomTitle(item.customTitle)
-        let sourceAnchor = item.sourceAnchor?.toJSON()
-        guard let sealedData = cipher.seal(data), let searchText = cipher.seal(item.searchText), let appName = cipher.seal(item.appName) else {
+        sealedColumns(
+            data: data, previewData: previewData, representationData: representationData,
+            searchText: item.searchText, appName: item.appName, customTitle: item.customTitle,
+            sourceAnchor: item.sourceAnchor, cipher: cipher
+        )
+    }
+
+    nonisolated func sealedColumns(
+        data: Data, previewData: Data?, representationData: Data?, searchText: String, appName: String,
+        customTitle: String?, sourceAnchor: SourceAnchor?, cipher: HistoryCipher
+    ) -> SealedColumns? {
+        let customTitle = ClipboardItem.normalizedCustomTitle(customTitle)
+        let sourceAnchor = sourceAnchor?.toJSON()
+        guard let sealedData = cipher.seal(data), let searchText = cipher.seal(searchText), let appName = cipher.seal(appName) else {
             log.error("Security mode enabled but encryption failed; rejecting plaintext write")
             return nil
         }

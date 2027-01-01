@@ -37,22 +37,30 @@ extension Notification.Name {
     static let aiConversationChanged = Notification.Name("aiConversationChanged")
 }
 
-@MainActor
-final class AIConversationStore {
+/// A chat file and its in-memory summary change in one actor turn, before notifying readers.
+actor AIConversationStore {
     static let shared = AIConversationStore()
-    private nonisolated static let conversationFileMutationLock = NSLock()
 
-    private let conversationsDirectory: URL
+    private nonisolated let conversationsDirectory: URL
     private let indexFileName = "_index.json"
-    private let indexPersistDelayNanoseconds: UInt64 = 1_200_000_000
-    private let indexWriter = IndexWriter()
-
-    private var summariesByID: [UUID: AIConversationSummary] = [:]
-    private var indexLoaded = false
-    private var indexLoadTask: Task<Void, Error>?
+    private static let indexPersistDelay: Duration = .milliseconds(1_200)
     private var directoryPrepared = false
+
+    private nonisolated struct IndexedSummary: Codable, Equatable, Sendable {
+        let summary: AIConversationSummary
+        let generation: Data?
+        let hasTitle: Bool
+
+        init(_ conversation: AIConversation, generation: Data?) {
+            summary = conversation.summary()
+            self.generation = generation
+            hasTitle = conversation.resolvedTitle != nil
+        }
+    }
+
+    private var summariesByID: [UUID: IndexedSummary] = [:]
+    private var indexLoaded = false
     private var indexPersistTask: Task<Void, Never>?
-    private var indexPersistSequence: UInt64 = 0
 
     init(baseDirectory: URL? = nil) {
         let fileManager = FileManager.default
@@ -68,45 +76,71 @@ final class AIConversationStore {
     }
 
     func createConversation(provider: AIProviderType, model: String) async throws -> AIConversation {
-        var conversation = AIConversation(provider: provider, model: model, messages: [])
-        conversation.title = NSLocalizedString("新对话", comment: "Default AI conversation title")
-        try await saveConversation(conversation)
-        return conversation
+        try await saveConversation(AIConversation(provider: provider, model: model))
     }
 
-    func saveConversation(_ conversation: AIConversation, replacing revision: SHA256.Digest? = nil) async throws {
+    /// The author of a turn owns its messages, while the title of an existing chat belongs to rename.
+    @discardableResult
+    func saveConversation(_ draft: AIConversation, replacing revision: SHA256.Digest? = nil) async throws -> AIConversation {
         let started = CFAbsoluteTimeGetCurrent()
-        try await ensureDirectoryIfNeeded()
-
-        try await Self.writePictures(of: conversation, to: picturesURL(of: conversation.id))
-        let summary = try await Self.writeConversation(conversation, to: fileURL(for: conversation.id), replacing: revision)
-        await Self.removePictures(notIn: conversation, from: picturesURL(of: conversation.id))
-
-        try await ensureIndexLoaded()
-        summariesByID[conversation.id] = summary
-        scheduleIndexPersist()
-        NotificationCenter.default.post(name: .aiConversationChanged, object: conversation.id)
+        try ensureIndexLoaded()
+        var conversation = draft
+        if let current = summariesByID[conversation.id], current.hasTitle {
+            conversation.title = current.summary.title
+        }
+        let folder = picturesURL(of: conversation.id)
+        try Self.writePictures(of: conversation, to: folder)
+        try commit(conversation, replacing: revision)
+        Self.removePictures(notIn: conversation, from: folder)
+        await Self.notifyChange(conversation.id)
 
         let elapsedMs = Int((CFAbsoluteTimeGetCurrent() - started) * 1000)
         await log.debug("AIConversationStore: saved \(conversation.id.uuidString) in \(elapsedMs)ms")
+        return conversation
     }
 
-    func loadConversation(id: UUID) async throws -> AIConversation {
-        try await ensureDirectoryIfNeeded()
-        return try await Self.readConversation(at: fileURL(for: id))
+    func loadConversation(id: UUID) throws -> AIConversation {
+        try Task.checkCancellation()
+        let data = try Data(contentsOf: fileURL(for: id))
+        try Task.checkCancellation()
+        return try Self.makeDecoder().decode(AIConversation.self, from: data)
     }
 
-    func loadConversationForCompaction(id: UUID) async throws -> (AIConversation, SHA256.Digest) {
-        try await ensureDirectoryIfNeeded()
-        let url = fileURL(for: id)
-        return try await Self.runIO(priority: .userInitiated) {
-            try autoreleasepool {
-                let data = try Data(contentsOf: url)
-                try Task.checkCancellation()
-                let conversation = try Self.makeDecoder().decode(AIConversation.self, from: data)
-                return (conversation, SHA256.hash(data: data))
-            }
+    func uniqueID(withPrefix prefix: String) throws -> UUID? {
+        try ensureIndexLoaded()
+        let prefix = prefix.uppercased()
+        var match: UUID?
+        for id in summariesByID.keys where id.uuidString.hasPrefix(prefix) {
+            guard match == nil else { return nil }
+            match = id
         }
+        return match
+    }
+
+    func loadConversationForCompaction(id: UUID) throws -> (AIConversation, SHA256.Digest) {
+        let data = try Data(contentsOf: fileURL(for: id))
+        try Task.checkCancellation()
+        return (try Self.makeDecoder().decode(AIConversation.self, from: data), SHA256.hash(data: data))
+    }
+
+    private func commit(_ conversation: AIConversation, replacing revision: SHA256.Digest? = nil) throws {
+        let url = fileURL(for: conversation.id)
+        let data = try Self.makeEncoder().encode(conversation)
+        if let revision {
+            try Task.checkCancellation()
+            guard let current = try? Data(contentsOf: url), SHA256.hash(data: current) == revision else {
+                throw AIConversationStoreError.conversationChangedDuringCompaction
+            }
+            try Task.checkCancellation()
+        }
+        try data.write(to: url, options: .atomic)
+        summariesByID[conversation.id] = IndexedSummary(conversation, generation: Self.generation(of: url))
+        scheduleIndexPersist()
+    }
+
+    @MainActor
+    private static func notifyChange(_ id: UUID?) {
+        NotificationCenter.default.post(name: .aiConversationChanged, object: id)
     }
 
     func listSummaries(
@@ -117,19 +151,19 @@ final class AIConversationStore {
         let started = CFAbsoluteTimeGetCurrent()
         do {
             try Task.checkCancellation()
-            try await ensureIndexLoaded()
-            try Task.checkCancellation()
             let pageSize = max(1, min(limit, 100))
             let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
             let page: AIConversationPage
             if normalized.isEmpty {
+                try ensureIndexLoaded()
                 // The snapshot shares dictionary storage until the next mutation.
                 let summaries = summariesByID
                 page = try await Self.runIO(priority: .userInitiated) {
                     try Self.makeUnfilteredPage(from: summaries.values, cursor: cursor, pageSize: pageSize)
                 }
             } else {
+                try ensureDirectoryIfNeeded()
                 page = try await Self.matchedPage(
                     in: conversationsDirectory,
                     excludingFileNamed: indexFileName,
@@ -153,46 +187,46 @@ final class AIConversationStore {
     }
 
     func rename(id: UUID, newTitle: String) async throws {
-        var conversation = try await loadConversation(id: id)
+        try ensureIndexLoaded()
+        var conversation = try loadConversation(id: id)
         conversation.title = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         conversation.updatedAt = Date()
-        try await saveConversation(conversation)
+        try commit(conversation)
+        await Self.notifyChange(id)
     }
 
     func delete(id: UUID) async throws {
-        try await ensureDirectoryIfNeeded()
+        try ensureIndexLoaded()
         let url = fileURL(for: id)
-        try await Self.removeItemIfExists(at: url)
-        try? await Self.removeItemIfExists(at: picturesURL(of: id))
-        try await ensureIndexLoaded()
+        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+        try? FileManager.default.removeItem(at: picturesURL(of: id))
         summariesByID.removeValue(forKey: id)
         scheduleIndexPersist()
-        NotificationCenter.default.post(name: .aiConversationChanged, object: id)
+        await Self.notifyChange(id)
     }
 
     func deleteAll() async throws {
-        _ = try? await indexLoadTask?.value
-        cancelScheduledIndexPersist()
-        try await ensureDirectoryIfNeeded()
-        let files = try await conversationFiles()
-        for file in files {
-            try? await Self.removeItemIfExists(at: file)
+        try ensureDirectoryIfNeeded()
+        indexPersistTask?.cancel()
+        indexPersistTask = nil
+        for file in try Self.listFiles(in: conversationsDirectory, excludingFileNamed: indexFileName) {
+            try? FileManager.default.removeItem(at: file)
         }
-        try? await Self.removeItemIfExists(at: picturesURL)
-        try? await indexWriter.remove(at: indexFileURL())
+        try? FileManager.default.removeItem(at: picturesURL)
+        try? FileManager.default.removeItem(at: indexFileURL())
         summariesByID.removeAll(keepingCapacity: false)
         indexLoaded = true
-        NotificationCenter.default.post(name: .aiConversationChanged, object: nil)
+        await Self.notifyChange(nil)
     }
 
     // MARK: - Pictures
 
-    private var picturesURL: URL { conversationsDirectory.appendingPathComponent("Pictures", isDirectory: true) }
+    private nonisolated var picturesURL: URL { conversationsDirectory.appendingPathComponent("Pictures", isDirectory: true) }
 
     /// The pictures of a chat lie together and go with it.
-    private func picturesURL(of chat: UUID) -> URL { picturesURL.appendingPathComponent(chat.uuidString, isDirectory: true) }
+    private nonisolated func picturesURL(of chat: UUID) -> URL { picturesURL.appendingPathComponent(chat.uuidString, isDirectory: true) }
 
-    func url(of picture: AIPicture, in chat: UUID) -> URL {
+    nonisolated func url(of picture: AIPicture, in chat: UUID) -> URL {
         picturesURL(of: chat).appendingPathComponent(picture.fileName)
     }
 
@@ -202,8 +236,7 @@ final class AIConversationStore {
         return await Task.detached(priority: .userInitiated) { try? Data(contentsOf: url) }.value
     }
 
-    @concurrent
-    private nonisolated static func writePictures(of conversation: AIConversation, to folder: URL) async throws {
+    private nonisolated static func writePictures(of conversation: AIConversation, to folder: URL) throws {
         for picture in conversation.messages.flatMap(\.content.attachments).compactMap(\.picture) {
             let url = folder.appendingPathComponent(picture.fileName)
             guard let data = picture.data, !FileManager.default.fileExists(atPath: url.path) else { continue }
@@ -213,8 +246,7 @@ final class AIConversationStore {
     }
 
     /// Pictures of messages that were edited or written again.
-    @concurrent
-    private nonisolated static func removePictures(notIn conversation: AIConversation, from folder: URL) async {
+    private nonisolated static func removePictures(notIn conversation: AIConversation, from folder: URL) {
         guard let files = try? FileManager.default.contentsOfDirectory(atPath: folder.path), !files.isEmpty else { return }
         let used = Set(conversation.messages.flatMap(\.content.attachments).compactMap { $0.picture?.fileName })
         for file in files where !used.contains(file) { try? FileManager.default.removeItem(at: folder.appendingPathComponent(file)) }
@@ -222,94 +254,56 @@ final class AIConversationStore {
 
     // MARK: - Index
 
-    private func ensureIndexLoaded() async throws {
+    /// The directory determines membership. A cached summary describes only the particular
+    /// generation of its file, so an interrupted cache write cannot lose or revive a chat.
+    private func ensureIndexLoaded() throws {
         guard !indexLoaded else { return }
-        if let indexLoadTask {
-            return try await indexLoadTask.value
+        try ensureDirectoryIfNeeded()
+        let decoder = Self.makeDecoder()
+        let cached = (try? decoder.decode([UUID: IndexedSummary].self, from: Data(contentsOf: indexFileURL()))) ?? [:]
+        let files = try Self.listFiles(in: conversationsDirectory, excludingFileNamed: indexFileName)
+        for file in files {
+            guard let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent) else { continue }
+            let generation = Self.generation(of: file)
+            if let generation, let entry = cached[id], entry.generation == generation {
+                summariesByID[id] = entry
+                continue
+            }
+            do {
+                summariesByID[id] = try autoreleasepool {
+                    let conversation = try decoder.decode(AIConversation.self, from: Data(contentsOf: file))
+                    return IndexedSummary(conversation, generation: generation)
+                }
+            } catch {
+                Task { await log.warn("AIConversationStore: skipped the damaged file \(file.lastPathComponent): \(error.localizedDescription)") }
+            }
         }
-
-        // Keep cold index preparation shared across readers and committed writes.
-        let task = Task {
-            defer { indexLoadTask = nil }
-            try await loadIndex()
-        }
-        indexLoadTask = task
-        try await task.value
-    }
-
-    private func loadIndex() async throws {
-        try await ensureDirectoryIfNeeded()
-        let indexURL = indexFileURL()
-
-        if let summaries = try? await Self.readIndex(at: indexURL) {
-            applySummaries(summaries)
-            indexLoaded = true
-            return
-        }
-
-        let rebuilt = try await Task.detached(priority: .utility) { [conversationsDirectory, indexFileName] in
-            try await Self.scanConversationFiles(in: conversationsDirectory, excludingFileNamed: indexFileName, query: nil)
-        }.value
-        applySummaries(rebuilt)
-        try await persistIndexNow()
         indexLoaded = true
+        if cached != summariesByID { scheduleIndexPersist() }
     }
 
-    private func persistIndexNow() async throws {
-        try await indexWriter.write(summariesByID, to: indexFileURL())
-    }
-
-    /// Serializes atomic replacements so an in-flight index cannot overwrite a newer snapshot.
-    private actor IndexWriter {
-        func write(_ summaries: [UUID: AIConversationSummary], to url: URL) throws {
-            try Task.checkCancellation()
-            let data = try makeEncoder().encode(sortSummaries(Array(summaries.values)))
-            try Task.checkCancellation()
-            try data.write(to: url, options: .atomic)
-        }
-
-        func remove(at url: URL) throws {
-            try FileManager.default.removeItem(at: url)
-        }
+    private nonisolated static func generation(of file: URL) -> Data? {
+        (try? file.resourceValues(forKeys: [.generationIdentifierKey]).generationIdentifier) as? Data
     }
 
     private func scheduleIndexPersist() {
         indexPersistTask?.cancel()
-        indexPersistSequence &+= 1
-
-        let sequence = indexPersistSequence
-        let delay = indexPersistDelayNanoseconds
-
         indexPersistTask = Task(priority: .utility) { [weak self] in
             do {
-                try await Task.sleep(nanoseconds: delay)
-                try await self?.persistIndexNow()
+                try await Task.sleep(for: Self.indexPersistDelay)
+                try await self?.persistIndex()
             } catch is CancellationError {
                 return
             } catch {
                 await log.error("AIConversationStore: writing the index failed: \(error.localizedDescription)")
             }
-
-            if self?.indexPersistSequence == sequence {
-                self?.indexPersistTask = nil
-            }
         }
     }
 
-    private func cancelScheduledIndexPersist() {
-        indexPersistTask?.cancel()
-        indexPersistTask = nil
-    }
-
-    private func applySummaries(_ summaries: [AIConversationSummary]) {
-        var index = [UUID: AIConversationSummary](minimumCapacity: summaries.count)
-        for summary in summaries {
-            if let existing = index[summary.id], existing.updatedAt >= summary.updatedAt {
-                continue
-            }
-            index[summary.id] = Self.compactSummary(summary)
-        }
-        summariesByID = index
+    private func persistIndex() throws {
+        try Task.checkCancellation()
+        defer { indexPersistTask = nil }
+        try Self.makeEncoder().encode(summariesByID).write(to: indexFileURL(), options: .atomic)
     }
 
     private nonisolated static func isAfter(updatedAt: Date, id: UUID, cursor: AIConversationCursor) -> Bool {
@@ -324,10 +318,6 @@ final class AIConversationStore {
 
     // MARK: - File helpers
 
-    private func conversationFiles() async throws -> [URL] {
-        try await Self.contentsOfDirectory(at: conversationsDirectory, excludingFileNamed: indexFileName)
-    }
-
     private func fileURL(for id: UUID) -> URL {
         conversationsDirectory.appendingPathComponent("\(id.uuidString).json")
     }
@@ -336,9 +326,9 @@ final class AIConversationStore {
         conversationsDirectory.appendingPathComponent(indexFileName)
     }
 
-    private func ensureDirectoryIfNeeded() async throws {
+    private func ensureDirectoryIfNeeded() throws {
         guard !directoryPrepared else { return }
-        try await Self.createDirectoryIfNeeded(at: conversationsDirectory)
+        try FileManager.default.createDirectory(at: conversationsDirectory, withIntermediateDirectories: true)
         directoryPrepared = true
     }
 
@@ -357,18 +347,19 @@ final class AIConversationStore {
     }
 
     private nonisolated static func makeUnfilteredPage(
-        from summaries: [UUID: AIConversationSummary].Values,
+        from summaries: [UUID: IndexedSummary].Values,
         cursor: AIConversationCursor?,
         pageSize: Int
     ) throws -> AIConversationPage {
         let capacity = pageSize + 1
         if summaries.count <= capacity {
-            return makePage(from: sortSummaries(Array(summaries)), cursor: cursor, pageSize: pageSize)
+            return makePage(from: sortSummaries(summaries.map(\.summary)), cursor: cursor, pageSize: pageSize)
         }
 
         var selected: [AIConversationSummary] = []
         selected.reserveCapacity(capacity)
-        for (offset, summary) in summaries.enumerated() {
+        for (offset, entry) in summaries.enumerated() {
+            let summary = entry.summary
             if offset.isMultiple(of: 256) { try Task.checkCancellation() }
             if let cursor, !isAfter(updatedAt: summary.updatedAt, id: summary.id, cursor: cursor) {
                 continue
@@ -405,70 +396,35 @@ final class AIConversationStore {
         pageSize: Int
     ) async throws -> AIConversationPage {
         try await runIO(priority: .userInitiated) {
-            let summaries = try await scanConversationFiles(
-                in: directory, excludingFileNamed: excludedName, query: query, cursor: cursor, capacity: pageSize + 1
-            )
-            return makePage(from: summaries, cursor: nil, pageSize: pageSize)
-        }
-    }
-
-    private nonisolated static func scanConversationFiles(
-        in directory: URL, excludingFileNamed excludedName: String, query: String?,
-        cursor: AIConversationCursor? = nil, capacity: Int? = nil
-    ) async throws -> [AIConversationSummary] {
-        let files = try listFiles(in: directory, excludingFileNamed: excludedName)
-        let decoder = makeDecoder()
-        var summaries: [AIConversationSummary] = []
-
-        for file in files where file.pathExtension.lowercased() == "json" {
-            try Task.checkCancellation()
-            do {
+            let files = try listFiles(in: directory, excludingFileNamed: excludedName)
+            let decoder = makeDecoder()
+            var summaries: [AIConversationSummary] = []
+            let capacity = pageSize + 1
+            for file in files {
+                try Task.checkCancellation()
                 let summary = try autoreleasepool { () -> AIConversationSummary? in
-                    let data = try Data(contentsOf: file)
+                    guard let data = try? Data(contentsOf: file) else { return nil }
                     try Task.checkCancellation()
-                    let conversation = try decoder.decode(AIConversation.self, from: data)
+                    guard let conversation = try? decoder.decode(AIConversation.self, from: data) else { return nil }
                     try Task.checkCancellation()
                     if let cursor, !isAfter(updatedAt: conversation.updatedAt, id: conversation.id, cursor: cursor) {
                         return nil
                     }
-                    if let capacity, summaries.count == capacity, let last = summaries.last,
+                    if summaries.count == capacity, let last = summaries.last,
                        !isNewer(conversation.updatedAt, conversation.id, than: last.updatedAt, last.id) {
                         return nil
                     }
-                    if let query, !conversation.matchesSearchQuery(query) { return nil }
-                    return conversation.summary()
+                    return conversation.matchesSearchQuery(query) ? conversation.summary() : nil
                 }
-                if let summary {
-                    if let capacity {
-                        // Strict comparison retains directory order within an equal date/ID tie.
-                        let index = summaries.firstIndex {
-                            isNewer(summary.updatedAt, summary.id, than: $0.updatedAt, $0.id)
-                        } ?? summaries.endIndex
-                        if summaries.count == capacity { summaries.removeLast() }
-                        summaries.insert(compactSummary(summary), at: index)
-                    } else {
-                        summaries.append(summary)
-                    }
-                }
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                if query == nil {
-                    await log.warn("AIConversationStore: skipped the damaged file \(file.lastPathComponent): \(error.localizedDescription)")
-                }
+                guard let summary else { continue }
+                let index = summaries.firstIndex {
+                    isNewer(summary.updatedAt, summary.id, than: $0.updatedAt, $0.id)
+                } ?? summaries.endIndex
+                if summaries.count == capacity { summaries.removeLast() }
+                summaries.insert(summary, at: index)
             }
+            return makePage(from: summaries, cursor: nil, pageSize: pageSize)
         }
-
-        return summaries
-    }
-
-    private nonisolated static func compactSummary(_ summary: AIConversationSummary) -> AIConversationSummary {
-        let trimmed = summary.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count > 1600 else { return summary }
-
-        var compacted = summary
-        compacted.searchText = String(trimmed.prefix(1600))
-        return compacted
     }
 
     private nonisolated static func sortSummaries(_ summaries: [AIConversationSummary]) -> [AIConversationSummary] {
@@ -507,69 +463,14 @@ final class AIConversationStore {
     // MARK: - Background IO
 
     @concurrent
-    private nonisolated static func writeConversation(
-        _ conversation: AIConversation,
-        to url: URL,
-        replacing revision: SHA256.Digest?
-    ) async throws -> AIConversationSummary {
-        if let revision {
-            // Keep the caller's cancellation state until the conditional write commits.
-            try Task.checkCancellation()
-            return try writeConversationFile(conversation, to: url, replacing: revision)
-        }
-        return try await Task.detached(priority: .utility) {
-            try writeConversationFile(conversation, to: url, replacing: nil)
-        }.value
-    }
-
-    private nonisolated static func writeConversationFile(
-        _ conversation: AIConversation,
-        to url: URL,
-        replacing revision: SHA256.Digest?
-    ) throws -> AIConversationSummary {
-        try autoreleasepool {
-            let data = try makeEncoder().encode(conversation)
-            let summary = conversation.summary()
-            try conversationFileMutationLock.withLock {
-                if let revision {
-                    try Task.checkCancellation()
-                    guard let currentData = try? Data(contentsOf: url),
-                          SHA256.hash(data: currentData) == revision else {
-                        throw AIConversationStoreError.conversationChangedDuringCompaction
-                    }
-                    try Task.checkCancellation()
-                }
-                try data.write(to: url, options: .atomic)
-            }
-            return summary
-        }
-    }
-
-    private nonisolated static func readConversation(at url: URL) async throws -> AIConversation {
-        try await runIO(priority: .userInitiated) {
-            try autoreleasepool {
-                let data = try Data(contentsOf: url)
-                try Task.checkCancellation()
-                return try makeDecoder().decode(AIConversation.self, from: data)
-            }
-        }
-    }
-
-    private nonisolated static func readIndex(at url: URL) async throws -> [AIConversationSummary]? {
-        try await Task.detached(priority: .utility) {
-            guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-            return try makeDecoder().decode([AIConversationSummary].self, from: Data(contentsOf: url))
-        }.value
-    }
-
     private nonisolated static func runIO<T: Sendable>(
         priority: TaskPriority,
-        operation: @escaping @Sendable () async throws -> T
+        operation: @escaping @Sendable () throws -> T
     ) async throws -> T {
         try Task.checkCancellation()
         let task = Task.detached(priority: priority) {
             try Task.checkCancellation()
-            return try await operation()
+            return try operation()
         }
         let result = try await withTaskCancellationHandler {
             try await task.value
@@ -580,36 +481,12 @@ final class AIConversationStore {
         return result
     }
 
-    private nonisolated static func removeItemIfExists(at url: URL) async throws {
-        try await Task.detached(priority: .utility) {
-            try conversationFileMutationLock.withLock {
-                let fileManager = FileManager.default
-                guard fileManager.fileExists(atPath: url.path) else { return }
-                try fileManager.removeItem(at: url)
-            }
-        }.value
-    }
-
-    private nonisolated static func createDirectoryIfNeeded(at url: URL) async throws {
-        try await Task.detached(priority: .utility) {
-            let fileManager = FileManager.default
-            if fileManager.fileExists(atPath: url.path) { return }
-            try fileManager.createDirectory(at: url, withIntermediateDirectories: true, attributes: nil)
-        }.value
-    }
-
-    private nonisolated static func contentsOfDirectory(at url: URL, excludingFileNamed excludedName: String) async throws -> [URL] {
-        try await Task.detached(priority: .utility) {
-            try listFiles(in: url, excludingFileNamed: excludedName)
-        }.value
-    }
-
     private nonisolated static func listFiles(in directory: URL, excludingFileNamed excludedName: String) throws -> [URL] {
         try FileManager.default.contentsOfDirectory(
             at: directory,
-            includingPropertiesForKeys: [.isRegularFileKey],
+            includingPropertiesForKeys: [.generationIdentifierKey],
             options: [.skipsHiddenFiles]
         )
-        .filter { $0.lastPathComponent != excludedName }
+        .filter { $0.lastPathComponent != excludedName && $0.pathExtension.lowercased() == "json" }
     }
 }

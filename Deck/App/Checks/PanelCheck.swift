@@ -43,11 +43,27 @@ enum PanelCheck {
         // Without direct pasting the panel writes to the clipboard and leaves the keys of other apps alone.
         DeckUserDefaults.pasteDirectly = false
         DeckUserDefaults.contextAwareEnabled = false
-        if environment["DECK_MEMOPT_RUN"] == "shortcuts" {
+        let run = environment["DECK_MEMOPT_RUN"]
+        if run == "history-edits" || run == "shortcuts" || run == "undo" || run == "history-motion" {
             MainWindowController.isStaged = true
+            guard let window = panel.window, !window.canBecomeKey, !window.canBecomeMain else {
+                throw Failure(description: "a staged history panel could take keyboard focus")
+            }
+            if run == "history-edits" {
+                try await historyEdits(manager)
+                return try finish()
+            }
             panel.viewController.reduceMotionOverride = false
-            try await rapidToggles()
-            try await reopening()
+            if run == "shortcuts" {
+                try await rapidToggles()
+                try await reopening()
+            }
+            _ = try await fill(manager)
+            if run == "history-motion" {
+                try await filmHistoryEdits(output)
+                return try finish()
+            }
+            try await undoDeletion(manager)
             return try finish()
         }
         let folder = output.isEmpty ? nil : URL(fileURLWithPath: output, isDirectory: true)
@@ -259,16 +275,20 @@ enum PanelCheck {
     }
 
     static func press(_ code: UInt16, _ characters: String, _ modifiers: NSEvent.ModifierFlags = []) async throws {
+        try postKey(code, characters, modifiers)
+        try await settle()
+    }
+
+    static func postKey(_ code: UInt16, _ characters: String, _ modifiers: NSEvent.ModifierFlags = []) throws {
         guard let window = panel.window, let event = NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters,
             isARepeat: false, keyCode: code
         ) else { throw Failure(description: "the panel takes no keys") }
         NSApp.postEvent(event, atStart: false)
-        try await settle()
     }
 
-    private static func textView(in view: NSView?) -> NSTextView? {
+    static func textView(in view: NSView?) -> NSTextView? {
         (view as? NSTextView) ?? view?.subviews.lazy.compactMap { textView(in: $0) }.first
     }
 
@@ -337,7 +357,7 @@ enum PanelCheck {
         row.configure(item: clip, isCompact: false, isSelected: true, quickPasteNumber: nil,
                       selectionNumber: 1, queuePosition: nil, allowAsyncLoad: false)
         card.configure(item: clip, cardSize: frame.width, trailingSpacing: 0, isSelected: true, quickPasteNumber: nil,
-                       queuePosition: nil, selectionNumber: 1, isBlurred: false, isFading: false, isWidthCollapsing: false,
+                       queuePosition: nil, selectionNumber: 1,
                        isPreviewActive: false, dwellGeneration: 0, backingScale: 2, onTap: tap, onTogglePreview: { _ in }, onDelete: { _ in })
         let views: [NSView] = [row, card]
         for view in views {
@@ -601,7 +621,7 @@ enum PanelCheck {
         guard let id = old.id else { return }
         await manager.updateItemTag(id: id, tagId: 7)
         old.updateTag(7)
-        expect(await store.replaceText(of: old, with: "Item 5: changed"), "the edit is not saved")
+        expect(await store.replaceText(of: old, with: "Item 5: changed") != nil, "the edit is not saved")
         try await settle(1_000)
         try await open(.horizontal)
         let new = try item(5)

@@ -364,17 +364,23 @@ final class TextTransformer {
 
     private func timestampToDate(_ text: String) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let timestamp = Double(trimmed) else { return nil }
-        
-        // Detect milliseconds vs seconds
-        let date: Date
-        if timestamp > 1_000_000_000_000 {
-            date = Date(timeIntervalSince1970: timestamp / 1000)
-        } else {
-            date = Date(timeIntervalSince1970: timestamp)
-        }
+        let units: [UnitDuration] = [.seconds, .milliseconds]
+        // Match the longer symbol first because "ms" also ends in "s".
+        let suffix = units.last { trimmed.hasSuffix($0.symbol) }
+        let number = trimmed.dropLast(suffix?.symbol.count ?? 0).trimmingCharacters(in: .whitespaces)
+        guard let amount = Double(number), amount.isFinite else { return nil }
 
-        return Self.threadLocalTimestampFormatter.string(from: date)
+        // Without a unit, prefer seconds whenever the local date fits yyyy.
+        let formatter = Self.threadLocalTimestampFormatter
+        for unit in suffix.map({ [$0] }) ?? units {
+            let seconds = Measurement(value: amount, unit: unit).converted(to: .seconds).value
+            let date = Date(timeIntervalSince1970: seconds)
+            let fields = formatter.calendar.dateComponents([.era, .year], from: date)
+            if fields.era == 1, let year = fields.year, (1...9999).contains(year) {
+                return formatter.string(from: date)
+            }
+        }
+        return nil
     }
 
     // MARK: - Cached formatters (thread-local)

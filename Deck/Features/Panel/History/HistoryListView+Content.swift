@@ -10,10 +10,15 @@ extension HistoryListView {
             initialLoadingView
         } else if SecurityService.shared.needsAccess {
             keyAccessView
-        } else if dataStore.items.isEmpty {
-            emptyStateView
         } else {
-            scrollContent
+            ZStack {
+                if dataStore.items.isEmpty {
+                    emptyStateView
+                } else {
+                    scrollContent
+                }
+            }
+            .animation(activeHistoryEdit?.animated == true ? .easeInOut(duration: Const.hideDuration) : nil, value: activeHistoryEdit?.id)
         }
     }
 
@@ -46,9 +51,22 @@ extension HistoryListView {
                 .font(.headline)
                 .foregroundStyle(.secondary)
 
-            Text(LocalizedStringKey(subtitleKey))
-                .font(.subheadline)
-                .foregroundStyle(.tertiary)
+            if dataStore.canUndoPanelDeletion {
+                Button {
+                    vm.focusArea = .history
+                    _ = undoDeletion()
+                } label: {
+                    HStack(spacing: Const.space8) {
+                        Text("撤销删除")
+                        Text(verbatim: "⌘Z").foregroundStyle(.secondary)
+                    }
+                }
+                .controlSize(.small)
+            } else {
+                Text(LocalizedStringKey(subtitleKey))
+                    .font(.subheadline)
+                    .foregroundStyle(.tertiary)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

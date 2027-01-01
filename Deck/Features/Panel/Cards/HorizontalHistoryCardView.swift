@@ -85,9 +85,6 @@ final class HorizontalHistoryCardView: NSView, NSTextFieldDelegate, DeferredText
     var selectionNumber: Int?
     var badge: ItemBadge? { ItemBadge(selectionNumber: selectionNumber, quickPasteNumber: quickPasteNumber) }
     var queuePosition: Int?
-    var isBlurred: Bool = false
-    var isFading: Bool = false
-    var isWidthCollapsing: Bool = false
     var isPreviewActive: Bool = false
     var dwellGeneration: UInt64 = 0
     var backingScale: CGFloat = 2.0
@@ -268,9 +265,6 @@ final class HorizontalHistoryCardView: NSView, NSTextFieldDelegate, DeferredText
         quickPasteNumber: Int?,
         queuePosition: Int?,
         selectionNumber: Int?,
-        isBlurred: Bool,
-        isFading: Bool,
-        isWidthCollapsing: Bool,
         isPreviewActive: Bool,
         dwellGeneration: UInt64,
         backingScale: CGFloat,
@@ -295,9 +289,6 @@ final class HorizontalHistoryCardView: NSView, NSTextFieldDelegate, DeferredText
         self.quickPasteNumber = quickPasteNumber
         self.selectionNumber = selectionNumber
         self.queuePosition = queuePosition
-        self.isBlurred = isBlurred
-        self.isFading = isFading
-        self.isWidthCollapsing = isWidthCollapsing
         self.isPreviewActive = isPreviewActive
         self.dwellGeneration = dwellGeneration
         self.lastAppearanceDark = appearanceDark
@@ -369,7 +360,6 @@ final class HorizontalHistoryCardView: NSView, NSTextFieldDelegate, DeferredText
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        applyRemovalVisualState()
         if itemChanged || sizeChanged || appearanceChanged || queueChanged || missingChanged || !wasActive {
             applyColorsAndTypography(for: item)
             updateContentPresentation(for: item)
@@ -409,6 +399,7 @@ final class HorizontalHistoryCardView: NSView, NSTextFieldDelegate, DeferredText
 
     /// Retires the cell back into the strip's reuse pool without allocating or tearing down layers.
     func retireToPool() {
+        HistoryEditAnimation.reset(self)
         cancelTasks()
         endTitleEditingIfNeeded(commit: false)
         imageBindingGeneration &+= 1
@@ -765,7 +756,7 @@ final class HorizontalHistoryCardView: NSView, NSTextFieldDelegate, DeferredText
     // MARK: - Pointer, Drag & Context Menu
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard let superview, !isHidden, alphaValue > 0.01 else { return nil }
+        guard let superview, !isHidden, alphaValue > 0.01, !HistoryEditAnimation.isTransitioning(self) else { return nil }
         let local = convert(point, from: superview)
         guard cardRect.contains(local) else { return nil }
         if isEditingTitle, let field = titleField, let fieldHit = field.hitTest(local) {
@@ -779,7 +770,7 @@ final class HorizontalHistoryCardView: NSView, NSTextFieldDelegate, DeferredText
             super.mouseDown(with: event)
             return
         }
-        guard isSlotActive, !isBlurred, !isFading, !isWidthCollapsing else { return }
+        guard isSlotActive, !HistoryEditAnimation.isRemoving(self) else { return }
         if event.modifierFlags.contains(.control) { return openMenu(at: event.locationInWindow) }
         let local = convert(event.locationInWindow, from: nil)
         guard cardRect.contains(local) else { return }
@@ -788,7 +779,7 @@ final class HorizontalHistoryCardView: NSView, NSTextFieldDelegate, DeferredText
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let start = mouseDownPoint, !didStartDrag, let item, isSlotActive else { return }
+        guard let start = mouseDownPoint, !didStartDrag, let item, isSlotActive, !HistoryEditAnimation.isTransitioning(self) else { return }
         let current = convert(event.locationInWindow, from: nil)
         if hypot(current.x - start.x, current.y - start.y) < 4 { return }
         didStartDrag = true
@@ -804,7 +795,7 @@ final class HorizontalHistoryCardView: NSView, NSTextFieldDelegate, DeferredText
             didStartDrag = false
         }
         guard !didStartDrag, mouseDownPoint != nil, let item, isSlotActive,
-              !isBlurred, !isFading, !isWidthCollapsing else { return }
+              !HistoryEditAnimation.isTransitioning(self) else { return }
         let local = convert(event.locationInWindow, from: nil)
         guard cardRect.contains(local) else { return }
         onTap?(item)
@@ -820,7 +811,7 @@ final class HorizontalHistoryCardView: NSView, NSTextFieldDelegate, DeferredText
     }
 
     private func openMenu(at point: NSPoint) {
-        guard isSlotActive, let item, !isBlurred, !isFading, !isWidthCollapsing, !isEditingTitle else { return }
+        guard isSlotActive, let item, !HistoryEditAnimation.isRemoving(self), !isEditingTitle else { return }
         guard let window, cardRect.contains(convert(point, from: nil)) else { return }
         let onDelete = self.onDelete
         let onTogglePreview = self.onTogglePreview

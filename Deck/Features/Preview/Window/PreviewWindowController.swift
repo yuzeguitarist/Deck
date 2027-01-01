@@ -18,7 +18,6 @@ final class PreviewWindowController {
     private var window: NSWindow?
     private var hostingView: NSHostingView<PreviewWindowContentWrapper>?
     private var contentViewModel = PreviewContentViewModel()
-    private var currentItemId: Int64?
     private var currentHeight: PreviewWindowHeight = .standard
     private var frameAnimationTimer: Timer?
 
@@ -27,7 +26,7 @@ final class PreviewWindowController {
     func show(item: ClipboardItem, relativeTo parentWindow: NSWindow?) {
         let targetHeight = PreviewWindowHeight.forItem(item)
 
-        if currentItemId == item.id, window?.isVisible == true {
+        if contentViewModel.item === item, window?.isVisible == true {
             updatePosition(relativeTo: parentWindow)
             return
         }
@@ -39,8 +38,6 @@ final class PreviewWindowController {
 
         let needsHeightAnimation = window?.isVisible == true && currentHeight != targetHeight
         let shouldAttach = window?.isVisible != true
-
-        currentItemId = item.id
 
         if needsHeightAnimation {
             // Switch sizes with a hard cut everywhere, so one side never keeps a stale scale animation.
@@ -76,7 +73,6 @@ final class PreviewWindowController {
         frameAnimationTimer?.invalidate()
         frameAnimationTimer = nil
         window?.orderOut(nil)
-        currentItemId = nil
         // Drop the previewed item so its text storage, PDF or Quick Look views are freed.
         contentViewModel.item = nil
     }

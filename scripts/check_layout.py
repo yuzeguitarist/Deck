@@ -24,7 +24,7 @@ KNOWN_REFERENCES = {
     "Clipboard/Storage/DataStore/DeckDataStore+AppIntents.swift": {"SmartRuleService"},
     "Clipboard/Storage/DataStore/DeckDataStore+GroupSharing.swift": {"DeckViewModel"},
     "Clipboard/Storage/DataStore/DeckDataStore+Mutation.swift": {
-        "DeckViewModel", "OCRService", "RuleAction", "ScriptPluginService", "SmartRuleService",
+        "DeckViewModel", "OCRService", "SmartRuleService",
     },
     "Features/Settings/Pages/GeneralSettingsView.swift": {"AppDelegate"},
 }

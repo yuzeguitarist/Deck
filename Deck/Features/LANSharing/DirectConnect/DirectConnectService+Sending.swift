@@ -6,18 +6,6 @@ import Foundation
 import Network
 
 extension DirectConnectService {
-    private struct TagMetadata: Sendable {
-        let name: String
-        let colorHex: String
-    }
-
-    private func exportTagMetadata(for item: ClipboardItem) -> TagMetadata? {
-        guard item.tagId >= 0 else { return nil }
-        let allTags = DeckTag.systemTags + DeckUserDefaults.userTags
-        guard let tag = allTags.first(where: { $0.id == item.tagId }) else { return nil }
-        return TagMetadata(name: tag.name, colorHex: tag.colorHex)
-    }
-
     func sendItem(_ item: ClipboardItem, to peer: ManualPeer) async -> Bool {
         UnfinishedWork.begin()
         defer { UnfinishedWork.end() }
@@ -45,7 +33,7 @@ extension DirectConnectService {
         let timestamp = item.timestamp
         let appName = item.appName
         let appVersion = currentAppVersionString()
-        let tagMeta = exportTagMetadata(for: item)
+        let tagMeta = DeckTag.sharedMetadata(for: item)
         let inlineThreshold = inlinePayloadThresholdBytes
         let chunkSize = streamChunkSizeBytes
         let isFileURL = (item.pasteboardType == .fileURL)
@@ -97,7 +85,7 @@ extension DirectConnectService {
         timestamp: Int64,
         appName: String,
         appVersion: String,
-        tagMeta: TagMetadata?,
+        tagMeta: LANSharedTag?,
         inlineThreshold: Int,
         chunkSize: Int,
         isFileURL: Bool,
@@ -173,12 +161,10 @@ extension DirectConnectService {
                             contentLength: contentLength,
                             timestamp: timestamp,
                             appName: appName,
-                            tagName: tagMeta?.name,
-                            tagColor: tagMeta?.colorHex,
                             protocolVersion: directProtocolVersion,
                             minimumSupportedProtocolVersion: minimumSupportedDirectProtocolVersion,
                             appVersion: appVersion
-                        )
+                        ).tagged(tagMeta)
 
                         let payloadData = try JSONEncoder().encode(payload)
                         let message = try wrapControlOrInline(payloadData, kind: .inlineData, transferId: transferId)
@@ -242,13 +228,11 @@ extension DirectConnectService {
                         contentLength: contentLength,
                         timestamp: timestamp,
                         appName: appName,
-                        tagName: tagMeta?.name,
-                        tagColor: tagMeta?.colorHex,
                         totalBytes: totalBytes,
                         protocolVersion: directProtocolVersion,
                         minimumSupportedProtocolVersion: minimumSupportedDirectProtocolVersion,
                         appVersion: appVersion
-                    )
+                    ).tagged(tagMeta)
 
                     let startData = try JSONEncoder().encode(startPayload)
                     let startMessage = try wrapControlOrInline(startData, kind: .streamStart, transferId: transferId)

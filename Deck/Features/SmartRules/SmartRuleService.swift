@@ -31,7 +31,7 @@ private struct RuleEvaluationSnapshot {
 
 @Observable
 final class SmartRuleService {
-    static let shared = SmartRuleService()
+    static let shared = SmartRuleService(defaults: DeckUserDefaults.storage)
     
     private(set) var rules: [SmartRule] = []
     private let autoDeleteScheduler = AutoDeleteScheduler()
@@ -65,11 +65,19 @@ final class SmartRuleService {
     }
     #endif
     
+    private let defaults: UserDefaults
     private let rulesKey = "SmartRules"
     
-    private init() {
-        loadRules()
-        setupDefaultRules()
+    init(defaults: UserDefaults) {
+        self.defaults = defaults
+        if let stored = defaults.object(forKey: rulesKey) {
+            if let data = stored as? Data, let saved = try? JSONDecoder().decode([SmartRule].self, from: data) {
+                rules = saved
+            }
+        } else {
+            rules = Self.defaultRules()
+            saveRules()
+        }
         rebuildRuleEvaluationCache()
     }
     
@@ -332,14 +340,14 @@ final class SmartRuleService {
                 }
                 
             case .autoDelete(let minutes):
-                if item.tagId != -1 && item.tagId != 999 {
+                if !DeckTag.autoDeleteTagIds.contains(item.tagId) {
                     log.debug("Auto-delete skipped for tagged item: id=\(item.id ?? -1), tagId=\(item.tagId)")
                     break
                 }
-                if let id = item.id {
-                    scheduleAutoDeletion(itemId: id, minutes: minutes)
+                if let row = item.historyRowID {
+                    scheduleAutoDeletion(row, minutes: minutes)
                 } else {
-                    log.warn("Auto-delete skipped: item id is missing")
+                    log.warn("Auto-delete skipped: item has no saved history row")
                 }
                 
             case .transform(let typeName):
@@ -410,64 +418,44 @@ final class SmartRuleService {
     }
 
     private func ensureTagExists(name: String) -> DeckTag? {
-        var tags = DeckUserDefaults.userTags
+        let panel = DeckViewModel.shared
+        let tags = panel.tags.filter { !$0.isSystem }
         if let existing = tags.first(where: { $0.name == name }) {
             return existing
         }
-
-        let maxId = (tags.map { $0.id }.max() ?? 4) + 1
-        let colorIndex = max(0, (tags.count + 1) % DeckTag.colorPalette.count)
-        let newTag = DeckTag(id: maxId, name: name, colorIndex: colorIndex, isSystem: false)
-        tags.append(newTag)
-        DeckUserDefaults.userTags = tags
-
-        Task { @MainActor in
-            DeckViewModel.shared.reloadTags()
-        }
-
-        return newTag
+        let colorIndex = (tags.count + 1) % DeckTag.colorPalette.count
+        return panel.addTag(name: name, color: DeckTag.colorPalette[colorIndex])
     }
     
     // MARK: - Auto Deletion
     
-    private func scheduleAutoDeletion(itemId: Int64, minutes: Int) {
-        guard itemId > 0 else { return }
-        let clampedMinutes = max(minutes, 1)
+    private func scheduleAutoDeletion(_ row: HistoryRowID, minutes: Int) {
         UnfinishedWork.begin()
         Task {
             defer { UnfinishedWork.end() }
-            await autoDeleteScheduler.schedule(itemId: itemId, minutes: clampedMinutes)
+            await autoDeleteScheduler.schedule(itemId: row.id, minutes: minutes, storageGeneration: row.storageGeneration)
         }
-        log.debug("Scheduled auto-deletion for item \(itemId) in \(clampedMinutes) minutes")
+        log.debug("Scheduled auto-deletion for item \(row.id) in \(minutes) minutes")
     }
 
     func cancelAutoDeletion(itemId: Int64) {
+        let row = HistoryRowID(id: itemId, storageGeneration: DeckSQLManager.shared.currentStorageGeneration)
         Task {
-            let cancelled = await autoDeleteScheduler.cancel(itemId: itemId)
+            let cancelled = await autoDeleteScheduler.cancel(row)
             if cancelled {
                 await log.debug("Cancelled auto-deletion for item \(itemId)")
             }
         }
     }
     
-    private func loadRules() {
-        guard let data = UserDefaults.standard.data(forKey: rulesKey),
-              let decoded = try? JSONDecoder().decode([SmartRule].self, from: data) else {
-            return
-        }
-        rules = decoded
-    }
-    
     private func saveRules() {
         guard let data = try? JSONEncoder().encode(rules) else { return }
-        UserDefaults.standard.set(data, forKey: rulesKey)
+        defaults.set(data, forKey: rulesKey)
     }
     
     // MARK: - Default Rules
     
-    private func setupDefaultRules() {
-        guard rules.isEmpty else { return }
-        
+    private static func defaultRules() -> [SmartRule] {
         // Rule 1: Detect API Keys (disabled by default)
         var apiKeyRule = SmartRule(
             name: NSLocalizedString("检测 API Key", comment: "Default smart rule name: detect API key"),
@@ -494,9 +482,7 @@ final class SmartRuleService {
         )
         passwordRule.isEnabled = false  // Disabled by default
         
-        rules = [apiKeyRule, passwordRule]
-        rebuildRuleEvaluationCache()
-        saveRules()
+        return [apiKeyRule, passwordRule]
     }
 
     // MARK: - Import / Export

@@ -28,6 +28,8 @@ nonisolated struct RemoteClip: Sendable, Equatable {
     var recognized = ""
     /// Whether this Deck can show what the clip contains.
     var isKnownKind = true
+    /// A remote content field that requires its own original before the clip can be shown.
+    var requiredOriginal: String?
 }
 
 /// A known app takes precedence over a label supplied by the receiving Mac.
@@ -65,6 +67,8 @@ nonisolated struct HistoryRowState: Sendable, Equatable {
     let recognized: String
     var hasArchive = false
     var source: SyncSource?
+    /// The content field whose original was installed in this row.
+    var originalVersion: String?
 }
 
 /// New values for a row. Nil leaves a value as it is.
@@ -85,6 +89,7 @@ nonisolated enum SyncStep: Sendable, Equatable {
     case nothing
     case insert
     case update(SyncRowUpdate)
+    case replace(SyncRowUpdate, original: String)
     case delete
     /// The clip was used here after it was deleted elsewhere, so other devices get it back.
     case giveBack
@@ -107,8 +112,14 @@ nonisolated enum SyncStep: Sendable, Equatable {
                 return
             }
             guard clip.tag != .unknown else { self = .wait; return }
-            let update = SyncRowUpdate(clip, changing: row)
-            self = update.isEmpty ? .nothing : .update(update)
+            var update = SyncRowUpdate(clip, changing: row)
+            if clip.isKnownKind, let version = clip.requiredOriginal, version != row.originalVersion {
+                // The new content supplies its own search text.
+                update.text = nil
+                self = .replace(update, original: version)
+            } else {
+                self = update.isEmpty ? .nothing : .update(update)
+            }
         }
     }
 

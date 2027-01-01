@@ -71,7 +71,7 @@ These 18 transforms are available as a rule action and in the item menu. To use 
 | **Base64 Decode** | Decodes Base64 into text. Accepts URL-safe characters, missing padding and line breaks. |
 | **Camel to Snake Case** | `userName` becomes `user_name`. |
 | **Snake to Camel Case** | `user_name` becomes `userName`. |
-| **Timestamp to Date** | Turns a Unix timestamp in seconds or milliseconds into `yyyy-MM-dd HH:mm:ss` in your time zone. |
+| **Timestamp to Date** | Formats a Unix timestamp as `yyyy-MM-dd HH:mm:ss` in your time zone. Append `s` for seconds or `ms` for milliseconds. Without a suffix, Deck tries seconds first. If the year falls outside 0001 to 9999, it tries milliseconds. |
 | **Uppercase** | Converts to uppercase. |
 | **Lowercase** | Converts to lowercase. |
 | **Trim Whitespace** | Removes whitespace at both ends. |

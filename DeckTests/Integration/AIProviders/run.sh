@@ -11,6 +11,7 @@ swiftc -swift-version 5 -parse-as-library \
     Deck/Features/AI/Accounts/AIProviderConfiguration.swift Deck/Features/AI/Accounts/AIProviderType.swift \
     Deck/Features/AI/Conversations/AIChatTranscript.swift Deck/Features/AI/Conversations/AICompactService.swift \
     Deck/Features/AI/Conversations/AIConversation.swift Deck/Features/AI/Conversations/AIConversationSummary.swift \
+    Deck/Features/AI/Conversations/AIConversationStore.swift \
     Deck/Features/AI/Conversations/AIJSONValue.swift Deck/Features/AI/Conversations/AIMessage.swift \
     Deck/Features/AI/Conversations/AIMessageAttachment.swift Deck/Features/AI/Conversations/AIPicture.swift \
     Deck/Features/AI/Conversations/AITokenEstimator+Messages.swift \
@@ -25,6 +26,8 @@ swiftc -swift-version 5 -parse-as-library \
     Deck/Features/AI/Providers/OllamaProvider.swift \
     Deck/Features/AI/Tools/AIToolExecutionResult.swift Deck/Features/AI/Tools/AIToolResultText.swift Deck/Features/AI/Tools/AIToolRound.swift Deck/Features/AI/Providers/AIConnection.swift \
     DeckTests/Integration/AIProviders/TestSupport.swift DeckTests/Integration/AIProviders/ContextTests.swift \
+    DeckTests/Integration/AIProviders/ConversationTests.swift \
     DeckTests/Integration/AIProviders/PictureTests.swift DeckTests/Integration/AIProviders/RegressionTests.swift \
     -o "$test_dir/ai-provider-tests"
-"$test_dir/ai-provider-tests"
+mkdir "$test_dir/home"
+HOME="$test_dir/home" CFFIXED_USER_HOME="$test_dir/home" "$test_dir/ai-provider-tests"

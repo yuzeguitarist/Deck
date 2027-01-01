@@ -10,6 +10,7 @@ struct StorageSettingsView: View {
         case accessDenied(String)
         case createDirectoryFailed(Error)
         case sourceDatabaseMissing(String)
+        case existingHistory
         case walCheckpointFailed
         case migrationFailed(Error)
 
@@ -30,6 +31,8 @@ struct StorageSettingsView: View {
                     format: NSLocalizedString("源数据库不存在：%@", comment: "Source database missing"),
                     path
                 )
+            case .existingHistory:
+                return NSLocalizedString("此文件夹已有 Deck 历史记录。要打开它吗？", comment: "Storage: ask before switching to an existing history")
             case .walCheckpointFailed:
                 return NSLocalizedString("数据库整理失败，已取消迁移以避免数据不一致。", comment: "WAL checkpoint failed")
             case .migrationFailed(let error):
@@ -65,14 +68,6 @@ struct StorageSettingsView: View {
     }
 
     let storageRefreshMinInterval: TimeInterval = 1.0
-
-    func applyStorageSelection(useCustomStorage: Bool, customPath: String?, bookmark: Data?) {
-        DeckUserDefaults.useCustomStorage = useCustomStorage
-        DeckUserDefaults.customStoragePath = customPath
-        DeckUserDefaults.storageBookmark = bookmark
-        self.useCustomStorage = useCustomStorage
-        self.customPath = customPath ?? ""
-    }
 
     func showStorageMigrationError(_ error: Error) {
         let alert = NSAlert()
@@ -242,7 +237,7 @@ struct StorageSettingsView: View {
     private var locationSection: some View {
         SettingsSection(
             NSLocalizedString("存储位置", comment: "Settings section: Storage Location"),
-            footer: NSLocalizedString("更改位置时，现有数据会复制到新位置。", comment: "Storage tip 1")
+            footer: NSLocalizedString("选择空文件夹会复制当前记录。你也可以打开已有的记录。", comment: "Storage: choosing a location")
                 + "\n" + NSLocalizedString("原位置的数据会保留。", comment: "Storage tip 2")
         ) {
             if isSecurityEnabled {
@@ -271,7 +266,7 @@ struct StorageSettingsView: View {
             .onChange(of: useCustomStorage) { _, newValue in
                 // Turning the switch on only asks for a folder; nothing moves until one is chosen.
                 if !newValue, DeckUserDefaults.useCustomStorage {
-                    switchBackToDefaultStorage()
+                    switchStorage(to: nil)
                 }
             }
 
@@ -315,9 +310,6 @@ struct StorageSettingsView: View {
     }
 
     var currentStoragePath: String {
-        if useCustomStorage, !customPath.isEmpty {
-            return customPath
-        }
-        return DeckDataStore.shared.getStoragePath()
+        DeckDataStore.shared.getStoragePath()
     }
 }

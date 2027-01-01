@@ -8,7 +8,7 @@ import Foundation
 import os.lock
 
 final class BlobStorage: Sendable {
-    static let shared = BlobStorage()
+    nonisolated static let shared = BlobStorage()
 
     /// Avoid double-write (.atomic) for large blobs to reduce disk IO & energy use.
 
@@ -51,10 +51,6 @@ final class BlobStorage: Sendable {
         await acquireLease(in: storageDirectory, operation: LOCK_SH)
     }
 
-    static nonisolated func acquireImportLease() async -> LifecycleLease? {
-        await acquireLease(in: nil, operation: LOCK_EX)
-    }
-
     static nonisolated func acquireExclusiveLease(in storageDirectory: URL? = nil) async -> LifecycleLease? {
         await acquireLease(in: storageDirectory, operation: LOCK_EX)
     }
@@ -70,7 +66,7 @@ final class BlobStorage: Sendable {
         }
     }
 
-    private init() {}
+    private nonisolated init() {}
 
     private nonisolated var baseDirectory: URL {
         // Use the same storage path as the database
@@ -109,7 +105,7 @@ final class BlobStorage: Sendable {
         }
     }
 
-    private nonisolated func sanitizeFilename(_ name: String) -> String {
+    private static nonisolated func sanitizeFilename(_ name: String) -> String {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
         return String(name.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" })
     }
@@ -139,8 +135,7 @@ final class BlobStorage: Sendable {
         }
         
         // Encrypted blobs are marked with an .enc suffix.
-        let safeId = sanitizeFilename(uniqueId)
-        let filename = key == nil ? safeId : "\(safeId).enc"
+        guard let filename = Self.blobFilename(uniqueId: uniqueId, encrypt: key != nil) else { return nil }
         let url = directory.appendingPathComponent(filename)
         
         let existed = FileManager.default.fileExists(atPath: url.path)
@@ -179,7 +174,7 @@ final class BlobStorage: Sendable {
         }
     }
 
-    nonisolated func importBlobFilename(uniqueId: String, encrypt: Bool) -> String? {
+    static nonisolated func blobFilename(uniqueId: String, encrypt: Bool) -> String? {
         let name = sanitizeFilename(uniqueId)
         guard !name.isEmpty else { return nil }
         return name + (encrypt ? ".enc" : "")
@@ -187,47 +182,39 @@ final class BlobStorage: Sendable {
 
     static nonisolated func importNameReservations(
         for filenames: Set<String>, in storageDirectory: URL
-    ) async -> ImportNameReservations {
+    ) -> ImportNameReservations {
         guard !filenames.isEmpty else {
             return ImportNameReservations(caseSensitive: false, occupied: [], volumeSupportsHardLinks: nil)
         }
-        return await Task.detached(priority: .utility) {
-            let directory = storageDirectory.appendingPathComponent("Blobs", isDirectory: true)
-            let volumeKeys: Set<URLResourceKey> = [.volumeSupportsCaseSensitiveNamesKey, .volumeSupportsHardLinksKey]
-            let volume = (try? directory.resourceValues(forKeys: volumeKeys))
-                ?? (try? storageDirectory.resourceValues(forKeys: volumeKeys))
-            let caseSensitive = volume?.volumeSupportsCaseSensitiveNames == true
-            let candidates = Set(filenames.map { comparisonName($0, caseSensitive: caseSensitive) })
-            let occupied = try? DeckSQLManager.referencedBlobNames(
-                in: storageDirectory, caseSensitive: caseSensitive, matching: candidates
-            )
-            return ImportNameReservations(
-                caseSensitive: caseSensitive,
-                occupied: occupied,
-                volumeSupportsHardLinks: volume?.volumeSupportsHardLinks
-            )
-        }.value
+        let directory = storageDirectory.appendingPathComponent("Blobs", isDirectory: true)
+        let volumeKeys: Set<URLResourceKey> = [.volumeSupportsCaseSensitiveNamesKey, .volumeSupportsHardLinksKey]
+        let volume = (try? directory.resourceValues(forKeys: volumeKeys))
+            ?? (try? storageDirectory.resourceValues(forKeys: volumeKeys))
+        let caseSensitive = volume?.volumeSupportsCaseSensitiveNames == true
+        let candidates = Set(filenames.map { comparisonName($0, caseSensitive: caseSensitive) })
+        let occupied = try? DeckSQLManager.referencedBlobNames(
+            in: storageDirectory, caseSensitive: caseSensitive, matching: candidates
+        )
+        return ImportNameReservations(
+            caseSensitive: caseSensitive,
+            occupied: occupied,
+            volumeSupportsHardLinks: volume?.volumeSupportsHardLinks
+        )
     }
 
-    nonisolated func storeForImport(
+    nonisolated func publishImportBlob(
         data: Data, uniqueId: String, key: SymmetricKey?, lease: LifecycleLease, reservations: ImportNameReservations
-    ) async -> (path: String, created: Bool)? {
-        await withCheckedContinuation { continuation in
-            ioQueue.async {
-                continuation.resume(returning: self.publishImportBlob(
-                    data: data, uniqueId: uniqueId, key: key, lease: lease, reservations: reservations
-                ))
-            }
-        }
+    ) -> (path: String, created: Bool)? {
+        guard let filename = Self.blobFilename(uniqueId: uniqueId, encrypt: key != nil) else { return nil }
+        return publishBlob(data: data, filename: filename, key: key, lease: lease, reservations: reservations)
     }
 
-    private nonisolated func publishImportBlob(
-        data: Data, uniqueId: String, key: SymmetricKey?, lease: LifecycleLease, reservations: ImportNameReservations
+    private nonisolated func publishBlob(
+        data: Data, filename: String, key: SymmetricKey?, lease: LifecycleLease, reservations: ImportNameReservations
     ) -> (path: String, created: Bool)? {
         let directory = lease.storageDirectory.appendingPathComponent("Blobs", isDirectory: true)
         ensureDirectory(directory)
-        guard let filename = importBlobFilename(uniqueId: uniqueId, encrypt: key != nil) else { return nil }
-        let extensionSuffix = key == nil ? "" : ".enc"
+        let extensionSuffix = filename.hasSuffix(".enc") ? ".enc" : ""
         let canonical = directory.appendingPathComponent(filename)
         let hasIdenticalBlob = importBlobMatches(data, at: canonical, key: key)
         if hasIdenticalBlob == true { return (canonical.path, false) }
@@ -238,7 +225,7 @@ final class BlobStorage: Sendable {
             alternate = directory.appendingPathComponent("import-\(UUID().uuidString)" + extensionSuffix)
         } else {
             let staged = directory.appendingPathComponent(".import-\(UUID().uuidString)")
-            guard writeNewImportBlob(storedData, to: staged) else { return nil }
+            guard writeNewBlob(storedData, to: staged) else { return nil }
             defer { try? FileManager.default.removeItem(at: staged) }
 
             // An absent file can still be referenced by a row outside this transaction.
@@ -264,7 +251,7 @@ final class BlobStorage: Sendable {
         }
 
         // The fallback needs an exclusive create as well, even on volumes without hard links.
-        guard writeNewImportBlob(storedData, to: alternate) else { return nil }
+        guard writeNewBlob(storedData, to: alternate) else { return nil }
         return (alternate.path, true)
     }
 
@@ -275,7 +262,40 @@ final class BlobStorage: Sendable {
         }
     }
 
-    private nonisolated func writeNewImportBlob(_ data: Data, to url: URL) -> Bool {
+    /// Keeps the bytes as stored, including the seal. A deleted name may already belong to a new copy.
+    nonisolated struct DeletedBlob: Sendable {
+        let data: Data
+        let filename: String
+
+        init?(path: String, uniqueId: String, in directory: URL, remaining: Int) {
+            let root = directory.appendingPathComponent("Blobs", isDirectory: true)
+            let file = URL(fileURLWithPath: path).standardizedFileURL
+            guard let name = BlobStorage.blobFilename(uniqueId: uniqueId, encrypt: path.hasSuffix(".enc")),
+                  file.deletingLastPathComponent().resolvingSymlinksInPath() == root.resolvingSymlinksInPath(),
+                  (try? root.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == false else { return nil }
+            let descriptor = Darwin.open(file.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+            guard descriptor >= 0 else { return nil }
+            let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+            var info = stat()
+            guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+                  info.st_size > 0, info.st_size <= remaining,
+                  let bytes = try? handle.read(upToCount: Int(info.st_size) + 1), bytes.count == info.st_size else { return nil }
+            data = bytes
+            filename = name
+        }
+    }
+
+    nonisolated func restore(
+        _ blob: DeletedBlob, lease: LifecycleLease, reservations: ImportNameReservations
+    ) -> (path: String, created: Bool)? {
+        let directory = lease.storageDirectory.appendingPathComponent("Blobs", isDirectory: true)
+        ensureDirectory(directory)
+        guard (try? directory.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == false else { return nil }
+        // The snapshot already contains the bytes as stored, including any encryption.
+        return publishBlob(data: blob.data, filename: blob.filename, key: nil, lease: lease, reservations: reservations)
+    }
+
+    private nonisolated func writeNewBlob(_ data: Data, to url: URL) -> Bool {
         let descriptor = Darwin.open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o666)
         guard descriptor >= 0 else { return false }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)

@@ -6,6 +6,8 @@ import SwiftUI
 
 /// Sync without the internet, and the code for another device.
 struct NearbySyncSettingsSection: View {
+    static let showCodeTitle = NSLocalizedString("显示配对码", comment: "Nearby sync: button that shows the pairing code")
+
     @State private var service = CloudSyncService.shared
     @State private var isEnteringLink = false
     @State private var linkText = ""
@@ -41,7 +43,7 @@ struct NearbySyncSettingsSection: View {
                         .fixedSize()
                         .disabled(isJoining)
 
-                        Button(NSLocalizedString("显示二维码", comment: "Nearby sync: button that shows the code")) {
+                        Button(Self.showCodeTitle) {
                             if isEnteringLink {
                                 isEnteringLink = false
                                 cancelJoin()
@@ -117,9 +119,9 @@ struct NearbySyncSettingsSection: View {
             }
             Button(NSLocalizedString("取消", comment: "Cancel"), role: .cancel) {}
         } message: { _ in
-            Text(NSLocalizedString(
-                "此 Mac 已与其他附近设备配对。输入新链接会替换当前配对密钥，导致仅通过附近同步的现有设备断开连接。若要将新设备加入现有设备组，请在此 Mac 上点按“显示二维码”，并在新设备上扫描或粘贴链接。",
-                comment: "Nearby sync: warning that joining a new link replaces the existing pairing key"
+            Text(String(
+                localized: "此 Mac 已与其他附近设备配对。输入新链接会替换当前配对密钥，导致仅通过附近同步的现有设备断开连接。若要将新设备加入现有设备组，请在此 Mac 上点按“\(Self.showCodeTitle)”，并在新设备上扫描或粘贴链接。",
+                comment: "Nearby sync: warning before replacing a pairing. The placeholder is the Show Code button title."
             ))
         }
 

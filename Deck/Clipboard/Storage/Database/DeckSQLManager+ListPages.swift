@@ -58,12 +58,17 @@ extension DeckSQLManager {
         return RowCursor(timestamp: item.timestamp, id: id)
     }
 
-    /// Cursor-based pagination for the main list (keyset pagination).
+    nonisolated enum PageDirection {
+        case older, newer
+    }
+
+    /// With no cursor the scan starts at the newest or oldest end of the filtered history.
     /// - This avoids OFFSET scans which get slower as the list grows.
     nonisolated func fetchListPage(
         filter: SQLite.Expression<Bool>? = nil,
         limit: Int,
-        cursor: RowCursor? = nil
+        cursor: RowCursor? = nil,
+        direction: PageDirection = .older
     ) async -> [Row] {
         guard !Task.isCancelled else { return [] }
 
@@ -74,10 +79,15 @@ extension DeckSQLManager {
                 var query = self.listModeBaseQuery(table: table)
 
                 if let f = filter { query = query.filter(f) }
-                if let cursor { query = query.filter(cursor.olderRows) }
-
-                query = query.order(Col.ts.desc, Col.id.desc).limit(limit)
-                return Array(try db.prepare(query))
+                switch direction {
+                case .older:
+                    if let cursor { query = query.filter(cursor.olderRows) }
+                    query = query.order(Col.ts.desc, Col.id.desc)
+                case .newer:
+                    if let cursor { query = query.filter(cursor.newerRows) }
+                    query = query.order(Col.ts.asc, Col.id.asc)
+                }
+                return Array(try db.prepare(query.limit(limit)))
             } ?? []
         } onCancel: {
             cancelled.withLock { $0 = true }
@@ -115,40 +125,4 @@ extension DeckSQLManager {
         return await fetchListPage(filter: filter, limit: limit)
     }
 
-    /// Fetches the oldest page under the current filter (`timestamp ASC, id ASC`), jumping to the list tail without an OFFSET scan.
-    func fetchListTailPage(
-        filter: SQLite.Expression<Bool>? = nil,
-        limit: Int
-    ) async -> [Row] {
-        guard !Task.isCancelled else { return [] }
-        let safeLimit = max(1, limit)
-
-        return await withReadDBAsync { db, table in
-            var query = self.listModeBaseQuery(table: table)
-            if let f = filter { query = query.filter(f) }
-            query = query.order(Col.ts.asc, Col.id.asc).limit(safeLimit)
-            return Array(try db.prepare(query))
-        } ?? []
-    }
-
-    /// Fetches the adjacent page toward newer items from the start of the current window.
-    /// The list displays `timestamp DESC, id DESC`; this queries `ASC` after the cursor, and the caller reverses and prepends it.
-    func fetchListNewerPage(
-        filter: SQLite.Expression<Bool>? = nil,
-        limit: Int,
-        cursor: RowCursor
-    ) async -> [Row] {
-        guard !Task.isCancelled else { return [] }
-        let safeLimit = max(1, limit)
-
-        return await withReadDBAsync { db, table in
-            var query = self.listModeBaseQuery(table: table)
-            if let f = filter { query = query.filter(f) }
-            query = query
-                .filter(cursor.newerRows)
-                .order(Col.ts.asc, Col.id.asc)
-                .limit(safeLimit)
-            return Array(try db.prepare(query))
-        } ?? []
-    }
 }

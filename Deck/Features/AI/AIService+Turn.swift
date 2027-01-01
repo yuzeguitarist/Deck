@@ -43,7 +43,7 @@ extension AIService {
             var message = AIMessage.user(text: text, attachments: attachments)
             message.content.context = await messageContext(in: conversation)
             conversation.append(message)
-            try await conversationStore.saveConversation(conversation)
+            conversation = try await conversationStore.saveConversation(conversation)
             conversation.releasePictures()
 
             var prompt = await makeSystemPromptParts(for: choice.provider)
@@ -136,8 +136,8 @@ extension AIService {
                         continuation.yield(.toolCall(script))
                     }
                     // Saving must outlive the cancelled task. A newer answer in the chat has its own copy.
-                    if self.isAnswer(id, in: conversation.id), let saved = draft.interrupted() {
-                        await Task.detached { try? await self.conversationStore.saveConversation(saved) }.value
+                    if self.isAnswer(id, in: conversation.id), let partial = draft.interrupted(),
+                       let saved = await Task.detached(operation: { try? await self.conversationStore.saveConversation(partial) }).value {
                         continuation.yield(.conversationUpdated(saved))
                     }
                     continuation.finish(throwing: wasCancelled ? AIProviderError.cancelled : error)
@@ -197,8 +197,8 @@ extension AIService {
                 try Task.checkCancellation()
                 continuation.yield(.toolCall(execution.toolCall))
             case .done(let message):
-                let (saved, final) = draft.finished(with: message)
-                try await conversationStore.saveConversation(saved)
+                let (completed, final) = draft.finished(with: message)
+                let saved = try await conversationStore.saveConversation(completed)
                 continuation.yield(.conversationUpdated(saved))
                 continuation.yield(.done(final))
                 continuation.finish()

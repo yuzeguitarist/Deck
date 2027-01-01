@@ -47,4 +47,37 @@ struct HistoryWindowTests {
         #expect(put(Clip(id: 2, timestamp: 20), into: clips, hasNewer: true, hasOlder: true) == [4, 3, 2])
         #expect(put(Clip(id: 4, timestamp: 40), into: [Clip(id: 4, timestamp: 40)], hasNewer: true, hasOlder: true) == [4])
     }
+
+    @Test("Every selection in every contiguous window returns in timestamp and row order")
+    func restore() {
+        let all = (1...9).reversed().map { Clip(id: Int64($0), timestamp: Int64($0 / 3)) }
+        for start in all.indices {
+            for end in (start + 1)...all.count {
+                let page = Array(all[start..<end])
+                func window(_ items: [Clip]) -> HistoryWindow<Clip> {
+                    HistoryWindow(items: items, hasNewer: start != 0, hasOlder: end != all.count) {
+                        .init(timestamp: $0.timestamp, id: $0.id)
+                    }
+                }
+                for selection in 1..<(1 << page.count) {
+                    let deleted = page.indices.filter { selection & (1 << $0) != 0 }.map { page[$0] }
+                    let removed = Set(deleted.map(\.id))
+                    let edges = window(page).edges(removing: removed)
+                    var list = window(page.filter { !removed.contains($0.id) })
+                    list.restore(deleted.reversed(), at: edges)
+                    #expect(list.items == page)
+                    list.restore(deleted, at: edges)
+                    #expect(list.items == page)
+                }
+            }
+        }
+    }
+
+    @Test("Undo after navigation does not join two disjoint pages")
+    func movedPage() {
+        var window = HistoryWindow(items: clips, hasNewer: true, hasOlder: true) { .init(timestamp: $0.timestamp, id: $0.id) }
+        let middle = Clip(id: 8, timestamp: 25)
+        window.restore([Clip(id: 1, timestamp: 10), middle, Clip(id: 7, timestamp: 70)], at: nil)
+        #expect(window.items == [clips[0], clips[1], middle, clips[2]])
+    }
 }

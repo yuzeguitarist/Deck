@@ -105,7 +105,7 @@ extension CloudSyncCheck {
             let card = HorizontalHistoryCardView(frame: NSRect(x: 0, y: 0, width: 262, height: 262))
             card.appearance = NSAppearance(named: .darkAqua)
             card.configure(item: received, cardSize: 214, trailingSpacing: 0, isSelected: false, quickPasteNumber: nil,
-                           queuePosition: nil, selectionNumber: nil, isBlurred: false, isFading: false, isWidthCollapsing: false,
+                           queuePosition: nil, selectionNumber: nil,
                            isPreviewActive: false, dwellGeneration: 1, backingScale: 2, onTap: { _ in }, onTogglePreview: { _ in }, onDelete: { _ in })
             card.layoutSubtreeIfNeeded()
             try await expect(!card.appIconLayer.isHidden && card.appIconLayer.contents != nil, "the card hid the Deck icon")

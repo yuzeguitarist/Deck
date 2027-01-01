@@ -308,6 +308,7 @@ final class VerticalHistoryRowView: NSView, NSTextFieldDelegate, DeferredTextSur
     }
 
     func retireToPool() {
+        HistoryEditAnimation.reset(self)
         assetTask?.cancel()
         assetTask = nil
         finishInlineTitleEditing(commit: false)
@@ -599,7 +600,7 @@ final class VerticalHistoryRowView: NSView, NSTextFieldDelegate, DeferredTextSur
 
     // MARK: - Accessibility
 
-    override func isAccessibilityElement() -> Bool { currentItem != nil && inlineEditor == nil }
+    override func isAccessibilityElement() -> Bool { currentItem != nil && inlineEditor == nil && !HistoryEditAnimation.isRemoving(self) }
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
     override func isAccessibilitySelected() -> Bool { isAccessibilityElement() && isSelected }
 
@@ -621,6 +622,10 @@ final class VerticalHistoryRowView: NSView, NSTextFieldDelegate, DeferredTextSur
 
     // MARK: - Pointer, Drag & Context Menu
 
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        HistoryEditAnimation.isTransitioning(self) ? nil : super.hitTest(point)
+    }
+
     override func mouseDown(with event: NSEvent) {
         if event.modifierFlags.contains(.control) { return openMenu(at: event.locationInWindow) }
         mouseDownPoint = convert(event.locationInWindow, from: nil)
@@ -628,7 +633,7 @@ final class VerticalHistoryRowView: NSView, NSTextFieldDelegate, DeferredTextSur
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard !didStartDrag, let start = mouseDownPoint, let item = currentItem else { return }
+        guard !didStartDrag, let start = mouseDownPoint, let item = currentItem, !HistoryEditAnimation.isTransitioning(self) else { return }
         let current = convert(event.locationInWindow, from: nil)
         if hypot(current.x - start.x, current.y - start.y) < 5 { return }
         didStartDrag = true
@@ -643,7 +648,7 @@ final class VerticalHistoryRowView: NSView, NSTextFieldDelegate, DeferredTextSur
             mouseDownPoint = nil
             didStartDrag = false
         }
-        guard !didStartDrag, mouseDownPoint != nil, let item = currentItem else { return }
+        guard !didStartDrag, mouseDownPoint != nil, let item = currentItem, !HistoryEditAnimation.isTransitioning(self) else { return }
         let pt = convert(event.locationInWindow, from: nil)
         guard bounds.contains(pt) else { return }
         onTap?(item)

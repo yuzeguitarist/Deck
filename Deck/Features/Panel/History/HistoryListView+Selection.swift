@@ -99,7 +99,7 @@ extension HistoryListView {
         vm.markedItemIDs = marked.count > 1 ? marked : []
         let target = asRange ? id : marked.last ?? id
         if selectedId != target {
-            interaction.suppressNextSelectionScroll = !scrolls
+            interaction.positionedSelectionID = scrolls ? nil : target
             selectedId = target
         }
     }
@@ -273,7 +273,7 @@ extension HistoryListView {
         }
 
         let publication = dataStore.searchPublicationSerial
-        let shouldAnimate = !resettingSearch && !interaction.lastSelectionWasRepeating
+        let shouldAnimate = !reduceMotion && !resettingSearch && !interaction.lastSelectionWasRepeating
         interaction.lastSelectionWasRepeating = false
         let scrollDelay = resettingSearch ? nil : interaction.pendingSelectionScrollDelay
         interaction.pendingSelectionScrollDelay = nil
@@ -302,8 +302,9 @@ extension HistoryListView {
     }
 
     func handleSelectionChange(to id: ClipboardItem.ID?, proxy: ScrollViewProxy) {
-        if interaction.suppressNextSelectionScroll {
-            interaction.suppressNextSelectionScroll = false
+        let positioned = interaction.positionedSelectionID
+        interaction.positionedSelectionID = nil
+        if let positioned, positioned == (id ?? nil) {
             interaction.lastSelectionWasRepeating = false
             interaction.pendingSelectionScrollDelay = nil
             interaction.scrollTask?.cancel()

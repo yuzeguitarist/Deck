@@ -199,7 +199,46 @@ extension DeckDataStore {
         return nil
     }
 
-    func expandSearchCacheIfNeeded(currentOffset: Int) {
+    /// Removing a row can change both the visible prefix and the page still being read.
+    /// Read them again together before advancing the cursor or publishing any rows.
+    func readSearchPage<Page>(
+        _ read: @escaping (DeckDataStore) async -> Page,
+        publish: @escaping (DeckDataStore, Page) -> Void
+    ) -> Task<Void, Never> {
+        let serial = searchSerial
+        let storageGeneration = sqlManager.currentStorageGeneration
+        let encryptedScope = sqlManager.encryptedSearchScope
+        isLoading = true
+        return Task { [weak self] in
+            guard let self else { return }
+            defer { if !Task.isCancelled { self.isLoading = false } }
+            while !Task.isCancelled && self.isPanelActive {
+                let revision = self.historyRemovalSerial
+                let page = await read(self)
+                #if DEBUG
+                await self.benchmarkBeforeSearchPublication?(serial)
+                #endif
+                guard !Task.isCancelled, self.isPanelActive, self.searchSerial == serial,
+                      self.sqlManager.currentStorageGeneration == storageGeneration,
+                      self.sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return }
+                guard self.historyRemovalSerial == revision else { continue }
+                publish(self, page)
+                return
+            }
+        }
+    }
+
+    func appendCachedSearchPage() {
+        let nextItems = searchResultsCache.dropFirst(items.count).prefix(Const.pageSize)
+        if !nextItems.isEmpty {
+            currentPage += 1
+            items.append(contentsOf: nextItems)
+            lastChangeType = .loadMore
+        }
+        hasMoreData = hasMoreSearchData
+    }
+
+    func expandSearchCacheIfNeeded() {
         guard !isLoading else { return }
         guard let context = lastSearchContext else {
             hasMoreData = false
@@ -207,7 +246,7 @@ extension DeckDataStore {
         }
 
         if context.keyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            expandFilteredListCacheIfNeeded(currentOffset: currentOffset, context: context)
+            expandFilteredListCacheIfNeeded(context: context)
             return
         }
 
@@ -220,98 +259,62 @@ extension DeckDataStore {
             return
         }
 
-        let storageGeneration = sqlManager.currentStorageGeneration
-        let encryptedScope = sqlManager.encryptedSearchScope
-        isLoading = true
         searchCacheTask?.cancel()
-        searchCacheTask = Task { [weak self] in
-            guard let self else { return }
-            defer { if !Task.isCancelled { self.isLoading = false } }
-
-            let window = await self.searchKeywordWindow(
-                context, initialLimit: nextLimit, currentOffset: currentOffset, projectFirstPage: false
+        searchCacheTask = readSearchPage { store in
+            await store.searchKeywordWindow(
+                context, initialLimit: nextLimit, currentOffset: store.items.count, projectFirstPage: false
             )
-
-            guard !Task.isCancelled else { return }
-            guard self.isPanelActive else { return }
-            guard self.lastSearchContext == context, self.sqlManager.currentStorageGeneration == storageGeneration,
-                  self.sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return }
+        } publish: { store, window in
             guard let (matches, scannedLimit) = window else {
-                self.hasMoreData = false
+                store.hasMoreData = false
                 return
             }
 
             let results = matches.items.prefix(scannedLimit)
-            guard results.count >= self.searchResultCount, results.count > currentOffset else {
-                self.hasMoreData = false
+            guard results.count >= store.searchResultCount, results.count > store.items.count else {
+                store.hasMoreData = false
                 return
             }
 
-            let visibleIDs = Set(self.items.map(\.uniqueId))
+            let visibleIDs = Set(store.items.map(\.uniqueId))
             let newResults = results.filter { !visibleIDs.contains($0.uniqueId) }
             let nextItems = Array(newResults.prefix(Const.pageSize))
-            self.searchCacheCandidateLimit = scannedLimit
-            self.searchCacheCanExpand = matches.isCut
-            self.items.append(contentsOf: nextItems)
-            self.installSearchWindow(self.items + newResults.dropFirst(nextItems.count), visible: self.items)
-            self.hasMoreData = !nextItems.isEmpty && self.hasMoreSearchData
+            store.searchCacheCandidateLimit = scannedLimit
+            store.searchCacheCanExpand = matches.isCut
+            store.items.append(contentsOf: nextItems)
+            store.installSearchWindow(store.items + newResults.dropFirst(nextItems.count), visible: store.items)
+            store.hasMoreData = !nextItems.isEmpty && store.hasMoreSearchData
             if !nextItems.isEmpty {
-                self.currentPage += 1
+                store.currentPage += 1
             }
-            self.lastChangeType = .loadMore
+            store.lastChangeType = .loadMore
         }
     }
 
-    private func expandFilteredListCacheIfNeeded(currentOffset: Int, context: SearchContext) {
+    private func expandFilteredListCacheIfNeeded(context: SearchContext) {
         guard let cursor = paginationCursor else {
             hasMoreData = false
             return
         }
 
         let scanLimit = max(searchCacheCandidateLimit, max(Const.pageSize * 200, 2000))
-        isLoading = true
         searchCacheTask?.cancel()
-        searchCacheTask = Task { [weak self] in
-            guard let self else { return }
-            defer { if !Task.isCancelled { self.isLoading = false } }
-
-            let rows = await self.sqlManager.fetchListPage(
-                filter: self.currentFilter,
+        searchCacheTask = readSearchPage { store in
+            let rows = await store.sqlManager.fetchListPage(
+                filter: store.currentFilter,
                 limit: scanLimit,
                 cursor: cursor
             )
-            let nextCursor = self.sqlManager.cursor(from: rows.last)
-            var results = await self.mapRowsToItems(rows)
-            await self.prepareLanguageRuleCacheIfNeeded(context.ruleFilters, for: results)
-            if !context.ruleFilters.isEmpty {
-                results = context.ruleFilters.apply(to: results)
-            }
-
-            guard !Task.isCancelled else { return }
-            guard self.isPanelActive else { return }
-            guard self.lastSearchContext == context else { return }
-
-            self.paginationCursor = nextCursor
-            self.searchCacheCanExpand = nextCursor != nil && rows.count == scanLimit
-            if !results.isEmpty {
-                self.searchResultsCache.append(contentsOf: results)
-            }
-
-            guard self.searchResultsCache.count > currentOffset else {
-                self.hasMoreData = self.searchCacheCanExpand
-                return
-            }
-
-            let nextItems = Array(self.searchResultsCache.dropFirst(currentOffset).prefix(Const.pageSize))
-            guard !nextItems.isEmpty else {
-                self.hasMoreData = self.searchCacheCanExpand
-                return
-            }
-
-            self.currentPage += 1
-            self.items.append(contentsOf: nextItems)
-            self.hasMoreData = self.hasMoreSearchData
-            self.lastChangeType = .loadMore
+            let nextCursor = store.sqlManager.cursor(from: rows.last)
+            let candidates = await store.mapRowsToItems(rows)
+            await store.prepareLanguageRuleCacheIfNeeded(context.ruleFilters, for: candidates)
+            return (context.ruleFilters.apply(to: candidates), nextCursor, rows.count == scanLimit)
+        } publish: { store, page in
+            let (matches, cursor, full) = page
+            store.paginationCursor = cursor
+            store.searchCacheCanExpand = cursor != nil && full
+            store.searchResultsCache.append(contentsOf: matches)
+            store.appendCachedSearchPage()
         }
     }
 

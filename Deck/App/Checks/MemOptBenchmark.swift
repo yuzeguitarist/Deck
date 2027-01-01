@@ -60,6 +60,8 @@ enum MemOptBenchmark {
             try await checkHybridPaging(manager: manager, dbPath: dbPath, active: active)
         case "paging":
             try await checkPaging(manager: manager, dbPath: dbPath)
+        case "history-mutations":
+            try await checkHistoryMutations(manager: manager)
         case "diagnostics":
             try await checkDiagnostics(storage: storage)
         case "deferred-text":
@@ -74,6 +76,10 @@ enum MemOptBenchmark {
             try await checkEncryptedSearchCache()
         case "storage-upgrade":
             try await checkStorageUpgrade(manager: manager, storage: storage)
+        case "app-intents":
+            try await checkShortcutContent(manager: manager, storage: storage)
+        case "history-transfer":
+            try await checkHistoryTransfer(manager: manager, storage: storage)
         case "key-access":
             try await checkKeyAccess(manager: manager)
         case "old-histories":
@@ -94,6 +100,8 @@ enum MemOptBenchmark {
             try await CloudSyncCheck.run()
         case "paste-queue":
             try await PasteQueueCheck.run(output: active.output)
+        case "input-lifecycle":
+            try await checkInputLifecycle(manager: manager)
         case "paste-queue-motion":
             try await PasteQueueMotionCheck.run()
         case "pasteboard-fallback":

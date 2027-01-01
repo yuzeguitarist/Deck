@@ -435,11 +435,16 @@ jobs:
           HISTORY_STRIP: ${{ contains(fromJSON(needs.changes.outputs.scenarios), 'history-strip') }}
         run: |
           scenarios=()
-          if [[ "$STORAGE" == true ]]; then scenarios+=(paging deferred-text search-quality storage-upgrade key-access key-access-later old-histories); fi
+          if [[ "$STORAGE" == true ]]; then
+            scenarios+=(paging history-mutations history-transfer app-intents input-lifecycle deferred-text
+              search-quality storage-upgrade key-access key-access-later old-histories)
+          fi
           if [[ "$HISTORY_STRIP" == true ]]; then scenarios+=(history-strip); fi
           for scenario in "${scenarios[@]}"; do
             store="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-ci.XXXXXX")"
-            env DECK_MEMOPT_STORAGE="$store" DECK_MEMOPT_SCENARIO="$scenario" \
+            mkdir "$store/home" "$store/history"
+            env HOME="$store/home" CFFIXED_USER_HOME="$store/home" DECK_MEMOPT_STORAGE="$store/history" \
+              DECK_MEMOPT_PASTEBOARD="local.deck.check.$(uuidgen)" DECK_MEMOPT_SCENARIO="$scenario" \
               "$RUNNER_TEMP/Deck.app/Contents/MacOS/Deck" | tee "$scenario.log"
             grep -qx MEMOPT_OK "$scenario.log"
           done
@@ -457,17 +462,19 @@ jobs:
               "$store/Deck.app/Contents/MacOS/Deck" | tee "$store/fallback-$disabled.log"
             grep -qx MEMOPT_OK "$store/fallback-$disabled.log"
           done
-      - name: Check rapid panel shortcuts with Settings closed
+      - name: Check panel shortcuts, history editing and storage selection
         if: contains(fromJSON(needs.changes.outputs.scenarios), 'panel')
         run: |
-          store="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-ci.XXXXXX")"
-          mkdir "$store/home" "$store/history"
-          ditto "$RUNNER_TEMP/Deck.app" "$store/Deck.app"
-          plutil -replace CFBundleIdentifier -string "local.deck.check-$(uuidgen)" "$store/Deck.app/Contents/Info.plist"
-          env HOME="$store/home" CFFIXED_USER_HOME="$store/home" DECK_MEMOPT_STORAGE="$store/history" \
-            DECK_MEMOPT_PASTEBOARD="local.deck.check.$(uuidgen)" DECK_MEMOPT_SCENARIO=panel DECK_MEMOPT_RUN=shortcuts \
-            "$store/Deck.app/Contents/MacOS/Deck" | tee "$store/shortcuts.log"
-          grep -qx MEMOPT_OK "$store/shortcuts.log"
+          for run in shortcuts history-edits; do
+            store="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-ci.XXXXXX")"
+            mkdir "$store/home" "$store/history"
+            ditto "$RUNNER_TEMP/Deck.app" "$store/Deck.app"
+            plutil -replace CFBundleIdentifier -string "local.deck.check-$(uuidgen)" "$store/Deck.app/Contents/Info.plist"
+            env HOME="$store/home" CFFIXED_USER_HOME="$store/home" DECK_MEMOPT_STORAGE="$store/history" \
+              DECK_MEMOPT_PASTEBOARD="local.deck.check.$(uuidgen)" DECK_MEMOPT_SCENARIO=panel DECK_MEMOPT_RUN="$run" \
+              "$store/Deck.app/Contents/MacOS/Deck" | tee "$store/$run.log"
+            grep -qx MEMOPT_OK "$store/$run.log"
+          done
       - name: Check every settings page and menu
         if: contains(fromJSON(needs.changes.outputs.scenarios), 'settings')
         run: |

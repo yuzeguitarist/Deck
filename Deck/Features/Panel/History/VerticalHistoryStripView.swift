@@ -18,6 +18,7 @@ final class VerticalHistoryStripView: NSView {
         var markedOrder: [Int64]
         var quickPasteNumbers: [ClipboardItem.ID: Int]
         var queuePositions: [ClipboardItem.ID: Int]
+        var edit: HistoryEdit?
         /// `uniqueId` of the item that is being dragged. An outline is in the place of its row.
         var draggedID: String?
         var showsSurvey: Bool
@@ -33,8 +34,9 @@ final class VerticalHistoryStripView: NSView {
     private static let dwellSettleInterval: TimeInterval = 0.060
     private static let surveyEstimatedHeight: CGFloat = 112
 
-    let scrollView: NSScrollView = VerticalHistoryStripScrollView()
+    let scrollView: NSScrollView = HistoryStripScrollView()
     private let document = VerticalFlippedDocumentView()
+    private var transition: HistoryEditAnimation?
     private var rows: [Int: VerticalHistoryRowView] = [:]
     private var spareRows: [VerticalHistoryRowView] = []
     private var surveyHost: NSHostingView<AnyView>?
@@ -190,9 +192,11 @@ final class VerticalHistoryStripView: NSView {
         return Self.surveyEstimatedHeight + rowSpacing
     }
 
+    private var edgeSpacing: CGFloat { Const.space4 + rowSpacing }
+
     private var itemsOriginY: CGFloat {
         guard let configuration else { return 0 }
-        return Const.space4 + configuration.topInset + rowSpacing + surveySectionHeight
+        return edgeSpacing + configuration.topInset + surveySectionHeight
     }
 
     private var contentHeight: CGFloat {
@@ -200,7 +204,7 @@ final class VerticalHistoryStripView: NSView {
         let itemsHeight = configuration.items.isEmpty
             ? 0
             : CGFloat(configuration.items.count) * pitch - rowSpacing
-        return itemsOriginY + itemsHeight + rowSpacing + configuration.bottomInset + Const.space4
+        return itemsOriginY + itemsHeight + edgeSpacing + configuration.bottomInset
     }
 
     private func frame(forIndex index: Int) -> NSRect {
@@ -230,7 +234,17 @@ final class VerticalHistoryStripView: NSView {
 
     // MARK: - Updates
 
+    func visibleViews(for ids: Set<Int64>) -> [NSView] {
+        rows.values.compactMap { row in
+            guard let id = row.currentItem?.id, ids.contains(id), row.frame.intersects(scrollView.contentView.bounds) else { return nil }
+            return row
+        }
+    }
+
     func update(_ configuration: Configuration) {
+        let edit = configuration.edit?.after(self.configuration?.edit)
+        let movement = HistoryEditAnimation(edit, in: scrollView, cells: rows) { $0.currentItem?.id }
+        if let movement { transition = movement }
         let oldItems = self.configuration?.items ?? []
         let oldCompact = self.configuration?.isCompact
         let oldDraggedID = self.configuration?.draggedID
@@ -265,7 +279,15 @@ final class VerticalHistoryStripView: NSView {
             configureRow(row, at: index, configuration: configuration, allowAsyncLoad: allowAsync)
         }
 
+        if let focus = edit?.visibleSelection(in: configuration.items).last {
+            scroll(toID: focus, anchor: .reveal, animated: false)
+        }
         refreshVisible()
+        movement?.play(in: scrollView, pitch: pitch, cells: rows, id: { $0.currentItem?.id }) { [weak self, weak movement] in
+            guard let self, let movement, self.transition === movement else { return }
+            self.transition = nil
+            self.refreshVisible()
+        }
         if let oldDraggedID, oldDraggedID != configuration.draggedID, let row = rows.values.first(where: { $0.currentItem?.uniqueId == oldDraggedID }) {
             DragPlaceholderView.bringBack(row)
         }
@@ -369,6 +391,7 @@ final class VerticalHistoryStripView: NSView {
         guard first <= last else { return }
 
         for (idx, row) in rows where idx < first || idx > last || idx >= count {
+            if transition?.keeps(row.currentItem?.id) == true { continue }
             if hoveredRowIndex == idx { hoveredRowIndex = nil }
             retire(row)
             rows[idx] = nil
@@ -507,7 +530,7 @@ final class VerticalHistoryStripView: NSView {
         let width = max(40, bounds.width - Const.space8 * 2)
         host.frame = NSRect(
             x: Const.space8,
-            y: Const.space4 + configuration.topInset + rowSpacing,
+            y: edgeSpacing + configuration.topInset,
             width: width,
             height: Self.surveyEstimatedHeight
         )
@@ -516,7 +539,7 @@ final class VerticalHistoryStripView: NSView {
     // MARK: - Scrolling to an Item
 
     enum Anchor {
-        case top, center, bottom
+        case top, center, bottom, reveal
     }
 
     func scrollToTop(animated: Bool) {
@@ -537,6 +560,11 @@ final class VerticalHistoryStripView: NSView {
         case .top: rowRect.minY - configuration.topInset
         case .center: rowRect.midY - viewHeight * 0.5
         case .bottom: rowRect.maxY - viewHeight * 0.74
+        case .reveal:
+            HistoryViewportPagingPolicy.origin(
+                revealing: (rowRect.minY - configuration.topInset - edgeSpacing)...(rowRect.maxY + configuration.bottomInset + edgeSpacing),
+                in: clip.bounds.minY...clip.bounds.maxY
+            )
         }
         scroll(toY: targetY, animated: animated)
     }
@@ -564,8 +592,4 @@ final class VerticalHistoryStripView: NSView {
 
 private final class VerticalFlippedDocumentView: NSView {
     override var isFlipped: Bool { true }
-}
-
-private final class VerticalHistoryStripScrollView: NSScrollView {
-    override class var isCompatibleWithResponsiveScrolling: Bool { false }
 }

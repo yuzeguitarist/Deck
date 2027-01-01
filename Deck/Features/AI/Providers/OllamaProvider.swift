@@ -28,14 +28,24 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
     /// What the model is loaded with: Ollama takes a few thousand tokens unless it is told otherwise and
     /// silently drops the beginning of anything longer. Larger windows take memory the Mac may not have.
     var contextWindowSize: Int {
-        min(AIModelLimits.window(of: .ollama, model: currentModel, usual: 16_384), 32_768)
+        contextWindow(for: currentModel)
+    }
+
+    private func contextWindow(for model: String) -> Int {
+        min(AIModelLimits.window(of: .ollama, model: model, usual: 16_384), 32_768)
     }
 
     var isConfigured: Bool {
+        (try? destination()) != nil
+    }
+
+    private func destination() throws -> (url: URL, model: String) {
         let config = AIProviderConfiguration.fromUserDefaults()
-        let hasURL = (try? AIEndpoint.url(baseURL: config.ollamaBaseURL, path: "api/chat", ollama: true)) != nil
-        let hasModel = !currentModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return hasURL && hasModel
+        let model = config.model(for: .ollama).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !model.isEmpty else {
+            throw AIProviderError.notConfigured(NSLocalizedString("未选择模型。请在 AI 设置中选择模型。", comment: "AI error: no model is chosen"))
+        }
+        return (try AIEndpoint.url(baseURL: config.ollamaBaseURL, path: "api/chat", ollama: true), model)
     }
 
     func sendMessage(
@@ -79,8 +89,8 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
     /// Has Ollama load the model, which can take longer than the answer. It loads it once more when the
     /// size of the context is another one, so that is the same as in a request.
     func prepare() async {
-        guard let url = try? AIEndpoint.url(baseURL: AIProviderConfiguration.fromUserDefaults().ollamaBaseURL, path: "api/chat", ollama: true),
-              var request = try? chatRequest(to: url, model: currentModel, messages: [], tools: []) else { return }
+        guard let (url, model) = try? destination(),
+              var request = try? chatRequest(to: url, model: model, messages: [], tools: []) else { return }
         request.timeoutInterval = 60
         _ = try? await session.data(for: request)
     }
@@ -91,9 +101,10 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
 
     func checkConnection() async -> Bool {
         let config = AIProviderConfiguration.fromUserDefaults()
+        let model = config.model(for: .ollama)
         do {
             let models = try await AIModelDiscovery(session: session).models(provider: .ollama, baseURL: config.ollamaBaseURL, apiKey: AIKeychainService.shared.getAPIKey(for: .ollama) ?? "")
-            return models.contains(config.ollamaModel) || models.contains(config.ollamaModel + ":latest")
+            return models.contains(model) || models.contains(model + ":latest")
         } catch {
             return false
         }
@@ -117,16 +128,10 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
         streamToUI: Bool,
         continuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation?
     ) async throws -> (text: String, toolCalls: [AIToolCall]) {
-        let config = AIProviderConfiguration.fromUserDefaults()
-        guard !config.ollamaModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw AIProviderError.notConfigured(NSLocalizedString("未选择模型。请在 AI 设置中选择模型。", comment: "AI error: no model is chosen"))
-        }
-        let url = try AIEndpoint.url(baseURL: config.ollamaBaseURL, path: "api/chat", ollama: true)
+        let (url, model) = try destination()
         var messagesPayload = ollamaMessagePayloads(from: messages)
         var accumulatedText = ""
         var executedToolCalls: [AIToolCall] = []
-        let runID = UUID().uuidString
-        var toolCallCounter = 0
 
         do {
             let room = roomWithinAnswer(instructions: "", tools: tools)
@@ -136,7 +141,7 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
 
                 let once = try await streamChatOnce(
                     url: url,
-                    model: currentModel,
+                    model: model,
                     messagesPayload: messagesPayload,
                     tools: round < AIAgentLoopControl.maxToolLoopIterations ? tools : [],
                     streamToUI: streamToUI,
@@ -148,12 +153,7 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
                     accumulatedText.append(contentsOf: once.text)
                 }
 
-                let parsedToolCalls = parseToolCalls(
-                    once.rawToolCalls,
-                    runID: runID,
-                    counter: &toolCallCounter
-                )
-
+                let parsedToolCalls = parseToolCalls(once.rawToolCalls)
                 if parsedToolCalls.isEmpty {
                     return (accumulatedText.trimmingCharacters(in: .whitespacesAndNewlines), executedToolCalls)
                 }
@@ -205,7 +205,7 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
             "model": model,
             "messages": messages,
             "stream": true,
-            "options": ["num_ctx": contextWindowSize]
+            "options": ["num_ctx": contextWindow(for: model)]
         ]
         if !tools.isEmpty {
             payload["tools"] = tools.map { $0.openAIToolPayload() }
@@ -381,20 +381,11 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
         return false
     }
 
-    private func parseToolCalls(
-        _ rawCalls: [[String: Any]],
-        runID: String,
-        counter: inout Int
-    ) -> [AIToolCall] {
+    private func parseToolCalls(_ rawCalls: [[String: Any]]) -> [AIToolCall] {
         rawCalls.compactMap { raw in
+            let id = toolCallID(raw) ?? UUID().uuidString
             if let function = raw["function"] as? [String: Any],
                let name = normalizedNonEmptyString(from: function["name"]) {
-                let id = resolveToolCallID(
-                    raw: raw,
-                    function: function,
-                    runID: runID,
-                    counter: &counter
-                )
                 var params: [String: AIJSONValue] = [:]
                 if let rawArgString = function["arguments"] as? String {
                     params = AIToolCall.parseOpenAIArguments(rawArgString)
@@ -409,12 +400,6 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
             }
 
             if let name = normalizedNonEmptyString(from: raw["name"]) {
-                let id = resolveToolCallID(
-                    raw: raw,
-                    function: nil,
-                    runID: runID,
-                    counter: &counter
-                )
                 let params: [String: AIJSONValue]
                 if let rawArgObject = raw["arguments"] as? [String: Any] {
                     params = rawArgObject.mapValues { AIJSONValue.from(any: $0) }
@@ -429,35 +414,6 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
             }
             return nil
         }
-    }
-
-    private func resolveToolCallID(
-        raw: [String: Any],
-        function: [String: Any]?,
-        runID: String,
-        counter: inout Int
-    ) -> String {
-        if let value = normalizedNonEmptyString(from: raw["id"]) {
-            return value
-        }
-        if let value = normalizedNonEmptyString(from: raw["call_id"]) {
-            return value
-        }
-        if let function,
-           let value = normalizedNonEmptyString(from: function["id"]) {
-            return value
-        }
-        if let function,
-           let index = intValue(any: function["index"]) {
-            return "\(runID):\(index)"
-        }
-        if let index = intValue(any: raw["index"]) {
-            return "\(runID):\(index)"
-        }
-
-        let id = "\(runID):\(counter)"
-        counter += 1
-        return id
     }
 
     private func buildAssistantMessagePayload(
@@ -488,93 +444,35 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
         into allCalls: inout [[String: Any]],
         toolArgumentFragmentBuffers: inout [Int: String]
     ) {
-        for (offset, call) in incoming.enumerated() {
-            if let stableKey = stableToolCallKey(call),
-               let idx = allCalls.firstIndex(where: { stableToolCallKey($0) == stableKey }) {
-                mergeToolCallAt(
-                    index: idx,
-                    incoming: call,
-                    allCalls: &allCalls,
-                    toolArgumentFragmentBuffers: &toolArgumentFragmentBuffers
-                )
+        for call in incoming {
+            guard let key = toolCallKey(call),
+                  let index = allCalls.firstIndex(where: { toolCallKey($0) == key }) else {
+                allCalls.append(call)
                 continue
             }
-
-            if let name = toolCallFunctionName(call) {
-                let matchingIndexes = allCalls.enumerated().compactMap { idx, existing -> Int? in
-                    guard stableToolCallKey(existing) == nil else { return nil }
-                    return toolCallFunctionName(existing) == name ? idx : nil
-                }
-                if matchingIndexes.count == 1, let idx = matchingIndexes.first {
-                    mergeToolCallAt(
-                        index: idx,
-                        incoming: call,
-                        allCalls: &allCalls,
-                        toolArgumentFragmentBuffers: &toolArgumentFragmentBuffers
-                    )
-                    continue
-                }
-            }
-
-            if incoming.count == allCalls.count, offset < allCalls.count {
-                mergeToolCallAt(
-                    index: offset,
-                    incoming: call,
-                    allCalls: &allCalls,
-                    toolArgumentFragmentBuffers: &toolArgumentFragmentBuffers
-                )
-                continue
-            }
-
-            allCalls.append(call)
+            allCalls[index] = mergeToolCall(
+                existing: allCalls[index], incoming: call, argumentFragmentBuffer: &toolArgumentFragmentBuffers[index]
+            )
         }
     }
 
-    private nonisolated func mergeToolCallAt(
-        index: Int,
-        incoming: [String: Any],
-        allCalls: inout [[String: Any]],
-        toolArgumentFragmentBuffers: inout [Int: String]
-    ) {
-        var buffer = toolArgumentFragmentBuffers[index]
-        allCalls[index] = mergeToolCall(
-            existing: allCalls[index],
-            incoming: incoming,
-            argumentFragmentBuffer: &buffer
-        )
-        if let buffer, !buffer.isEmpty {
-            toolArgumentFragmentBuffers[index] = buffer
-        } else {
-            toolArgumentFragmentBuffers[index] = nil
-        }
+    /// An index joins fragments in one response. Only the provider's ID identifies a call beyond it.
+    private nonisolated enum ToolCallKey: Equatable {
+        case id(String)
+        case index(Int)
     }
 
-    private nonisolated func toolCallFunctionName(_ call: [String: Any]) -> String? {
-        if let function = call["function"] as? [String: Any] {
-            return normalizedNonEmptyString(from: function["name"])
-        }
-        return normalizedNonEmptyString(from: call["name"])
+    private nonisolated func toolCallID(_ call: [String: Any]) -> String? {
+        let function = call["function"] as? [String: Any]
+        return normalizedNonEmptyString(from: call["id"])
+            ?? normalizedNonEmptyString(from: call["call_id"])
+            ?? normalizedNonEmptyString(from: function?["id"])
     }
 
-    private nonisolated func stableToolCallKey(_ call: [String: Any]) -> String? {
-        if let id = normalizedNonEmptyString(from: call["id"]) {
-            return "id:\(id)"
-        }
-        if let callID = normalizedNonEmptyString(from: call["call_id"]) {
-            return "call_id:\(callID)"
-        }
-        if let function = call["function"] as? [String: Any] {
-            if let id = normalizedNonEmptyString(from: function["id"]) {
-                return "function_id:\(id)"
-            }
-            if let index = intValue(any: function["index"]) {
-                return "index:\(index)"
-            }
-        }
-        if let index = intValue(any: call["index"]) {
-            return "raw_index:\(index)"
-        }
-        return nil
+    private nonisolated func toolCallKey(_ call: [String: Any]) -> ToolCallKey? {
+        if let id = toolCallID(call) { return .id(id) }
+        let function = call["function"] as? [String: Any]
+        return (intValue(any: function?["index"]) ?? intValue(any: call["index"])).map(ToolCallKey.index)
     }
 
     private nonisolated func mergeToolCall(

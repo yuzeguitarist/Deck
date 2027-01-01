@@ -96,7 +96,7 @@ extension PasteQueueCheck {
             "Deferred single paste staging failed"
         )
         expect(
-            ClipboardService.shared.pasteJoinedPlainText(tempTextAll, items: [storedAll], recordInHistory: true, deferBookkeeping: true),
+            ClipboardService.shared.pasteJoinedPlainText([storedAll], transient: false),
             "Deferred Paste All staging failed"
         )
         try await Task.sleep(for: .milliseconds(200))
@@ -115,7 +115,7 @@ extension PasteQueueCheck {
             recordInHistory: true,
             expectedChangeCount: nil
         )
-        ClipboardService.shared.commitQueuedPasteAllBookkeeping(for: [storedAll], recordInHistory: true)
+        ClipboardService.shared.commitPasteBookkeeping(for: storedAll)
         try await Task.sleep(for: .milliseconds(250))
         let persistedAfterCommit = await DeckSQLManager.shared.fetchAll(limit: 50)
         expect(

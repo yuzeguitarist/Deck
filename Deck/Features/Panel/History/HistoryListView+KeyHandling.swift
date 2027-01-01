@@ -284,7 +284,7 @@ extension HistoryListView {
             // Only handle if no modifier keys (except shift) are pressed
             let modifiers = event.modifierFlags.intersection([.command, .control, .option])
             if modifiers.isEmpty,
-               KeyCode.specialKeyMap[event.keyCode] == nil,
+               KeyboardShortcut.specialKeyLabel(for: event) == nil,
                let chars = event.characters,
                !chars.isEmpty {
                 guard let char = chars.first else { return nil }
@@ -371,6 +371,10 @@ extension HistoryListView {
         guard vm.focusArea == .history else {
             log.debug("focusArea is not .history (\(vm.focusArea)), passing event through")
             return event
+        }
+
+        if commandKey == "z", !vm.isShowingDeleteConfirm, undoDeletion() {
+            return nil
         }
 
         if hasOnlyControlModifier(event) {
@@ -530,8 +534,7 @@ extension HistoryListView {
         let newId = items[newIndex].id
         interaction.lastSelectionWasRepeating = isRepeating
         if extending {
-            extendSelection(to: items[newIndex], asRange: true)
-            interaction.suppressNextSelectionScroll = false
+            extendSelection(to: items[newIndex], asRange: true, scrolls: true)
         } else {
             clearMarks()
             selectedId = newId

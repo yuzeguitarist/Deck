@@ -32,7 +32,7 @@ actor HistoryLink {
     /// Clips that wait for nothing but their data.
     var awaitedBlobs: Set<String> = []
     /// Data that has arrived for them.
-    var arrivedBlobs: [String: Arrival] = [:]
+    var arrivedBlobs: [String: (stamp: Stamp, data: Arrival)] = [:]
     /// Which clips get their data now, and when those whose data was not there are asked for again.
     var fetches = BlobFetches()
     /// Set when the replica has all that is in iCloud: a tag that is missing then no longer exists.

@@ -23,6 +23,7 @@ extension DeckDataStore {
     }
 
     private func handleMemoryPressure(_ event: DispatchSource.MemoryPressureEvent) {
+        panelEdits.discardUndo()
         // Only drop UI items when panel is not active to avoid breaking the visible UI.
         if !isPanelActive && (event.contains(.warning) || event.contains(.critical)) {
             releaseMemory()
@@ -249,6 +250,7 @@ extension DeckDataStore {
         } else {
             isPanelPresenting = false
             isPanelActive = false
+            panelEdits.discardUndo()
             SemanticSearchService.shared.setPanelActive(active)
             cancelPreparedSnapshot()
             trimForInactivePanel()
@@ -335,6 +337,7 @@ extension DeckDataStore {
     }
 
     func cancelInFlightTasksForReset() {
+        panelEdits.discardUndo()
         historyResetSerial &+= 1
         captureCountRefresh?.task.cancel()
         captureCountRefresh = nil
@@ -343,14 +346,13 @@ extension DeckDataStore {
     }
 
     func applyLiveInsert(_ savedItem: ClipboardItem) {
-        items.removeAll { $0.uniqueId == savedItem.uniqueId }
-        items.insert(savedItem, at: 0)
-        if items.count > Const.pageSize, !keepsListPosition {
-            items = Array(items.prefix(Const.pageSize))
-        }
-        hasMoreData = hasMoreData || totalCount > items.count || items.count >= Const.pageSize
-        hasNewerDataBeforeCurrentWindow = false
-        lastChangeType = keepsListPosition ? .update : .reset
+        let keepPosition = keepsListPosition || hasNewerDataBeforeCurrentWindow
+        let merged = merging([savedItem], into: items, hasNewer: hasNewerDataBeforeCurrentWindow, hasOlder: !items.isEmpty && hasMoreData)
+        items = keepPosition ? merged : Array(merged.prefix(Const.pageSize))
+        paginationCursor = sqlManager.cursor(from: items.last)
+        if !keepPosition { currentPage = 0 }
+        hasMoreData = hasMoreData || merged.count > items.count || (!hasNewerDataBeforeCurrentWindow && totalCount > items.count)
+        lastChangeType = keepPosition ? .update : .reset
         updateRecentItemsCache(with: savedItem)
         recordPresentationLiveInsert(savedItem)
     }
@@ -358,11 +360,8 @@ extension DeckDataStore {
     func recordPresentationLiveInsert(_ savedItem: ClipboardItem) {
         guard isPanelPresenting || isPreparingInitialPresentation || preparedSnapshot != nil else { return }
 
-        presentationLiveInserts.removeAll { $0.uniqueId == savedItem.uniqueId }
-        presentationLiveInserts.insert(savedItem, at: 0)
-        if presentationLiveInserts.count > Const.pageSize {
-            presentationLiveInserts = Array(presentationLiveInserts.prefix(Const.pageSize))
-        }
+        presentationLiveInserts = Array(merging([savedItem], into: presentationLiveInserts, hasNewer: false, hasOlder: false)
+            .prefix(Const.pageSize))
 
         guard let snapshot = preparedSnapshot, snapshot.source == presentationSource else { return }
         let mergedItems = mergePresentationLiveInserts(into: snapshot.items)
@@ -371,30 +370,15 @@ extension DeckDataStore {
             items: mergedItems,
             totalCount: max(snapshot.totalCount, totalCount, mergedItems.count),
             hasMoreData: snapshot.hasMoreData || totalCount > mergedItems.count,
-            cursor: snapshot.cursor
+            cursor: sqlManager.cursor(from: mergedItems.last)
         )
     }
 
     private func mergePresentationLiveInserts(into baseItems: [ClipboardItem]) -> [ClipboardItem] {
         guard !presentationLiveInserts.isEmpty else { return baseItems }
 
-        var seen = Set<String>()
-        var merged: [ClipboardItem] = []
-        merged.reserveCapacity(min(Const.pageSize, presentationLiveInserts.count + baseItems.count))
-
-        for item in presentationLiveInserts {
-            guard seen.insert(item.uniqueId).inserted else { continue }
-            merged.append(item)
-            if merged.count >= Const.pageSize { return merged }
-        }
-
-        for item in baseItems {
-            guard seen.insert(item.uniqueId).inserted else { continue }
-            merged.append(item)
-            if merged.count >= Const.pageSize { break }
-        }
-
-        return merged
+        return Array(merging(presentationLiveInserts, into: baseItems, hasNewer: false, hasOlder: !baseItems.isEmpty && totalCount > baseItems.count)
+            .prefix(Const.pageSize))
     }
 
     private func releaseMemory() {

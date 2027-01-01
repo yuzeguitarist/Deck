@@ -10,13 +10,8 @@ struct HistoryListView: View {
     @State var selectedId: ClipboardItem.ID?
     @State var showPreviewId: ClipboardItem.ID?
     @State var isPreviewOpen: Bool = false  // Track if preview was manually opened
-    @State var itemToDelete: ClipboardItem?
-    /// Context-aware reordered snapshot.
-    ///
-    /// IMPORTANT: Do not keep this as a mirror of `dataStore.items` when reordering is disabled.
-    /// If `orderedItems` shares the same storage with `dataStore.items`, every pagination append
-    /// can trigger an expensive Copy-on-Write full-buffer copy, spiking CPU and peak memory.
-    @State var orderedItems: [ClipboardItem] = []
+    /// Keep a second array only when context ranking is active, so pagination can append in place.
+    @State var rankedHistory: DeckDataStore.HistorySnapshot?
     @State var contextSnapshot: ContextAwareService.RankingSnapshot?
     @State var workspaceObserver: NSObjectProtocol?
     @State var interaction = HistoryListInteractionState()
@@ -24,9 +19,8 @@ struct HistoryListView: View {
     @State var pagingReadyPublication: UInt64?
     @State var deferredPagingPublication: UInt64?
     @State var keyboardHandlerKey = "historyNavigation-\(UUID().uuidString)"
-    @State var horizontallyBlurringItemIDs: Set<Int64> = []
-    @State var horizontallyFadingItemIDs: Set<Int64> = []
-    @State var horizontallyCollapsingItemIDs: Set<Int64> = []
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @State var historyEdit: HistoryEdit?
     @State var isFeedbackSurveyCardBlurring = false
     @State var isFeedbackSurveyCardFading = false
     @State var isFeedbackSurveyCardCollapsing = false
@@ -86,14 +80,19 @@ struct HistoryListView: View {
         if dataStore.lastChangeType == .listTail || dataStore.lastChangeType == .loadPrevious {
             return dataStore.items
         }
-        if DeckUserDefaults.contextAwareEnabled {
-            // Fallback: if the synchronous refresh has not finished, use the original list.
-            // If the context snapshot is stale, do not show the previous context's order, to avoid a jump on the first frame.
-            guard contextSnapshot != nil,
-                  interaction.appliedSearchPublication == dataStore.searchPublicationSerial else { return dataStore.items }
-            return orderedItems.isEmpty ? dataStore.items : orderedItems
+        if DeckUserDefaults.contextAwareEnabled, let rankedHistory, !rankedHistory.items.isEmpty,
+           rankedHistory.searchPublication == dataStore.searchPublicationSerial {
+            return rankedHistory.items
         }
         return dataStore.items
+    }
+
+    var activeHistoryEdit: HistoryEdit? {
+        guard let historyEdit, dataStore.isPanelActive,
+              historyEdit.publication == dataStore.searchPublicationSerial else { return nil }
+        // A ranked list may still show the previous order for one update.
+        if let removed = historyEdit.removing, displayItems.contains(where: { $0.id == removed }) { return nil }
+        return historyEdit
     }
 
     /// The order in which an item of several selected ones is pasted.
@@ -123,6 +122,7 @@ struct HistoryListView: View {
     }
     
     var body: some View {
+        let preview = showPreviewId.flatMap { id in dataStore.items.first { $0.id == id } }
         Group {
             // Bottom bar:
             // - Vertical mode: queue bar and action bar are mutually exclusive (same slot)
@@ -175,6 +175,9 @@ struct HistoryListView: View {
             updateAdaptiveInitialPageSizeHint()
             reevaluateAutomaticPagingIfNeeded()
         }
+        .onChange(of: activeHistoryEdit?.id) { _, edit in
+            if edit != nil { historyEdit = nil }
+        }
         .onChange(of: selectedId) { _, newId in
             vm.focusedHistoryItemID = newId ?? nil
         }
@@ -187,7 +190,8 @@ struct HistoryListView: View {
                 updateAdaptiveInitialPageSizeHint()
                 reevaluateAutomaticPagingIfNeeded()
             } else {
-                orderedItems = []
+                historyEdit = nil
+                rankedHistory = nil
                 contextSnapshot = nil
                 interaction.lastVisibleRange = nil
                 clearMarks()
@@ -221,9 +225,9 @@ struct HistoryListView: View {
         .onChange(of: dataStore.historySelectionUpdate) { _, _ in
             handleItemsChanged()
         }
-        .onChange(of: showPreviewId) { _, newId in
-            if let id = newId, let item = dataStore.items.first(where: { $0.id == id }) {
-                PreviewWindowController.shared.show(item: item, relativeTo: MainWindowController.shared.window)
+        .onChange(of: preview.map(ObjectIdentifier.init)) { _, _ in
+            if let preview {
+                PreviewWindowController.shared.show(item: preview, relativeTo: MainWindowController.shared.window)
             } else if PreviewWindowController.isInitialized {
                 PreviewWindowController.shared.hide()
             }
@@ -250,7 +254,6 @@ struct HistoryListView: View {
                 workspaceObserver = nil
             }
             resetPreviewState()
-            itemToDelete = nil
             vm.focusedHistoryItemID = nil
             vm.isShowingDeleteConfirm = false
         }

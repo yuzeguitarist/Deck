@@ -4,14 +4,6 @@ import Foundation
 import AppKit
 
 extension HistoryListView {
-    func hasSameItemOrder(_ lhs: [ClipboardItem], _ rhs: [ClipboardItem]) -> Bool {
-        guard lhs.count == rhs.count else { return false }
-        for idx in lhs.indices where lhs[idx].id != rhs[idx].id {
-            return false
-        }
-        return true
-    }
-
     func refreshDisplayItems(
         usePreAppContext: Bool = false,
         snapshotOverride: ContextAwareService.RankingSnapshot? = nil,
@@ -26,10 +18,8 @@ extension HistoryListView {
             }
         }
 
-        guard DeckUserDefaults.contextAwareEnabled else {
-            // No reordering needed. Keep `orderedItems` empty to avoid sharing storage with
-            // `dataStore.items` (prevents COW full-array copies during pagination appends).
-            orderedItems = []
+        guard DeckUserDefaults.contextAwareEnabled, trimmedQuery.isEmpty, !pasteQueue.isQueueMode else {
+            rankedHistory = nil
             contextSnapshot = nil
             if shouldLogSearch {
                 let preview = dataStore.items.prefix(10).compactMap { $0.id }.map(String.init).joined(separator: ", ")
@@ -40,33 +30,6 @@ extension HistoryListView {
             return
         }
 
-        if !trimmedQuery.isEmpty {
-            // Searching: use DB order directly; avoid mirroring `dataStore.items`.
-            orderedItems = []
-            contextSnapshot = nil
-            if shouldLogSearch {
-                let preview = dataStore.items.prefix(10).compactMap { $0.id }.map(String.init).joined(separator: ", ")
-                if !preview.isEmpty {
-                    log.debug("UI display items (top10 ids): [\(preview)]")
-                }
-            }
-            return
-        }
-        
-        if pasteQueue.isQueueMode {
-            // In queue mode context reordering is disabled to keep chronological order
-            // Avoid mirroring `dataStore.items` to prevent COW full-array copies.
-            orderedItems = []
-            contextSnapshot = nil
-            if shouldLogSearch {
-                let preview = dataStore.items.prefix(10).compactMap { $0.id }.map(String.init).joined(separator: ", ")
-                if !preview.isEmpty {
-                    log.debug("UI display items (top10 ids): [\(preview)]")
-                }
-            }
-            return
-        }
-        
         let previousCachedTypes = contextSnapshot?.preferredTypes.joined(separator: ",") ?? "nil"
         let snapshot: ContextAwareService.RankingSnapshot?
         if let snapshotOverride {
@@ -97,11 +60,7 @@ extension HistoryListView {
         }
 
         guard let snapshot else {
-            // No mapping for current context: keep DB order.
-            // IMPORTANT: Do not mirror dataStore.items here; it would share storage and trigger
-            // expensive full-buffer Copy-on-Write when pagination appends new items.
-            orderedItems = []
-
+            rankedHistory = nil
             if allowSelectionRepair,
                let current = selectedId,
                !dataStore.items.contains(where: { $0.id == current }) {
@@ -110,14 +69,8 @@ extension HistoryListView {
             return
         }
         
-        let reordered = ContextAwareService.shared.reorderItems(
-            dataStore.items,
-            snapshot: snapshot
-        )
-        
-        if !hasSameItemOrder(orderedItems, reordered) {
-            orderedItems = reordered
-        }
+        let orderedItems = ContextAwareService.shared.reorderItems(dataStore.items, snapshot: snapshot)
+        rankedHistory = .init(searchPublication: dataStore.searchPublicationSerial, items: orderedItems)
         if log.isEnabled(.debug) {
             let topReordered = orderedItems.prefix(9).map { $0.itemType.rawValue }.joined(separator: ",")
             log.debug("ContextAware reordered top9 types: \(topReordered)")
@@ -134,8 +87,8 @@ extension HistoryListView {
         
         if allowSelectionRepair,
            let current = selectedId,
-           !reordered.contains(where: { $0.id == current }) {
-            selectedId = reordered.first?.id
+           !orderedItems.contains(where: { $0.id == current }) {
+            selectedId = orderedItems.first?.id
         }
 
     }

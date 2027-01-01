@@ -39,6 +39,7 @@ These work in any app. Queue-paste, Paste Stack, and typing-paste shortcuts can 
 | **⌘1** to **⌘9** * | Paste item 1 to 9. The modifier can be **⌥** or **⌃**. |
 | **Space** | Open or close the preview. |
 | **⌫** | Delete the selected items. Deck asks before deleting several. |
+| **⌘Z** | Undo the last deletion while the history list has focus. Repeat before closing the panel to undo earlier deletions. |
 | **⌘C** | Copy the selected items and close the panel, or the text selected in an image preview. |
 | **Tab** **⇧Tab** | Switch to the next or previous category chip. |
 | **⌘F** | Move to the search field and select its text. |

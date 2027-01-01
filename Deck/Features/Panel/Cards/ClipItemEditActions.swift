@@ -68,12 +68,22 @@ enum ClipItemEditing {
             monospaced: item.itemType == .code,
             place: { size in placement(of: size, over: panelWindow) },
             level: NSWindow.Level((panelWindow?.level.rawValue ?? NSWindow.Level.normal.rawValue) + 1),
-            save: { await DeckDataStore.shared.replaceText(of: item, with: $0) },
+            save: saveAction(for: item),
             onClose: {
                 panel.setOverlayActive(false)
                 if let panelWindow, panelWindow.isVisible { panelWindow.makeKeyAndOrderFront(nil) }
             }
         )
+    }
+
+    static func saveAction(for item: ClipboardItem) -> (String) async -> Bool {
+        var current = item
+        return { text in
+            guard let saved = await DeckDataStore.shared.replaceText(of: current, with: text) else { return false }
+            // An edit can merge into another clip. Further typing belongs to the surviving row.
+            current = saved
+            return true
+        }
     }
 
     /// Where previews appear: above the horizontal panel, beside the vertical one.

@@ -24,6 +24,8 @@ final class DeckDataStore {
     @ObservationIgnored
     var historyResetSerial: UInt64 = 0
     @ObservationIgnored
+    var historyRemovalSerial: UInt64 = 0
+    @ObservationIgnored
     private var historyCountRequestSerial: UInt64 = 0
     @ObservationIgnored
     private var historyCountAppliedSerial: UInt64 = 0
@@ -65,13 +67,18 @@ final class DeckDataStore {
     var currentRuleFilters: SearchRuleFilters = .init()
     var searchTask: Task<Void, Error>?
     var isSearchResultPending: Bool { searchTask != nil }
-    struct HistorySelectionUpdate: Equatable {
+    struct HistorySnapshot: Equatable {
         let searchPublication: UInt64
         let items: [ClipboardItem]
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            // A replacement may carry new source metadata even when the row and content IDs match.
+            lhs.searchPublication == rhs.searchPublication && lhs.items.elementsEqual(rhs.items, by: ===)
+        }
     }
     var searchPublicationSerial: UInt64 = 0
-    var historySelectionUpdate: HistorySelectionUpdate {
-        HistorySelectionUpdate(searchPublication: searchPublicationSerial, items: items)
+    var historySelectionUpdate: HistorySnapshot {
+        HistorySnapshot(searchPublication: searchPublicationSerial, items: items)
     }
     /// Generation of the current search and list-navigation work.
     @ObservationIgnored
@@ -127,6 +134,7 @@ final class DeckDataStore {
     @ObservationIgnored
     var searchWriterMapNeedsTrim = false
     let sqlManager = DeckSQLManager.shared
+    @ObservationIgnored let panelEdits = PanelHistoryEdits()
     /// Follows the history to its new protection, while the old key still exists.
     @ObservationIgnored
     var encryptionChanged: (() async -> Void)?

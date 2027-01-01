@@ -80,6 +80,7 @@ final class SecurityService {
     }
 
     private func lock() {
+        DeckDataStore.shared.panelEdits.discardUndo()
         resetAuthentication()
         forgetting?.cancel()
         // Copies and sync go on and need the keys now and then.

@@ -36,8 +36,9 @@ final class HistoryListInteractionState {
     var pendingSelectionScrollDelay: TimeInterval?
     var lastVimKeyCode: UInt16 = 0
     var lastVimKeyTime: Date = .distantPast
-    var suppressNextSelectionScroll = false
-    var suppressNextItemsChangeSelection = false
+    /// Only this selection has already been positioned by the edit or a pointer gesture.
+    var positionedSelectionID: Int64?
+    var restoredSelection: HistoryEdit?
     var lastVisibleRange: ClosedRange<Int>?
 
     func resetRoutedScroll() {

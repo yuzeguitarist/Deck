@@ -25,7 +25,8 @@ extension DeckSQLManager {
     }
 
     struct DeletionResult: Sendable {
-        let count: Int
+        let ids: Set<Int64>
+        var count: Int { ids.count }
         let blobPaths: [String]
         let storageDirectory: URL?
     }
@@ -418,9 +419,9 @@ extension DeckSQLManager {
             let expired = table.filter(Col.ts < cutoff && Col.tagId == -1)
             // An empty retention pass only needs an indexed read.
             guard try db.scalar(expired.select(Col.id).exists) else {
-                return DeletionResult(count: 0, blobPaths: [], storageDirectory: nil)
+                return DeletionResult(ids: [], blobPaths: [], storageDirectory: nil)
             }
-            let deletion = try Self.deleteRows(expired, using: db, isUpkeep: true)
+            let deletion = try self.deleteRows(expired, using: db, isUpkeep: true)
             if deletion.count > 0 {
                 self.invalidateSearchCache()
             }

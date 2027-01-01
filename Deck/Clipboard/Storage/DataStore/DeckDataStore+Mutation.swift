@@ -23,6 +23,7 @@ extension DeckDataStore {
         }
 
         var cleanedAfterMigrate = true
+        panelEdits.discardUndo()
         let success = await sqlManager.migrateEncryption(encrypt: encrypt, using: key) { [weak self] migrationKey in
             guard let self else { return false }
             cleanedAfterMigrate = await HistoryThumbnailStore.removeAllAndWait()
@@ -81,35 +82,73 @@ extension DeckDataStore {
     ) async -> Bool {
         let trimmed = uniqueId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
+        return await deleteOutsidePanel(.clip(trimmed), isUpkeep: isUpkeep, canBeginDeletion: canBeginDeletion)
+    }
 
-        if let item = items.first(where: { $0.uniqueId == trimmed }) {
-            guard let id = item.id else {
-                await log.warn("deleteItemByUniqueId: missing id for uniqueId=\(trimmed)")
-                return false
+    nonisolated enum DeletionTarget: Sendable {
+        case row(Int64)
+        case clip(String)
+
+        func matches(_ id: Int64?, _ uniqueId: String) -> Bool {
+            switch self {
+            case .row(let row): id == row
+            case .clip(let key): uniqueId == key
             }
-
-            guard let deleted = await sqlManager.delete(
-                id: id,
-                isUpkeep: isUpkeep,
-                canBeginDeletion: canBeginDeletion
-            ) else { return false }
-
-            applyHistoryCount(await readHistoryCount())
-            removeFromLoadedItems(id: id)
-
-            await removeDeletedAttachments(deleted, lanItem: item)
-            return true
         }
+    }
 
-        guard let deleted = await sqlManager.delete(
-            filter: Col.uniqueId == trimmed,
-            isUpkeep: isUpkeep,
-            canBeginDeletion: canBeginDeletion
-        ) else { return false }
-        applyHistoryCount(await readHistoryCount())
-        items.removeAll { $0.uniqueId == trimmed }
-        await removeDeletedAttachments(deleted)
-        return true
+    /// Once a rule, a paste or another client deletes a clip, undo must not bring it back,
+    /// even if the panel already removed the row. A rejected request leaves undo intact.
+    func deleteOutsidePanel(
+        _ target: DeletionTarget, item: ClipboardItem? = nil,
+        generation: UInt64 = DeckSQLManager.shared.currentStorageGeneration, isUpkeep: Bool = false,
+        canBeginDeletion: (@Sendable () -> Bool)? = nil,
+        eligible: (@Sendable (DeckSQLManager.DeletionState) -> Bool)? = nil
+    ) async -> Bool {
+        let allowed: @Sendable () -> Bool = { [sqlManager] in
+            sqlManager.currentStorageGeneration == generation && canBeginDeletion?() != false
+        }
+        var committed = false
+        await panelEdits.submit { [self] _ in
+            let matches: (ClipboardItem) -> Bool = { target.matches($0.id, $0.uniqueId) }
+            let loaded = item ?? items.first(where: matches) ?? recentItemsCache.first(where: matches)
+            guard let deletion = await sqlManager.delete(
+                filter: { manager in
+                    switch target {
+                    case .row(let id): Col.id == id
+                    case .clip(let key): manager.historyIdentity(key)
+                    }
+                },
+                eligible: eligible, isUpkeep: isUpkeep, canBeginDeletion: allowed
+            ) else { return }
+            committed = true
+            panelEdits.history.discard { batch in
+                batch.snapshot.generation == generation && batch.snapshot.states.contains {
+                    target.matches($0.id, $0.uniqueId) && eligible?($0) != false
+                }
+            }
+            if !deletion.ids.isEmpty {
+                let count = await readHistoryCount()
+                if generation == sqlManager.currentStorageGeneration {
+                    applyHistoryCount(count)
+                    removeFromHistory(deletion.ids, localChange: .update)
+                }
+                await removeDeletedAttachments(deletion, lanItem: loaded)
+            }
+        }.value
+        return committed
+    }
+
+    func deleteForSmartRule(_ row: HistoryRowID) async {
+        _ = await deleteOutsidePanel(.row(row.id), generation: row.storageGeneration, isUpkeep: true, eligible: {
+            DeckTag.autoDeleteTagIds.contains($0.tagId)
+        })
+    }
+
+    func deleteAfterPaste(_ row: HistoryRowID, item: ClipboardItem) async {
+        _ = await deleteOutsidePanel(.row(row.id), item: item, generation: row.storageGeneration, eligible: { [key = item.uniqueId] in
+            $0.uniqueId == key && $0.isTemporary && $0.tagId != DeckTag.importantTagId
+        })
     }
 
     func removeDeletedAttachments(_ deletion: DeckSQLManager.DeletionResult, lanItem: ClipboardItem? = nil) async {
@@ -162,52 +201,18 @@ extension DeckDataStore {
         writeClipboard: ((String) -> Void)?
     ) async {
         guard historyResetSerial == resetSerial else { return }
-        var workingItem = item
-
-        let actions = SmartRuleService.shared.processItem(workingItem)
+        let actions = SmartRuleService.shared.processItem(item)
         if actions.contains(where: { if case .ignore = $0 { return true }; return false }) {
             await log.debug("Item ignored by smart rule")
             return
         }
 
-        let isMarkedSensitive = workingItem.tagId == 999
+        let isMarkedSensitive = item.tagId == 999
             || actions.contains(where: { if case .markSensitive = $0 { return true }; return false })
-
-        // Apply transform before persisting so stored data matches rule result
-        if let transformName = actions.compactMap({ action -> String? in
-            if case .transform(let typeName) = action { return typeName }
-            return nil
-        }).first,
-           workingItem.pasteboardType == .string {
-            if let transformType = TransformType.fromStableCode(transformName) ?? TransformType(rawValue: transformName),
-               let transformedText = TextTransformer.shared.transform(workingItem.searchText, type: transformType) {
-                workingItem = makeTransformedItem(from: workingItem, newText: transformedText)
-                await log.debug("Applied transform '\(transformName)' before saving item")
-            } else if let pluginId = RuleAction.scriptPluginId(fromTransformValue: transformName) {
-                // Never send sensitive-marked items to network-capable script plugins (D11).
-                if isMarkedSensitive, ScriptPluginService.shared.plugin(by: pluginId)?.requiresNetwork == true {
-                    await log.warn("Skipped network script plugin '\(pluginId)' for sensitive item")
-                } else {
-                    let result = await ScriptPluginService.shared.executeTransformAsync(
-                        pluginId: pluginId,
-                        input: workingItem.searchText
-                    )
-                    if result.success, let output = result.output {
-                        workingItem = makeTransformedItem(from: workingItem, newText: output)
-                        if !isMarkedSensitive, let text = result.authorizedClipboardText {
-                            writeClipboard?(text)
-                        }
-                        await log.debug("Applied script plugin '\(pluginId)' before saving item")
-                    } else if let error = result.error {
-                        await log.warn("Script plugin '\(pluginId)' failed: \(error)")
-                    } else {
-                        await log.warn("Script plugin '\(pluginId)' returned empty output")
-                    }
-                }
-            } else {
-                await log.warn("Unknown transform '\(transformName)', skipping")
-            }
-        }
+        let transformed = await SmartRuleService.shared.transformForHistory(item, actions: actions, sensitive: isMarkedSensitive)
+        guard historyResetSerial == resetSerial else { return }
+        if let text = transformed.write?.authorizedClipboardText { writeClipboard?(text) }
+        let workingItem = transformed.item
 
         // Apply non-delayed actions before saving; sensitive marking is sticky and cannot be
         // overwritten by a subsequent addTag action (CL-08 / D11).
@@ -227,9 +232,6 @@ extension DeckDataStore {
         if isMarkedSensitive {
             workingItem.tagId = 999
         }
-
-        // An asynchronous transform may finish after the user cleared or replaced the history.
-        guard historyResetSerial == resetSerial else { return }
 
         // Prefetch link metadata ONLY after smart rules confirm the item is not ignored or marked sensitive (CL-08).
         if DeckUserDefaults.enableLinkPreview,
@@ -275,6 +277,7 @@ extension DeckDataStore {
                 return
             }
             item.id = itemId
+            item.storageBinding = sqlManager.currentItemStorageBinding()
 
             let isImage = switch item.itemType {
             case .image: true
@@ -352,99 +355,28 @@ extension DeckDataStore {
     }
 
     func moveItemToFirst(_ item: ClipboardItem) {
-        // Keep recent cache in sync with panel ordering so Cursor Assistant
-        // (which reads recentItemsCache first) stays consistent after paste.
-        var cacheTarget = item
-
-        if let index = items.firstIndex(where: { $0.uniqueId == item.uniqueId }) {
-            let existing = items[index]
-            cacheTarget = existing
-            if index != 0, !keepsListPosition {
-                items.remove(at: index)
-                items.insert(existing, at: 0)
-                hasNewerDataBeforeCurrentWindow = false
-                lastChangeType = .reset
-            }
+        // A detached paste carries the old payload, not necessarily the row's current metadata.
+        func matches(_ candidate: ClipboardItem) -> Bool {
+            candidate.historyRowID == item.historyRowID && candidate.uniqueId == item.uniqueId
         }
-
-        updateRecentItemsCache(with: cacheTarget)
-    }
-
-    func removeFromLoadedItems(id: Int64) {
-        items.removeAll { $0.id == id }
-        searchResultsCache.removeAll { $0.id == id }
-        searchResultOrder.removeAll { $0 == id }
-        searchTitleOverrides[id] = nil
-        searchTextOverrides[id] = nil
+        let index = items.firstIndex(where: matches)
+        guard let current = index.map({ items[$0] }) ?? recentItemsCache.first(where: matches) else {
+            recentItemsCache.removeAll()
+            return
+        }
+        if let index, index != 0, !keepsListPosition {
+            items.remove(at: index)
+            items.insert(current, at: 0)
+            hasNewerDataBeforeCurrentWindow = false
+            lastChangeType = .reset
+        }
+        updateRecentItemsCache(with: current)
     }
 
     func deleteItem(_ item: ClipboardItem) {
-        guard let id = item.id else {
-            log.warn("deleteItem: item.id is nil, cannot delete")
-            return
-        }
-
-        let lanItem = item.pasteboardType == .fileURL ? item : nil
-        log.info("deleteItem: deleting item with id=\(id)")
+        guard let row = item.historyRowID else { return }
         Task {
-            guard let deleted = await sqlManager.delete(id: id) else { return }
-
-            applyHistoryCount(await readHistoryCount())
-            removeFromLoadedItems(id: id)
-            await log.info("deleteItem: item removed from memory, remaining count=\(items.count)")
-
-            await removeDeletedAttachments(deleted, lanItem: lanItem)
-        }
-    }
-
-    /// Deletes several items and takes them out of the list in one step.
-    func deleteItems(_ deleted: [ClipboardItem]) {
-        Task {
-            let candidates = deleted.compactMap { item -> (id: Int64, lanItem: ClipboardItem?)? in
-                guard let id = item.id else { return nil }
-                return (id, item.pasteboardType == .fileURL ? item : nil)
-            }
-            guard !candidates.isEmpty else { return }
-
-            var attachments: [DeckSQLManager.DeletionResult] = []
-            var deletedIds: [Int64] = []
-            deletedIds.reserveCapacity(candidates.count)
-            var lanItems: [ClipboardItem] = []
-
-            for chunk in candidates.chunked(into: 900) {
-                let chunkIds = chunk.map(\.id)
-                guard let result = await sqlManager.delete(filter: chunkIds.contains(Col.id)) else { continue }
-                deletedIds.append(contentsOf: chunkIds)
-                attachments.append(result)
-                for entry in chunk {
-                    if let lanItem = entry.lanItem {
-                        lanItems.append(lanItem)
-                    }
-                }
-            }
-            guard !deletedIds.isEmpty else { return }
-
-            applyHistoryCount(await readHistoryCount())
-            lastChangeType = .update
-            let removed = Set(deletedIds)
-            items.removeAll { $0.id.map(removed.contains) ?? false }
-            searchResultsCache.removeAll { $0.id.map(removed.contains) ?? false }
-            searchResultOrder.removeAll { removed.contains($0) }
-            for id in deletedIds {
-                searchTitleOverrides[id] = nil
-                searchTextOverrides[id] = nil
-            }
-            for result in attachments {
-                await removeDeletedAttachments(result)
-            }
-            for lanItem in lanItems {
-                let paths = lanItem.normalizedFilePaths
-                if !paths.isEmpty {
-                    await Task.detached(priority: .utility) {
-                        LANReceivedCleanup.removeArtifactsForDeletedClipboardItem(paths: paths)
-                    }.value
-                }
-            }
+            _ = await deleteOutsidePanel(.row(row.id), item: item, generation: row.storageGeneration)
         }
     }
 
@@ -472,74 +404,47 @@ extension DeckDataStore {
 
     func removeTagFromItems(_ tagId: Int) {
         guard tagId != -1 else { return }
-        items
-            .filter { $0.tagId == tagId }
-            .forEach { $0.updateTag(-1) }
-
-        Task {
-            await sqlManager.clearTagFromItems(tagId: tagId)
+        sqlManager.clearTagFromItems(tagId: tagId)
+        forEachLoadedItem { item in
+            if item.tagId == tagId { item.updateTag(-1) }
         }
     }
 
     func recordPaste(_ item: ClipboardItem) {
-        // Never mutate history caches or timestamps for unpersisted/ephemeral/Smart-Rule-ignored items.
-        guard let id = item.id, id > 0 else { return }
+        guard let row = item.historyRowID, row.storageGeneration == sqlManager.currentStorageGeneration else { return }
         item.updateTimestamp()
-        sqlManager.recordPasteTimestamp(id: id, uniqueId: item.uniqueId, timestamp: item.timestamp)
+        forEachLoadedItem(id: row.id) { copy in
+            if copy.uniqueId == item.uniqueId { copy.updateTimestamp(to: item.timestamp) }
+        }
+        sqlManager.recordPasteTimestamp(row: row, uniqueId: item.uniqueId, timestamp: item.timestamp)
         moveItemToFirst(item)
     }
 
     func updateItemTag(itemId: Int64, tagId: Int) {
-        if let item = items.first(where: { $0.id == itemId }) {
-            if !item.canTake(tagId: tagId) {
-                log.warn("updateItemTag: skip important tag for temporary item id=\(itemId)")
-                return
-            }
-            item.updateTag(tagId)
-        }
-
-        if tagId != -1 {
-            SmartRuleService.shared.cancelAutoDeletion(itemId: itemId)
-        }
-
+        let generation = sqlManager.currentStorageGeneration
         Task {
-            await sqlManager.updateItemTag(id: itemId, tagId: tagId)
+            await updateItemTagById(id: itemId, tagId: tagId, storageGeneration: generation)
         }
     }
 
     func updateItemTemporary(itemId: Int64, isTemporary: Bool) {
-        if let item = items.first(where: { $0.id == itemId }) {
-            if isTemporary && item.tagId == DeckTag.importantTagId {
-                log.warn("updateItemTemporary: skip temporary flag for important item id=\(itemId)")
-                return
-            }
-            item.isTemporary = isTemporary
-        }
-
+        let generation = sqlManager.currentStorageGeneration
         Task {
-            await sqlManager.updateItemTemporary(id: itemId, isTemporary: isTemporary)
+            guard await sqlManager.updateItemTemporary(id: itemId, isTemporary: isTemporary, storageGeneration: generation),
+                  sqlManager.currentStorageGeneration == generation else { return }
+            forEachLoadedItem(id: itemId) { $0.isTemporary = isTemporary }
         }
     }
 
     func updateItemCustomTitle(itemId: Int64, customTitle: String?) {
         let normalized = ClipboardItem.normalizedCustomTitle(customTitle)
-        var updatedItem: ClipboardItem?
-
-        if let item = items.first(where: { $0.id == itemId }) {
-            item.customTitle = normalized
-            updatedItem = item
-        }
+        let updatedItem = items.first(where: { $0.id == itemId })
+        forEachLoadedItem(id: itemId) { $0.customTitle = normalized }
         if isSearchCacheActive {
             searchTitleOverrides[itemId] = SearchTitleOverride(value: normalized)
-            if let index = searchResultsCache.firstIndex(where: { $0.id == itemId }) {
-                searchResultsCache[index].customTitle = normalized
-            }
-        }
-        if let index = recentItemsCache.firstIndex(where: { $0.id == itemId }) {
-            recentItemsCache[index].customTitle = normalized
         }
 
-        if let uid = updatedItem?.uniqueId ?? items.first(where: { $0.id == itemId })?.uniqueId {
+        if let uid = updatedItem?.uniqueId {
             SearchService.shared.invalidatePreparedTextCache(for: uid)
         } else {
             SearchService.shared.clearPreparedTextCache()
@@ -565,31 +470,34 @@ extension DeckDataStore {
         }
     }
 
-    /// Gives an item another text, in the place where it is. False if the item is gone or could not be saved.
-    func replaceText(of item: ClipboardItem, with text: String) async -> Bool {
-        guard let id = item.id else { return false }
+    /// Returns the saved clip, including the row and metadata that survived a merge.
+    func replaceText(of item: ClipboardItem, with text: String) async -> ClipboardItem? {
+        guard let original = item.historyRowID else { return nil }
         let attributed = NSAttributedString(string: text)
         let preview = attributed.length > 250 ? attributed.attributedSubstring(from: NSRange(location: 0, length: 250)) : attributed
         let edited = ClipboardItem(
             pasteboardType: .string, data: Data(text.utf8), previewData: preview.toData(with: .string),
             timestamp: item.timestamp, appPath: item.appPath, appName: item.appName, searchText: text, contentLength: attributed.length
         )
-        guard let kept = await sqlManager.replaceText(id: id, with: edited),
-              let row = await sqlManager.fetch(id: kept), let saved = await sqlManager.items(from: [row], loadFullData: true)?.first else { return false }
+        guard let kept = await sqlManager.replaceText(original, matching: item.uniqueId, with: edited),
+              let row = await sqlManager.fetch(id: kept),
+              let saved = await sqlManager.items(from: [row], loadFullData: true)?.first,
+              saved.uniqueId == edited.uniqueId, sqlManager.currentStorageGeneration == original.storageGeneration else { return nil }
 
         func replace(in list: inout [ClipboardItem]) {
-            if kept != id { list.removeAll { $0.id == id } }
             guard let index = list.firstIndex(where: { $0.id == kept }) else { return }
             list[index] = saved
         }
         lastChangeType = .update
+        if kept != original.id { removeFromHistory([original.id], localChange: .update) }
         replace(in: &items)
         replace(in: &recentItemsCache)
         replace(in: &searchResultsCache)
+        replace(in: &presentationLiveInserts)
         if isSearchCacheActive { searchTextOverrides[kept] = text }
         SearchService.shared.invalidatePreparedTextCache(for: item.uniqueId)
         await SmartContentCache.shared.invalidate(id: item.uniqueId)
-        return true
+        return saved
     }
 
     /// Updates an item's searchText (used for OCR results)
@@ -617,6 +525,7 @@ extension DeckDataStore {
             return
         }
         let deadlineTimestamp = Int64(deadlineDate.timeIntervalSince1970)
+        let generation = sqlManager.currentStorageGeneration
         
         Task(priority: .utility) {
             guard let result = await sqlManager.deleteExpiredHistory(before: deadlineTimestamp) else {
@@ -625,25 +534,33 @@ extension DeckDataStore {
             }
             guard result.count > 0 else { return }
 
-            applyHistoryCount(await readHistoryCount())
-            items.removeAll { $0.timestamp < deadlineTimestamp && $0.tagId == -1 }
+            if sqlManager.currentStorageGeneration == generation {
+                removeFromHistory(result.ids, localChange: .update)
+                applyHistoryCount(await readHistoryCount())
+            }
             await removeDeletedAttachments(result)
         }
     }
 
-    func clearTransientVisualCachesForPanelDismiss() {
+    /// Search, recent history and an opening panel can hold separate objects for the same row.
+    func forEachLoadedItem(id: Int64? = nil, _ visit: (ClipboardItem) -> Void) {
         var visited = Set<ObjectIdentifier>()
 
-        func clear(_ item: ClipboardItem) {
+        func visitOnce(_ item: ClipboardItem) {
+            if let id, item.id != id { return }
             guard visited.insert(ObjectIdentifier(item)).inserted else { return }
-            item.clearTransientVisualCaches()
+            visit(item)
         }
 
-        items.forEach(clear)
-        recentItemsCache.forEach(clear)
-        searchResultsCache.forEach(clear)
-        preparedSnapshot?.items.forEach(clear)
-        presentationLiveInserts.forEach(clear)
+        items.forEach(visitOnce)
+        recentItemsCache.forEach(visitOnce)
+        searchResultsCache.forEach(visitOnce)
+        preparedSnapshot?.items.forEach(visitOnce)
+        presentationLiveInserts.forEach(visitOnce)
+    }
+
+    func clearTransientVisualCachesForPanelDismiss() {
+        forEachLoadedItem { $0.clearTransientVisualCaches() }
     }
 
     func clearAllData(completion: (@MainActor () -> Void)? = nil) {

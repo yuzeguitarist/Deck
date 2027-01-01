@@ -15,11 +15,7 @@ extension PasteQueueService {
                 recordInHistory: Bool,
                 expectedChangeCount: Int?
             )
-            case pasteAll(
-                entryIDs: [UUID],
-                items: [ClipboardItem],
-                recordInHistory: Bool
-            )
+            case pasteAll([PasteStackEntry<ClipboardItem>])
         }
 
         let kind: Kind
@@ -29,8 +25,8 @@ extension PasteQueueService {
             switch kind {
             case .single:
                 return 1
-            case .pasteAll(let entryIDs, _, _):
-                return entryIDs.count
+            case .pasteAll(let entries):
+                return entries.count
             }
         }
 
@@ -38,8 +34,8 @@ extension PasteQueueService {
             switch kind {
             case .single(let entryID, _, _, _, _):
                 return entryID == id
-            case .pasteAll(let entryIDs, _, _):
-                return entryIDs.contains(id)
+            case .pasteAll(let entries):
+                return entries.contains { $0.id == id }
             }
         }
     }
@@ -298,25 +294,8 @@ extension PasteQueueService {
         }
 
         let allEntries = stackState.entries
-        var parts: [String] = []
-        parts.reserveCapacity(allEntries.count)
-        for entry in allEntries {
-            guard let completeText = entry.payload.completeSearchText else {
-                log.error("Paste All cancelled: the full text of an item could not be loaded")
-                NSSound.beep()
-                return
-            }
-            parts.append(completeText)
-        }
-        let joined = parts.joined(separator: "\n")
-        let anyEphemeral = allEntries.contains(where: \.isEphemeral)
-        let items = allEntries.map(\.payload)
-
         guard ClipboardService.shared.pasteJoinedPlainText(
-            joined,
-            items: items,
-            recordInHistory: !anyEphemeral,
-            deferBookkeeping: true
+            allEntries.map(\.payload), transient: allEntries.contains(where: \.isEphemeral)
         ) else {
             NSSound.beep()
             return
@@ -324,11 +303,7 @@ extension PasteQueueService {
 
         let expectedChangeCount = ClipboardService.shared.lastPastedChangeCount
         let commit = PendingPasteCommit(
-            kind: .pasteAll(
-                entryIDs: allEntries.map(\.id),
-                items: items,
-                recordInHistory: !anyEphemeral
-            ),
+            kind: .pasteAll(allEntries),
             generation: pasteDeliveryGeneration
         )
 
@@ -396,14 +371,13 @@ extension PasteQueueService {
             )
             finishMutationAfterPaste()
 
-        case .pasteAll(let entryIDs, let items, let recordInHistory):
-            let idSet = Set(entryIDs)
+        case .pasteAll(let entries):
+            let idSet = Set(entries.map(\.id))
             _ = stackState.removeEntries { idSet.contains($0.id) }
             resetIdleReminderIfCollecting()
-            ClipboardService.shared.commitQueuedPasteAllBookkeeping(
-                for: items,
-                recordInHistory: recordInHistory
-            )
+            for entry in entries where !entry.isEphemeral {
+                ClipboardService.shared.commitPasteBookkeeping(for: entry.payload)
+            }
             finishMutationAfterPaste()
         }
     }
@@ -489,7 +463,8 @@ extension PasteQueueService {
         reconcileGlobalEventTap()
 
         let recordInHistory = switch commit.kind {
-        case .single(_, _, _, let record, _), .pasteAll(_, _, let record): record
+        case .single(_, _, _, let record, _): record
+        case .pasteAll(let entries): !entries.contains(where: \.isEphemeral)
         }
         let delivery = recordInHistory ? Diagnostics.begin(.queuePaste) : nil
         let generation = commit.generation

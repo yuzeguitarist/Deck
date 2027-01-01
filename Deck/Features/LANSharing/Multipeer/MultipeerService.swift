@@ -69,8 +69,7 @@ final class MultipeerService: NSObject {
         let timestamp: Int64
         let appName: String
         let isEncrypted: Bool
-        let tagName: String?
-        let tagColor: String?
+        let tag: LANSharedTag?
         let receivedAt: Date
     }
 
@@ -239,7 +238,7 @@ final class MultipeerService: NSObject {
     var onCodeRequired: ((String) -> Void)?  // Receiver: shows the TOTP code to the user
     var onTOTPInputRequired: ((PeerDevice) -> Void)?  // Sender: needs the user to enter the peer's TOTP
     var onDataReceived: ((ClipboardItem, PeerDevice) -> Void)?
-    var onGroupReceived: ((String, String, [ClipboardItem], PeerDevice) -> Void)?  // (groupName, colorHex, items, peer)
+    var onGroupReceived: ((LANSharedTag, [ClipboardItem], PeerDevice) -> Void)?
     var onVerificationSuccess: (() -> Void)?
     var onVerificationFailed: (() -> Void)?
     var onInvitationReceived: ((PendingInvitation) -> Void)?  // Incoming connection invitation awaiting user confirmation
@@ -569,33 +568,5 @@ final class MultipeerService: NSObject {
                 try? LANFileArchiver.cleanupTempArtifact(at: pending.claimedURL)
             }
         }
-    }
-
-    /// Ensure the tag exists locally and return its id.
-    /// This mirrors DeckDataStore.receiveGroup’s tag-create logic but is safe to call from sharing services.
-    func ensureTagExistsAndReturnId(name: String, colorHex: String) -> Int {
-        // System + user tags. (User tags are stored in UserDefaults.)
-        let allTags = DeckTag.systemTags + DeckUserDefaults.userTags
-        if let existing = allTags.first(where: { $0.name == name }) {
-            return existing.id
-        }
-
-        var userTags = DeckUserDefaults.userTags
-        let maxUserId = userTags.map(\.id).max() ?? 4
-        let colorIndex = DeckTag.colorIndex(from: colorHex)
-        let newTag = DeckTag(id: maxUserId + 1, name: name, colorIndex: colorIndex, isSystem: false)
-        userTags.append(newTag)
-        DeckUserDefaults.userTags = userTags
-
-        var order = DeckUserDefaults.tagDisplayOrder
-        if !order.contains(newTag.id) {
-            order.append(newTag.id)
-            DeckUserDefaults.tagDisplayOrder = order
-        }
-
-        // Refresh the tab bar immediately, avoiding "a new tab arrived but the UI doesn't show it".
-        DeckViewModel.shared.reloadTags()
-
-        return newTag.id
     }
 }

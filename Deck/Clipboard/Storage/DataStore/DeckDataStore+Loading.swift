@@ -82,9 +82,9 @@ extension DeckDataStore {
     func fetchRecentItems(limit: Int, types: [ClipItemType]) async -> [ClipboardItem] {
         guard limit > 0 else { return [] }
 
-        let source = !recentItemsCache.isEmpty ? recentItemsCache : items
-        if !source.isEmpty {
-            let filtered = types.isEmpty ? source : source.filter { types.contains($0.itemType) }
+        // The panel may still hold a search or a page from the middle of history.
+        if !recentItemsCache.isEmpty {
+            let filtered = types.isEmpty ? recentItemsCache : recentItemsCache.filter { types.contains($0.itemType) }
             return Array(filtered.prefix(limit))
         }
 
@@ -143,10 +143,8 @@ extension DeckDataStore {
     }
 
     func updateRecentItemsCache(with item: ClipboardItem) {
-        recentItemsCache.removeAll { $0.uniqueId == item.uniqueId }
-        recentItemsCache.insert(item, at: 0)
-        if recentItemsCache.count > Const.pageSize {
-            recentItemsCache = Array(recentItemsCache.prefix(Const.pageSize))
-        }
+        recentItemsCache = Array(merging([item], into: recentItemsCache, hasNewer: false,
+                                        hasOlder: !recentItemsCache.isEmpty && totalCount > recentItemsCache.count)
+            .prefix(Const.pageSize))
     }
 }

@@ -109,9 +109,10 @@ extension DeckSQLManager {
     /// What the history has for these clips.
     @concurrent nonisolated func historyStates(_ uniqueIds: [String]) async throws -> [String: HistoryRowState] {
         let pictureText = Expression<String>(literal: "CASE WHEN item_type = 'image' THEN search_text ELSE '' END")
+        let version = Expression<String?>(literal: "(SELECT version FROM SyncOriginals WHERE history_id = ClipboardHistory.id)")
         let rows = try await syncRows(uniqueIds, columns: [
             Col.id, Col.uniqueId, Col.ts, Col.customTitle, Col.tagId, Col.isTemporary, Col.isEncrypted, Col.type, Col.itemType,
-            Col.hasClipboardRepresentations, pictureText, Col.appName, Col.appPath, Col.receivedFromLan
+            Col.hasClipboardRepresentations, pictureText, Col.appName, Col.appPath, Col.receivedFromLan, version
         ])
         let key = try await syncKey(for: rows)
         return try rows.reduce(into: [:]) { states, row in
@@ -130,7 +131,7 @@ extension DeckSQLManager {
                 isFile: try row.get(Col.type) == PasteboardType.fileURL.rawValue,
                 isImage: try row.get(Col.itemType) == ClipItemType.image.rawValue,
                 recognized: try openForSync(try row.get(pictureText), isEncrypted: isEncrypted, key: key),
-                hasArchive: try row.get(Col.hasClipboardRepresentations), source: source)
+                hasArchive: try row.get(Col.hasClipboardRepresentations), source: source, originalVersion: try row.get(version))
         }
     }
 
@@ -216,7 +217,8 @@ extension DeckSQLManager {
     /// What to write for a clip that another device changed.
     struct SyncWrite {
         enum Action {
-            case insert(ClipboardItem)
+            case insert(ClipboardItem, original: String? = nil)
+            case replace(ClipboardItem, original: String, metadata: SyncRowUpdate)
             case update(SyncRowUpdate)
             case delete
             /// Records the row as used, so that it is sent again.
@@ -232,7 +234,8 @@ extension DeckSQLManager {
 
     private nonisolated struct PreparedSyncWrite: Sendable {
         enum Action: Sendable {
-            case insert(InsertPayload)
+            case insert(InsertPayload, original: String?)
+            case replace(InsertPayload, original: String, metadata: [Setter])
             /// The text is the new search text, when there is one.
             case update([Setter], isEncrypted: Bool, text: String?)
             case delete
@@ -247,6 +250,7 @@ extension DeckSQLManager {
 
     nonisolated struct SyncResult: Sendable {
         var saved: [Int64] = []
+        var replaced: Set<Int64> = []
         var deleted: [Int64] = []
         fileprivate(set) var embeddings: [(id: Int64, text: String)] = []
         fileprivate(set) var blobPaths: [String] = []
@@ -260,7 +264,12 @@ extension DeckSQLManager {
     /// Writes nothing and throws when the history is no longer at `start`, for example because it has
     /// moved to another folder since the changes were read.
     func applySync(_ writes: [SyncWrite], from start: SyncPlace, to sequence: Int) async throws -> SyncResult {
-        let items = writes.compactMap { write in if case .insert(let item) = write.action { item } else { nil } }
+        let items = writes.compactMap { write -> ClipboardItem? in
+            switch write.action {
+            case .insert(let item, _), .replace(let item, _, _): item
+            default: nil
+            }
+        }
         let lease = items.contains { needsBlobLease(for: $0) } ? await BlobStorage.acquireStagingLease() : nil
         defer { withExtendedLifetime(lease) {} }
 
@@ -269,7 +278,15 @@ extension DeckSQLManager {
         for write in writes {
             let cipher = await SecurityService.prepareKey()
             let action: PreparedSyncWrite.Action? = switch write.action {
-            case .insert(let item): if let cipher { await prepareInsertPayload(for: item, lease: lease, cipher: cipher).map { .insert($0) } } else { nil }
+            case .insert(let item, let version):
+                if let cipher, let payload = await prepareInsertPayload(for: item, lease: lease, cipher: cipher) {
+                    .insert(payload, original: version)
+                } else { nil }
+            case .replace(let item, let version, let update):
+                if let cipher, let metadata = setters(for: update, cipher: cipher),
+                   let payload = await prepareInsertPayload(for: item, lease: lease, cipher: cipher, blobStorageID: "\(item.uniqueId)-\(version)") {
+                    .replace(payload, original: version, metadata: metadata)
+                } else { nil }
             case .update(let update): cipher.flatMap { cipher in
                 setters(for: update, cipher: cipher).map { .update($0, isEncrypted: cipher.isEncrypting, text: update.text) }
             }
@@ -353,9 +370,27 @@ extension DeckSQLManager {
         if let found, HistoryRecord.staysHere(isTemporary: try found.get(Col.isTemporary), tagId: try found.get(Col.tagId)) { return true }
         switch write.action {
         case .nothing: return true
-        case .insert(let payload):
+        case .insert(let payload, let version):
             guard found == nil, payload.isEncrypted == DeckUserDefaults.securityModeEnabled else { return false }
-            let id = try insertPreparedPayload(payload, using: db, table: table).rowId
+            let id = try insertPreparedPayload(payload, using: db).rowId
+            if let version { try db.run("INSERT INTO SyncOriginals(history_id, version) VALUES (?, ?)", id, version) }
+            result.saved.append(id)
+            result.embeddings.append((id, payload.searchTextPlain))
+        case .replace(let payload, let version, let metadata):
+            guard let found, payload.isEncrypted == DeckUserDefaults.securityModeEnabled else { return false }
+            let content = [
+                Col.type <- payload.pasteboardType, Col.itemType <- payload.itemType, Col.data <- payload.data,
+                Col.previewData <- payload.previewData, Col.clipboardRepresentations <- payload.representationData,
+                Col.searchText <- payload.searchText, Col.length <- payload.contentLength, Col.blobPath <- payload.blobPath
+            ]
+            guard try db.run(row.filter(Col.isEncrypted == payload.isEncrypted).update(metadata + content)) > 0 else { return false }
+            let id = try found.get(Col.id)
+            try db.run("INSERT OR REPLACE INTO SyncOriginals(history_id, version) VALUES (?, ?)", id, version)
+            if let path = try found.get(Col.blobPath), path != payload.blobPath { result.blobPaths.append(path) }
+            if try found.get(Col.type) == PasteboardType.fileURL.rawValue, payload.pasteboardType != PasteboardType.fileURL.rawValue {
+                result.files.append(write.uniqueId)
+            }
+            result.replaced.insert(id)
             result.saved.append(id)
             result.embeddings.append((id, payload.searchTextPlain))
         case .update(let setters, let isEncrypted, let text):
