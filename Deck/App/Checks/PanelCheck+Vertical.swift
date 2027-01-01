@@ -94,8 +94,8 @@ extension PanelCheck {
     }
 
     private static func previewPlace(beside window: NSWindow) throws {
-        PreviewWindowController.shared.show(item: try item(1), relativeTo: window)
-        defer { PreviewWindowController.shared.hide() }
+        MainWindowController.shared.preview.show(item: try item(1), relativeTo: window)
+        defer { MainWindowController.shared.preview.hide() }
         guard let preview = NSApp.windows.first(where: { $0.isVisible && $0 is ClearGlassPanel }) else { throw Failure(description: "no preview") }
         expect(abs(preview.frame.midY - window.frame.midY) < 1, "the preview is not in the middle of the vertical panel")
     }

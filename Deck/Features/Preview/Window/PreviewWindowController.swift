@@ -4,74 +4,41 @@ import AppKit
 import SwiftUI
 
 final class PreviewWindowController {
-    private(set) static var isInitialized = false
-    static let shared: PreviewWindowController = {
-        isInitialized = true
-        return PreviewWindowController()
-    }()
+    private unowned let owner: any PreviewOwner
+    private(set) var window: NSWindow?
+    private let contentViewModel = PreviewContentViewModel()
+    var item: ClipboardItem? { contentViewModel.item }
 
-    static func releaseResourcesIfInitialized() {
-        guard isInitialized else { return }
-        shared.releaseResources()
+    init(owner: any PreviewOwner) {
+        self.owner = owner
     }
 
-    private var window: NSWindow?
-    private var hostingView: NSHostingView<PreviewWindowContentWrapper>?
-    private var contentViewModel = PreviewContentViewModel()
-    private var currentHeight: PreviewWindowHeight = .standard
-    private var frameAnimationTimer: Timer?
-
-    private init() {}
+    /// Makes the content ready, so that showing it does not take long and does not hold up the app.
+    func prepare(_ item: ClipboardItem, relativeTo parentWindow: NSWindow) async {
+        let frame = owner.previewFrame(for: PreviewWindowHeight.forItem(item).windowSize, beside: parentWindow)
+        await PreviewWindowContent.prepare(item, size: Self.visibleSize(of: frame), displayScale: parentWindow.backingScaleFactor)
+    }
 
     func show(item: ClipboardItem, relativeTo parentWindow: NSWindow?) {
-        let targetHeight = PreviewWindowHeight.forItem(item)
-
-        if contentViewModel.item === item, window?.isVisible == true {
-            updatePosition(relativeTo: parentWindow)
-            return
+        guard let parentWindow else { return }
+        let window = window ?? createWindow()
+        if contentViewModel.item !== item || !window.isVisible {
+            configureWindowSharing()
+            syncAppearance(parentWindow.appearance)
+            contentViewModel.item = item
         }
-
-        if window == nil {
-            createWindow(height: targetHeight)
-        }
-        configureWindowSharing()
-
-        let needsHeightAnimation = window?.isVisible == true && currentHeight != targetHeight
-        let shouldAttach = window?.isVisible != true
-
-        if needsHeightAnimation {
-            // Switch sizes with a hard cut everywhere, so one side never keeps a stale scale animation.
-            frameAnimationTimer?.invalidate()
-            frameAnimationTimer = nil
-            currentHeight = targetHeight
-            updateContent(item: item)
-            applyTargetFrameImmediately(height: targetHeight, relativeTo: parentWindow)
-            if shouldAttach {
-                attach(to: parentWindow)
-            }
-        } else {
-            frameAnimationTimer?.invalidate()
-            frameAnimationTimer = nil
-            currentHeight = targetHeight
-            updateWindowSize(height: targetHeight)
-            updateContent(item: item)
-            updatePosition(relativeTo: parentWindow)
-            if shouldAttach {
-                attach(to: parentWindow)
-            }
-        }
+        updateFrame(relativeTo: parentWindow)
+        if !window.isVisible { attach(to: parentWindow) }
     }
 
     /// As a child below the panel, the preview keeps the panel's level, so whatever opens from the preview, such as
     /// a context menu, is above the panel too. `orderOut` ends the relation.
-    private func attach(to panel: NSWindow?) {
+    private func attach(to panel: NSWindow) {
         guard let window else { return }
-        panel?.addChildWindow(window, ordered: .below)
+        panel.addChildWindow(window, ordered: .below)
     }
 
     func hide() {
-        frameAnimationTimer?.invalidate()
-        frameAnimationTimer = nil
         window?.orderOut(nil)
         // Drop the previewed item so its text storage, PDF or Quick Look views are freed.
         contentViewModel.item = nil
@@ -83,7 +50,6 @@ final class PreviewWindowController {
         hide()
         window?.contentView = nil
         window?.close()
-        hostingView = nil
         window = nil
     }
 
@@ -96,19 +62,19 @@ final class PreviewWindowController {
         return window.frame.contains(point)
     }
 
+    /// The text that is selected in the picture that shows.
+    var selectedImageText: String? {
+        window.flatMap { $0.isVisible ? ImageTextSelection.selectedText(in: $0) : nil }
+    }
+
     func syncPosition(relativeTo parentWindow: NSWindow?) {
-        guard window?.isVisible == true else { return }
-        updatePosition(relativeTo: parentWindow)
+        guard window?.isVisible == true, let parentWindow else { return }
+        updateFrame(relativeTo: parentWindow)
     }
 
-    func updateContent(item: ClipboardItem) {
-        contentViewModel.item = item
-        contentViewModel.heightMode = PreviewWindowHeight.forItem(item)
-    }
-
-    private func createWindow(height: PreviewWindowHeight) {
+    private func createWindow() -> NSWindow {
         let window = ClearGlassPanel(
-            contentRect: NSRect(x: 0, y: 0, width: height.windowWidth, height: height.windowHeight),
+            contentRect: NSRect(origin: .zero, size: PreviewWindowHeight.standard.windowSize),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -122,19 +88,15 @@ final class PreviewWindowController {
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
         // Create the hosting view once; later updates only touch the view model.
-        let contentWrapper = PreviewWindowContentWrapper(viewModel: contentViewModel)
-        let hosting = NSHostingView(rootView: contentWrapper)
+        let hosting = NSHostingView(rootView: PreviewWindowContentWrapper(viewModel: contentViewModel, owner: owner))
         hosting.wantsLayer = true
         hosting.layer?.backgroundColor = .clear
         hosting.layer?.contentsFormat = .RGBA8Uint
         hosting.layer?.drawsAsynchronously = false
         window.contentView = hosting
 
-        self.hostingView = hosting
         self.window = window
-        window.appearance = MainWindowController.existing?.window?.appearance
-        configureWindowSharing()
-        self.currentHeight = height
+        return window
     }
 
     func syncAppearance(_ appearance: NSAppearance?) {
@@ -144,63 +106,16 @@ final class PreviewWindowController {
         }
     }
 
-    private func updateWindowSize(height: PreviewWindowHeight) {
-        guard let window = window else { return }
-        let currentSize = window.frame.size
-        if abs(currentSize.height - height.windowHeight) < 0.5,
-           abs(currentSize.width - height.windowWidth) < 0.5 {
-            return
-        }
-        var frame = window.frame
-        frame.size.width = height.windowWidth
-        frame.size.height = height.windowHeight
-        window.setFrame(frame, display: false)
+    private static func visibleSize(of frame: CGRect) -> CGSize {
+        CGSize(width: frame.width - PreviewChromeMetrics.outerPadding, height: frame.height - PreviewChromeMetrics.outerPadding)
     }
 
-    private func applyTargetFrameImmediately(height: PreviewWindowHeight, relativeTo parentWindow: NSWindow?) {
-        guard let window = window else { return }
-        if let parentWindow {
-            let frame = targetFrame(for: height, relativeTo: parentWindow)
-            window.setFrame(frame, display: false)
-        } else {
-            updateWindowSize(height: height)
-            updatePosition(relativeTo: parentWindow)
-        }
+    /// Switches sizes with a hard cut everywhere, so one side never keeps a stale scale animation.
+    private func updateFrame(relativeTo parentWindow: NSWindow) {
+        guard let window, let item = contentViewModel.item else { return }
+        let frame = owner.previewFrame(for: PreviewWindowHeight.forItem(item).windowSize, beside: parentWindow)
+        let size = Self.visibleSize(of: frame)
+        if contentViewModel.size != size { contentViewModel.size = size }
+        if window.frame != frame { window.setFrame(frame, display: false) }
     }
-
-    private func updatePosition(relativeTo parentWindow: NSWindow?) {
-        guard let window = window, let parent = parentWindow else { return }
-
-        let target = targetFrame(for: currentHeight, relativeTo: parent)
-        let current = window.frame
-        if abs(current.origin.x - target.origin.x) < 0.5,
-           abs(current.origin.y - target.origin.y) < 0.5 {
-            return
-        }
-        var frame = current
-        frame.origin = target.origin
-        window.setFrame(frame, display: false)
-    }
-
-    private func targetFrame(for height: PreviewWindowHeight, relativeTo parent: NSWindow) -> NSRect {
-        let parentFrame = parent.frame
-        let width = height.windowWidth
-        let windowHeight = height.windowHeight
-
-        let x: CGFloat
-        let y: CGFloat
-        if DeckViewModel.shared.layoutMode == .vertical {
-            if DeckViewModel.shared.verticalPanelSide == .left {
-                x = parentFrame.maxX + 10
-            } else {
-                x = parentFrame.minX - width - 10
-            }
-            y = parentFrame.midY - windowHeight / 2
-        } else {
-            x = parentFrame.midX - width / 2
-            y = parentFrame.maxY - 10
-        }
-        return NSRect(x: x, y: y, width: width, height: windowHeight)
-    }
-
 }

@@ -8,7 +8,11 @@ enum PreviewWindowHeight {
     case extended  // Content needing the most room, such as PDFs
     case appleStream // Apple Music / Podcasts preview
 
-    var contentHeight: CGFloat {
+    var windowSize: CGSize {
+        CGSize(width: windowWidth, height: contentHeight + PreviewChromeMetrics.infoBarHeight + PreviewChromeMetrics.outerPadding)
+    }
+
+    private var contentHeight: CGFloat {
         switch self {
         case .standard: return 250
         case .media: return 420
@@ -17,11 +21,7 @@ enum PreviewWindowHeight {
         }
     }
 
-    var windowHeight: CGFloat {
-        contentHeight + PreviewChromeMetrics.infoBarHeight + PreviewChromeMetrics.outerPadding
-    }
-
-    var windowWidth: CGFloat {
+    private var windowWidth: CGFloat {
         switch self {
         case .standard, .appleStream:
             return 520
@@ -30,10 +30,6 @@ enum PreviewWindowHeight {
         case .extended:
             return 560
         }
-    }
-
-    var contentWidth: CGFloat {
-        windowWidth - 40
     }
 
     static func forItem(_ item: ClipboardItem) -> PreviewWindowHeight {

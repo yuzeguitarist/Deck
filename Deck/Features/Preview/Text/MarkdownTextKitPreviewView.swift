@@ -32,7 +32,6 @@ struct MarkdownTextKitPreviewView: NSViewRepresentable {
     final class Coordinator {
         weak var textView: NSTextView?
         var lastAttributedText: NSAttributedString?
-        var hardLineCount: Int?
         var lastViewportWidth: CGFloat = 0
         var lastViewportHeight: CGFloat = 0
         var lastTextInset: NSSize = .zero
@@ -154,7 +153,6 @@ struct MarkdownTextKitPreviewView: NSViewRepresentable {
         if contentChanged {
             textView.textStorage?.setAttributedString(attributedText)
             context.coordinator.lastAttributedText = attributedText
-            context.coordinator.hardLineCount = nil
         }
 
         if isOtherText { context.coordinator.startsAtTop = true }
@@ -163,10 +161,7 @@ struct MarkdownTextKitPreviewView: NSViewRepresentable {
 
     private static func prewarmScrollableLayout(for textView: NSTextView, coordinator: Coordinator) {
         guard !coordinator.isApplyingScrollableLayout else { return }
-        guard let scrollView = textView.enclosingScrollView,
-              let container = textView.textContainer,
-              let layoutManager = textView.layoutManager else { return }
-
+        guard let scrollView = textView.enclosingScrollView else { return }
         let viewportSize = scrollView.contentView.bounds.size
         // A provisional viewport must not lay out the document at one-point width.
         guard viewportSize.width.isFinite, viewportSize.height.isFinite,
@@ -178,65 +173,12 @@ struct MarkdownTextKitPreviewView: NSViewRepresentable {
         coordinator.isApplyingScrollableLayout = true
         defer { coordinator.isApplyingScrollableLayout = false }
 
-        let contentInsets = scrollView.contentInsets
-        let targetWidth = viewportSize.width
-        let provisionalHeight = max(textView.frame.height, viewportSize.height, 1)
-        if abs(textView.frame.width - targetWidth) > 0.5 || abs(textView.frame.height - provisionalHeight) > 0.5 {
-            textView.setFrameSize(NSSize(width: targetWidth, height: provisionalHeight))
-        }
-
-        let textLength = textView.textStorage?.length ?? 0
-        let didWarmFullLayout = textLength <= 50_000
-        if didWarmFullLayout {
-            layoutManager.ensureLayout(for: container)
-        } else {
-            // Asking for the total glyph count can generate glyphs for the entire document.
-            layoutManager.ensureLayout(forCharacterRange: NSRange(location: 0, length: 4_096))
-        }
-        let usedRect = layoutManager.usedRect(for: container)
-        let inset = textView.textContainerInset
-        let contentHeight: CGFloat
-        if didWarmFullLayout {
-            contentHeight = usedRect.height
-        } else {
-            // The hard-line count changes with text, not with the viewport.
-            let hardLineCount = coordinator.hardLineCount ?? countHardLines(in: textView.string)
-            coordinator.hardLineCount = hardLineCount
-            let estimatedColumns = max(Int(targetWidth / 7.0), 24)
-            let wrappedLineCount = Int(ceil(Double(textLength) / Double(estimatedColumns)))
-            let estimatedHeight = CGFloat(max(wrappedLineCount, hardLineCount)) * 18
-            contentHeight = max(usedRect.height, estimatedHeight)
-        }
-        // The insets of the scroll view are room beside the text, not a part of it.
-        let targetHeight = max(
-            viewportSize.height - contentInsets.top - contentInsets.bottom,
-            ceil(contentHeight + inset.height * 2)
-        )
-        let targetSize = NSSize(width: targetWidth, height: targetHeight)
-
-        if abs(textView.frame.width - targetSize.width) > 0.5 || abs(textView.frame.height - targetSize.height) > 0.5 {
-            textView.setFrameSize(targetSize)
-        }
+        textView.layOutVisibleText()
         if coordinator.startsAtTop {
             coordinator.startsAtTop = false
-            scrollView.contentView.scroll(to: NSPoint(x: 0, y: -contentInsets.top))
+            scrollView.contentView.scroll(to: NSPoint(x: 0, y: -scrollView.contentInsets.top))
             scrollView.reflectScrolledClipView(scrollView.contentView)
         }
-    }
-
-    private static func countHardLines(in text: String) -> Int {
-        var lineCount = 1
-        var precedingCR = false
-        for unit in text.utf16 {
-            switch unit {
-            case 0x000A where !precedingCR, 0x000D, 0x0085, 0x2028, 0x2029:
-                lineCount += 1
-            default:
-                break
-            }
-            precedingCR = unit == 0x000D
-        }
-        return lineCount
     }
 
     static func dismantleNSView(_ nsView: NSScrollView, coordinator: Coordinator) {
@@ -254,6 +196,5 @@ struct MarkdownTextKitPreviewView: NSViewRepresentable {
         nsView.documentView = nil
         coordinator.textView = nil
         coordinator.lastAttributedText = nil
-        coordinator.hardLineCount = nil
     }
 }

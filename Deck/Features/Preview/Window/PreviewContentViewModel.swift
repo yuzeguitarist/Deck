@@ -5,5 +5,6 @@ import AppKit
 @Observable
 final class PreviewContentViewModel {
     var item: ClipboardItem?
-    var heightMode: PreviewWindowHeight = .standard
+    /// What is seen of the preview, with the bar.
+    var size = CGSize.zero
 }

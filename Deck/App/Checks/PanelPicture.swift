@@ -266,8 +266,8 @@ enum PanelPicture {
             var filmed = window
             let pictures = store.items.filter { $0.itemType == .image }
             if action == "flip" {
-                PreviewWindowController.shared.show(item: pictures[0], relativeTo: window)
-                PreviewWindowController.shared.syncAppearance(window.appearance)
+                MainWindowController.shared.preview.show(item: pictures[0], relativeTo: window)
+                MainWindowController.shared.preview.syncAppearance(window.appearance)
                 filmed = NSApp.windows.first { $0.isVisible && $0 is ClearGlassPanel } ?? window
             }
             let film = scene.burst == nil ? nil : try await startFilm(of: filmed)
@@ -281,8 +281,8 @@ enum PanelPicture {
                 try pressSelectAll(in: window)
             case "queue": PasteQueueService.shared.toggleQueueMode()
             case "file":
-                PreviewWindowController.shared.show(item: store.items[scene.card ?? 0], relativeTo: window)
-                PreviewWindowController.shared.syncAppearance(window.appearance)
+                MainWindowController.shared.preview.show(item: store.items[scene.card ?? 0], relativeTo: window)
+                MainWindowController.shared.preview.syncAppearance(window.appearance)
                 try await Task.sleep(for: .milliseconds(800))
                 guard let preview = NSApp.windows.first(where: { $0.isVisible && $0 is ClearGlassPanel }) else { throw Failure(description: "no preview") }
                 // Beside the letters of the third name: the whole capsule has to take the click.
@@ -319,12 +319,12 @@ enum PanelPicture {
             case "flip":
                 // Faster than the keyboard repeats.
                 for index in 0..<12 {
-                    PreviewWindowController.shared.show(item: pictures[index % pictures.count], relativeTo: window)
+                    MainWindowController.shared.preview.show(item: pictures[index % pictures.count], relativeTo: window)
                     try await Task.sleep(for: .milliseconds(50))
                 }
             case "preview", "scroll":
-                PreviewWindowController.shared.show(item: store.items[scene.card ?? 0], relativeTo: window)
-                PreviewWindowController.shared.syncAppearance(window.appearance)
+                MainWindowController.shared.preview.show(item: store.items[scene.card ?? 0], relativeTo: window)
+                MainWindowController.shared.preview.syncAppearance(window.appearance)
                 guard action == "scroll" else { break }
                 try await Task.sleep(for: .seconds(1))
                 guard let content = NSApp.windows.first(where: { $0.isVisible && $0 is ClearGlassPanel })?.contentView,

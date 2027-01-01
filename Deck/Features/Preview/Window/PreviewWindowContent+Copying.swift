@@ -16,7 +16,7 @@ extension PreviewWindowContent {
 
     /// Copied from Deck, so it is no new item of the history.
     func copyText(_ text: String) {
-        _ = ClipboardService.shared.copyPlainTextFromDeck(text, sourceItem: item)
+        _ = ClipboardService.shared.copyPlainTextFromDeck(text, sourceItem: item, from: owner.copyOrigin(of: item))
     }
 
     func copyMarkdownPlainText() {
@@ -34,7 +34,7 @@ extension PreviewWindowContent {
         let plainText = MarkdownExport.plainText(sourceText)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !plainText.isEmpty else { return }
-        guard ClipboardService.shared.copyPlainTextFromDeck(plainText, sourceItem: item) else { return }
+        guard ClipboardService.shared.copyPlainTextFromDeck(plainText, sourceItem: item, from: owner.copyOrigin(of: item)) else { return }
 
         didCopyMarkdownPlainText = true
         markdownCopyResetTask?.cancel()

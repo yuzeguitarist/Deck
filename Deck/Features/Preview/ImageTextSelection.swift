@@ -8,17 +8,18 @@ struct ImageTextSelection: NSViewRepresentable {
     let picture: PreviewPicture
     @Binding var isReading: Bool
 
-    private static weak var current: TextView?
+    private static let views = NSHashTable<TextView>.weakObjects()
 
-    /// The text that is selected in the preview.
-    static var selectedText: String? {
-        current.flatMap { $0.window?.isVisible == true ? $0.selectedText : nil }
+    /// The text that is selected in a picture in the window.
+    static func selectedText(in window: NSWindow) -> String? {
+        views.allObjects.first { $0.window === window }?.selectedText
     }
 
     /// A drag selects from the character nearest to where it began to the one nearest to the pointer.
     final class TextView: NSView {
         var pictureID: String?
         var recognition: Task<Void, Never>?
+        var copyFromMenu: CopyFromMenu?
         var page: RecognizedPage? {
             didSet { selection = nil }
         }
@@ -70,6 +71,18 @@ struct ImageTextSelection: NSViewRepresentable {
             selection = (press.place, place)
         }
 
+        override func menu(for event: NSEvent) -> NSMenu? {
+            guard copyFromMenu != nil, selectedText != nil else { return super.menu(for: event) }
+            let menu = NSMenu()
+            menu.addItem(withTitle: String(localized: "拷贝"), action: #selector(copySelection), keyEquivalent: "").target = self
+            return menu
+        }
+
+        @objc private func copySelection() {
+            guard let selectedText, let copyFromMenu else { return }
+            ClipboardService.shared.copyRecognizedText(selectedText, of: copyFromMenu.item, from: copyFromMenu.origin)
+        }
+
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
             trackingAreas.forEach(removeTrackingArea)
@@ -94,11 +107,12 @@ struct ImageTextSelection: NSViewRepresentable {
 
     func makeNSView(context: Context) -> TextView {
         let view = TextView()
-        Self.current = view
+        Self.views.add(view)
         return view
     }
 
     func updateNSView(_ view: TextView, context: Context) {
+        view.copyFromMenu = context.environment.copyFromMenu
         guard view.pictureID != picture.id else { return }
         view.pictureID = picture.id
         view.page = nil

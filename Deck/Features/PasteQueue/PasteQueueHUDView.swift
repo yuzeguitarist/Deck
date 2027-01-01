@@ -93,7 +93,7 @@ struct PasteQueueHUDView: View {
     @State private var rowActions = PasteQueueHUDRowActions(
         onPaste: { PasteQueueService.shared.pasteEntry(id: $0) },
         onRemove: { _ in },
-        onHoverChanged: { _, _ in }
+        onPointer: { _, _ in }
     )
 
     var body: some View {
@@ -135,6 +135,7 @@ struct PasteQueueHUDView: View {
                         .onChange(of: rowDrag.entryID) { oldID, newID in
                             if oldID == nil && newID != nil {
                                 hoveredEntryID = nil
+                                PasteQueueHUDController.shared.preview.close()
                                 NSCursor.closedHand.set()
                             } else if oldID != nil && newID == nil {
                                 rowReorderLiftTracker.liftedEntryID = nil
@@ -182,13 +183,17 @@ struct PasteQueueHUDView: View {
                 PasteQueueService.shared.removeEntry(id: id)
             }
         }
-        rowActions.onHoverChanged = { id, hovering in
-            if hovering {
+        rowActions.onPointer = { id, point in
+            if let point {
                 if hoveredEntryID != id {
                     hoveredEntryID = id
                 }
-            } else if hoveredEntryID == id {
-                hoveredEntryID = nil
+                PasteQueueHUDController.shared.pointerMoved(to: point, overRow: id)
+            } else {
+                if hoveredEntryID == id {
+                    hoveredEntryID = nil
+                }
+                PasteQueueHUDController.shared.preview.pointerLeft(row: id)
             }
         }
     }

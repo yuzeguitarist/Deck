@@ -212,7 +212,7 @@ extension HistoryListView {
         
         if commandKey == "c" {
             if let id = selectedId, let item = dataStore.items.first(where: { $0.id == id }) {
-                if let text = ImageTextSelection.selectedText {
+                if let text = MainWindowController.shared.preview.selectedImageText {
                     ClipboardService.shared.copyRecognizedText(text, of: item)
                     return nil
                 }

@@ -26,16 +26,17 @@ struct PasteQueueHUDRowSnapshot: Identifiable, Equatable {
 final class PasteQueueHUDRowActions {
     var onPaste: (UUID) -> Void
     var onRemove: (UUID) -> Void
-    var onHoverChanged: (UUID, Bool) -> Void
+    /// Where the pointer is while it is on the row, and nil when it leaves.
+    var onPointer: (UUID, CGPoint?) -> Void
 
     init(
         onPaste: @escaping (UUID) -> Void,
         onRemove: @escaping (UUID) -> Void,
-        onHoverChanged: @escaping (UUID, Bool) -> Void
+        onPointer: @escaping (UUID, CGPoint?) -> Void
     ) {
         self.onPaste = onPaste
         self.onRemove = onRemove
-        self.onHoverChanged = onHoverChanged
+        self.onPointer = onPointer
     }
 }
 

@@ -242,9 +242,9 @@ struct HistoryListView: View {
         }
         .onChange(of: preview.map(ObjectIdentifier.init)) { _, _ in
             if let preview {
-                PreviewWindowController.shared.show(item: preview, relativeTo: MainWindowController.shared.window)
-            } else if PreviewWindowController.isInitialized {
-                PreviewWindowController.shared.hide()
+                MainWindowController.shared.preview.show(item: preview, relativeTo: MainWindowController.shared.window)
+            } else {
+                MainWindowController.existing?.preview.hide()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in

@@ -9,8 +9,8 @@ import os
 /// Key invariants:
 /// - `DecodeLimit = 2` keeps the peak of simultaneous 4K/5K PNG decodes low and still fills a screen of
 ///   cards while the panel slides in (`ImagePipelineLifecycle-limit2-safe.cfg`).
-/// - `beginFastScroll()` synchronously cancels non-bypass waiters, while `bypassFastScroll`
-///   waiters (such as explicit preview opens) remain eligible for immediate wakeup in `release()`.
+/// - `beginFastScroll()` and `beginPanelClose()` synchronously cancel the waiters of cards. A preview waits only for a
+///   permit: it may stand beside the Paste Stack while the panel is closed, and cancels its own task when it closes.
 /// - `endFastScroll()` defensively wakes up to `available` queued waiters if the panel is open.
 /// - `WaiterToken` eliminates the Swift concurrency cancel-before-enqueue race with zero Task allocations.
 nonisolated final class ClipItemThumbnailDecodeGate: @unchecked Sendable {
@@ -24,12 +24,12 @@ nonisolated final class ClipItemThumbnailDecodeGate: @unchecked Sendable {
         }
 
         let priority: TaskPriority
-        let bypassFastScroll: Bool
+        let isPreview: Bool
         var state: State = .initial
 
-        init(priority: TaskPriority, bypassFastScroll: Bool) {
+        init(priority: TaskPriority, isPreview: Bool) {
             self.priority = priority
-            self.bypassFastScroll = bypassFastScroll
+            self.isPreview = isPreview
         }
     }
 
@@ -39,6 +39,10 @@ nonisolated final class ClipItemThumbnailDecodeGate: @unchecked Sendable {
         var isScrollingFast = false
         var isPanelClosing = false
         var waiters: [WaiterToken] = []
+
+        func admits(isPreview: Bool) -> Bool {
+            isPreview || !isPanelClosing && !isScrollingFast
+        }
     }
 
     private let lock = OSAllocatedUnfairLock(
@@ -55,12 +59,12 @@ nonisolated final class ClipItemThumbnailDecodeGate: @unchecked Sendable {
         lock.withLock { $0.isPanelClosing }
     }
 
-    /// Marks the start of high-velocity scrolling and synchronously cancels non-bypass queued waiters.
+    /// Marks the start of high-velocity scrolling and synchronously cancels the queued waiters of cards.
     func beginFastScroll() {
         let toCancel: [CheckedContinuation<Bool, Never>] = lock.withLock { state in
             guard !state.isScrollingFast else { return [] }
             state.isScrollingFast = true
-            return Self.drainWaiters(&state, includeBypass: false)
+            return Self.drainCardWaiters(&state)
         }
         for continuation in toCancel {
             continuation.resume(returning: false)
@@ -88,12 +92,12 @@ nonisolated final class ClipItemThumbnailDecodeGate: @unchecked Sendable {
         }
     }
 
-    /// Marks panel teardown and synchronously cancels every queued decode waiter.
+    /// Marks panel teardown and synchronously cancels the queued waiters of cards.
     func beginPanelClose() {
         let toCancel: [CheckedContinuation<Bool, Never>] = lock.withLock { state in
             state.isPanelClosing = true
             state.isScrollingFast = false
-            return Self.drainWaiters(&state, includeBypass: true)
+            return Self.drainCardWaiters(&state)
         }
         for continuation in toCancel {
             continuation.resume(returning: false)
@@ -108,11 +112,11 @@ nonisolated final class ClipItemThumbnailDecodeGate: @unchecked Sendable {
         }
     }
 
-    func acquire(priority: TaskPriority = .utility, bypassFastScroll: Bool = false) async -> Bool {
+    func acquire(priority: TaskPriority = .utility, isPreview: Bool = false) async -> Bool {
         if Task.isCancelled { return false }
 
         let fastResult: Bool? = lock.withLock { state in
-            if state.isPanelClosing || (!bypassFastScroll && state.isScrollingFast) {
+            if !state.admits(isPreview: isPreview) {
                 return false
             }
             if state.available > 0 {
@@ -123,14 +127,14 @@ nonisolated final class ClipItemThumbnailDecodeGate: @unchecked Sendable {
         }
         if let fastResult { return fastResult }
 
-        let token = WaiterToken(priority: priority, bypassFastScroll: bypassFastScroll)
+        let token = WaiterToken(priority: priority, isPreview: isPreview)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 let immediateResult: Bool? = lock.withLock { state in
                     if case .resolved = token.state {
                         return false
                     }
-                    if Task.isCancelled || state.isPanelClosing || (!bypassFastScroll && state.isScrollingFast) {
+                    if Task.isCancelled || !state.admits(isPreview: isPreview) {
                         token.state = .resolved
                         return false
                     }
@@ -170,13 +174,11 @@ nonisolated final class ClipItemThumbnailDecodeGate: @unchecked Sendable {
 
     func release() {
         let nextContinuation: CheckedContinuation<Bool, Never>? = lock.withLock { state in
-            if !state.isPanelClosing {
-                while let idx = state.waiters.firstIndex(where: { !state.isScrollingFast || $0.bypassFastScroll }) {
-                    let waiter = state.waiters.remove(at: idx)
-                    if case .waiting(let continuation) = waiter.state {
-                        waiter.state = .resolved
-                        return continuation
-                    }
+            while let idx = state.waiters.firstIndex(where: { state.admits(isPreview: $0.isPreview) }) {
+                let waiter = state.waiters.remove(at: idx)
+                if case .waiting(let continuation) = waiter.state {
+                    waiter.state = .resolved
+                    return continuation
                 }
             }
             state.available = min(state.available + 1, state.limit)
@@ -185,13 +187,13 @@ nonisolated final class ClipItemThumbnailDecodeGate: @unchecked Sendable {
         nextContinuation?.resume(returning: true)
     }
 
-    private static func drainWaiters(_ state: inout GateState, includeBypass: Bool) -> [CheckedContinuation<Bool, Never>] {
+    private static func drainCardWaiters(_ state: inout GateState) -> [CheckedContinuation<Bool, Never>] {
         guard !state.waiters.isEmpty else { return [] }
         var continuations: [CheckedContinuation<Bool, Never>] = []
         var kept: [WaiterToken] = []
         continuations.reserveCapacity(state.waiters.count)
         for waiter in state.waiters {
-            if includeBypass || !waiter.bypassFastScroll {
+            if !waiter.isPreview {
                 if case .waiting(let continuation) = waiter.state {
                     waiter.state = .resolved
                     continuations.append(continuation)

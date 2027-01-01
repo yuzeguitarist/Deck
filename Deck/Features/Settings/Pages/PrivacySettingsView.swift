@@ -26,7 +26,6 @@ struct PrivacySettingsView: View {
                 .onChange(of: showDuringScreenShare) { _, newValue in
                     DeckUserDefaults.showDuringScreenShare = newValue
                     MainWindowController.shared.configureWindowSharing()
-                    PreviewWindowController.shared.configureWindowSharing()
                     PasteQueueHUDController.shared.configureWindowSharing()
                     DeckPanelTooltipController.configureWindowSharingIfInitialized(newValue ? .readOnly : .none)
                     CursorAssistantController.shared.configureWindowSharing()
