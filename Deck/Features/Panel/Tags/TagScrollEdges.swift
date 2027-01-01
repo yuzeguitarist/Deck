@@ -47,6 +47,8 @@ struct TagScrollEdgeFeather: ViewModifier {
                 )
                 .environment(\.layoutDirection, .leftToRight)
             }
+            // Only the ends of the row fade. The glass under a finger is higher than the row.
+            .padding(.vertical, -TagChipMetrics.heldGrowth.height)
         }
     }
 }

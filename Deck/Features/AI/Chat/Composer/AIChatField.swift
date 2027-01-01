@@ -3,7 +3,7 @@
 import AppKit
 
 /// Where messages are written. Return sends, unless an input method is still composing.
-final class AIChatField: NSTextView {
+final class AIChatField: NSTextView, AIChatHandle {
     nonisolated static let fontSize: CGFloat = 15
     nonisolated static let line: CGFloat = 22
     /// Room at both ends of a line. The caret stands across the edge of the text, and the edge of the
@@ -204,9 +204,11 @@ final class AIChatField: NSTextView {
     override var acceptableDragTypes: [NSPasteboard.PasteboardType] { [] }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    var movesWindow: Bool { string.isEmpty && (window as? AIChatPanel)?.isBar == true }
+
     /// An empty field has nothing to select, so the bar can be dragged by it.
     override func mouseDown(with event: NSEvent) {
-        guard string.isEmpty, let panel = window as? AIChatPanel, panel.isBar else {
+        guard movesWindow, let panel = window as? AIChatPanel else {
             super.mouseDown(with: event)
             return
         }

@@ -26,6 +26,11 @@ final class SettingsMenuModel: ObservableObject {
     var onPointer: ((Int) -> Void)?
     /// Opens what an entry with a submenu leads to.
     var onSubmenu: ((Int) -> Void)?
+    /// Lies behind the entries, from the first to the last.
+    weak var rows: NSView?
+    /// Takes what a finger on the entries does, for a menu that has others beside it. Places are on the screen.
+    var onFinger: ((TouchDrag.Phase, CGPoint) -> Void)?
+    private var touched: Int?
     /// Where the entries with submenus are.
     let anchors = NSMapTable<NSNumber, NSView>.strongToWeakObjects()
 
@@ -96,6 +101,39 @@ final class SettingsMenuModel: ObservableObject {
         guard entries[index].isSelectable else { return }
         if let onPointer { onPointer(index) } else { highlighted = index }
     }
+
+    // MARK: - Fingers
+
+    /// The entry at a place in the window.
+    func entry(at place: NSPoint) -> Int? {
+        guard let rows, rows.shows(place) else { return nil }
+        var depth = rows.convert(place, from: nil).y - SettingsMenuMetrics.padding
+        for index in visibleIndices where depth >= 0 {
+            let height = SettingsMenuMetrics.height(of: entries[index], in: rows.bounds.width, rowHeight: rowHeight)
+            if depth < height { return entries[index].isSelectable ? index : nil }
+            depth -= height
+        }
+        return nil
+    }
+
+    /// The entry under a finger is highlighted, and chosen when the finger leaves.
+    func follow(_ phase: TouchDrag.Phase, at place: CGPoint) {
+        if let onFinger { return onFinger(phase, place) }
+        switch phase {
+        case .began, .moved:
+            let entry = rows?.window.flatMap { self.entry(at: $0.convertPoint(fromScreen: place)) }
+            guard entry != touched else { return }
+            touched = entry
+            highlighted = entry
+        case .ended:
+            defer { touched = nil }
+            if let touched { choose(touched) }
+        case .cancelled:
+            touched = nil
+        }
+    }
+
+    // MARK: - Keys
 
     func move(_ delta: Int) {
         let selectable = visibleIndices.filter { entries[$0].isSelectable }

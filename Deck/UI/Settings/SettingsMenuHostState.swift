@@ -29,9 +29,14 @@ final class SettingsMenuHostState: ObservableObject {
     @Published private(set) var presentation: Presentation?
     /// Whether the pointer is over the open menu or card; a press anywhere else closes it.
     var isPointerInside = false
+    /// Lies behind everything the host covers.
+    fileprivate weak var home: NSView?
+    /// Lies behind the open menu or card. A finger has no place before it comes down.
+    fileprivate weak var surface: NSView?
 
     private weak var window: NSWindow?
     private var monitors: [Any] = []
+    private var touches: TouchMonitor?
     private var observers: [NSObjectProtocol] = []
     private var pointerDismissal: (owner: UUID, time: TimeInterval)?
 
@@ -75,6 +80,17 @@ final class SettingsMenuHostState: ObservableObject {
         ))
     }
 
+    /// Whether the open menu or card is at a place in the window.
+    func covers(_ place: NSPoint) -> Bool {
+        presentation != nil && surface?.shows(place) == true
+    }
+
+    /// Follows a finger that opened the menu of a button by resting on it, without being lifted since.
+    func follow(_ phase: TouchDrag.Phase, at place: CGPoint, from owner: UUID, open: () -> Void) {
+        if case .began = phase, !isOpen(owner) { return open() }
+        if isOpen(owner), case .menu(let model)? = presentation?.content { model.follow(phase, at: place) }
+    }
+
     /// Closes what is open; false when the press should not open anything.
     private func beginToggle(_ owner: UUID) -> Bool {
         if isOpen(owner) {
@@ -97,8 +113,13 @@ final class SettingsMenuHostState: ObservableObject {
     private func present(_ newPresentation: Presentation) {
         presentation = newPresentation
         Self.open = self
-        window = NSApp.keyWindow
+        window = home?.window
         installMonitors()
+    }
+
+    private func dismiss(byPressFor owner: UUID) {
+        pointerDismissal = (owner, ProcessInfo.processInfo.systemUptime)
+        dismiss()
     }
 
     func dismiss() {
@@ -142,13 +163,16 @@ final class SettingsMenuHostState: ObservableObject {
         let pointerEvents: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         if let monitor = NSEvent.addLocalMonitorForEvents(matching: pointerEvents, handler: { [weak self] event in
             guard let self, let presentation = self.presentation else { return event }
-            if event.window !== self.window || !self.isPointerInside {
-                self.pointerDismissal = (presentation.owner, ProcessInfo.processInfo.systemUptime)
-                self.dismiss()
-            }
+            if event.window !== self.window || !self.isPointerInside { self.dismiss(byPressFor: presentation.owner) }
             return event
         }) {
             monitors.append(monitor)
+        }
+        touches = window?.contentView.map { content in
+            TouchMonitor.touches(on: content) { [weak self] place in
+                guard let self, let presentation = self.presentation, !self.covers(place) else { return }
+                self.dismiss(byPressFor: presentation.owner)
+            }
         }
         if let monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel, handler: { [weak self] event in
             guard let self, self.presentation != nil else { return event }
@@ -191,6 +215,7 @@ final class SettingsMenuHostState: ObservableObject {
     private func removeMonitors() {
         monitors.forEach(NSEvent.removeMonitor)
         monitors.removeAll()
+        touches = nil
         observers.forEach(NotificationCenter.default.removeObserver)
         observers.removeAll()
     }
@@ -214,6 +239,7 @@ private struct SettingsMenuHostModifier: ViewModifier {
         content
             .environment(\.settingsMenuHost, state)
             .coordinateSpace(.named(SettingsMenuHostState.coordinateSpace))
+            .background(SettingsMenuGround(host: state, place: \.home))
             .overlay(alignment: .topLeading) {
                 SettingsMenuLayer(host: state)
             }
@@ -230,6 +256,24 @@ extension View {
     /// Gives the settings menus inside this view a place to open, bounded by this view.
     func settingsMenuHost() -> some View {
         modifier(SettingsMenuHostModifier())
+    }
+}
+
+/// Tells the host where what lies above this is.
+private struct SettingsMenuGround: NSViewRepresentable {
+    let host: SettingsMenuHostState
+    let place: ReferenceWritableKeyPath<SettingsMenuHostState, NSView?>
+
+    func makeNSView(context: Context) -> NSView {
+        let view = Ground()
+        host[keyPath: place] = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    private final class Ground: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
 
@@ -252,6 +296,7 @@ private struct SettingsMenuLayer: View {
                         ? place(presentation, CGSize(width: natural.width + SettingsMenuMetrics.scrollGutter, height: height), in: bounds)
                         : first
                     SettingsMenuPanel(model: model, size: placement.frame.size, scrolls: scrolls) { host.isPointerInside = $0 }
+                        .background(SettingsMenuGround(host: host, place: \.surface))
                         .offset(x: placement.frame.minX, y: placement.frame.minY)
                         .id(presentation.id)
                         #if DEBUG
@@ -265,6 +310,7 @@ private struct SettingsMenuLayer: View {
                         .frame(width: placement.frame.width, height: placement.frame.height, alignment: .topLeading)
                         .modifier(SettingsMenuSurface())
                         .onHover { host.isPointerInside = $0 }
+                        .background(SettingsMenuGround(host: host, place: \.surface))
                         .offset(x: placement.frame.minX, y: placement.frame.minY)
                         .id(presentation.id)
                         #if DEBUG

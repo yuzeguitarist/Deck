@@ -54,13 +54,19 @@ class AIChatPanel: ClearGlassPanel {
 
     /// The search of the history and the name of a chat have the keyboard until the person presses something else.
     override func sendEvent(_ event: NSEvent) {
-        let editor = event.type == .leftMouseDown ? firstResponder as? NSTextView : nil
-        super.sendEvent(event)
+        guard event.type == .leftMouseDown else { return super.sendEvent(event) }
+        press(at: event.locationInWindow) { super.sendEvent(event) }
+    }
+
+    /// `deliver` hands the press to what is under it.
+    func press(at place: NSPoint, deliver: () -> Void = {}) {
+        let editor = firstResponder as? NSTextView
+        deliver()
         guard let editor, editor.isFieldEditor, editor === firstResponder, let field = editor.delegate as? NSView else { return }
         // The symbol in front of the text and the room around it belong to the field.
         let frame = field.convert(field.bounds, to: nil)
         let area = CGRect(x: frame.minX - 34, y: frame.minY - 8, width: frame.width + 46, height: frame.height + 16)
-        if !area.contains(event.locationInWindow) { model.endSearch() }
+        if !area.contains(place) { model.endSearch() }
     }
 
     /// The bar has no header and is moved by whatever of it is empty.
@@ -72,6 +78,24 @@ class AIChatPanel: ClearGlassPanel {
         if let composer, composer.convert(composer.bounds, to: nil).contains(event.locationInWindow) { model.focusField() }
         if isBar { drag(with: event) }
     }
+
+    /// Whether a finger moves the window. Meanwhile no button of the mouse is down.
+    private(set) var isHeldByFinger = false
+
+    /// Moves the window with a finger, which `performDrag` does not follow.
+    func drag(_ phase: TouchDrag.Phase) {
+        switch phase {
+        case .began:
+            isHeldByFinger = true
+            originBeforeDrag = frame.origin
+        case .moved(let distance):
+            setFrameOrigin(NSPoint(x: originBeforeDrag.x + distance.width, y: originBeforeDrag.y + distance.height))
+        case .ended, .cancelled:
+            isHeldByFinger = false
+        }
+    }
+
+    private var originBeforeDrag = NSPoint.zero
 
     /// Moves the window with the pointer.
     func drag(with event: NSEvent) {

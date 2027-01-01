@@ -6,7 +6,7 @@ import SwiftUI
 /// Everything in the window. The message field stands at the bottom and stays where it is while the
 /// conversation grows above it and the history beside it. Both appear once there is room for them, so
 /// no text is ever cut by an edge that moves.
-final class AIChatPanelView: NSView {
+final class AIChatPanelView: NSView, AIChatHandle {
     private let model: AIChatModel
     private let sizes = AIChatLayout()
     private let history: AIChatHostingView<AIChatHistoryView>
@@ -56,6 +56,7 @@ final class AIChatPanelView: NSView {
         fade.colors = [0, 0, 1, 1, 0, 0].map { CGColor(gray: 0, alpha: $0) }
         for view in [transcriptClip, historyPlate, history, header, plate, approval, composer, edges] { addSubview(view) }
         registerForDraggedTypes([.fileURL, .string, .png, .tiff])
+        followFingers()
     }
 
     @available(*, unavailable)
@@ -174,7 +175,50 @@ final class AIChatPanelView: NSView {
         fade.locations = [0, top - 14, top + 2, end - 20, end, size.height].map { NSNumber(value: min(max($0 / size.height, 0), 1)) }
     }
 
+    // MARK: - Fingers
+
+    private var taps: TouchMonitor?
+    private var drag: TouchDrag?
+    /// The edges that a finger took hold of, or nil where it moves the window.
+    private var heldEdges: AIChatPlacement.Edges?
+
+    private func followFingers() {
+        taps = TouchMonitor.taps(on: self) { [weak self] in (self?.window as? AIChatPanel)?.press(at: $0) }
+        drag = TouchDrag(
+            on: self,
+            from: { [weak self] in self?.takesFinger(at: $0) ?? false },
+            towards: { [weak self] in self?.isMeant($0) ?? false },
+            // A handle moves the window also after a finger has rested on it. On a text that opens a menu.
+            before: { $0 is NSPanGestureRecognizer || $0.view is AIChatHandle && !($0.view is NSText) }
+        ) { [weak self] phase in
+            guard let self else { return }
+            guard let edges = heldEdges else { return (window as? AIChatPanel)?.drag(phase) ?? () }
+            switch phase {
+            case .began: break
+            case .moved(let distance): self.edges.onPull?(edges, distance)
+            case .ended, .cancelled: self.edges.onPull?(edges, nil)
+            }
+        }
+    }
+
+    private func takesFinger(at place: NSPoint) -> Bool {
+        heldEdges = edges.edgesForFinger(at: edges.convert(place, from: nil))
+        let view = hitTest(superview?.convert(place, from: nil) ?? place)
+        return heldEdges != nil || (view as? AIChatHandle)?.movesWindow == true
+    }
+
+    /// An edge is pulled across. Along it the finger scrolls.
+    private func isMeant(_ distance: CGSize) -> Bool {
+        switch heldEdges {
+        case .left, .right: abs(distance.width) > abs(distance.height)
+        case .top, .bottom: abs(distance.height) > abs(distance.width)
+        default: true
+        }
+    }
+
     // MARK: - Pointer
+
+    var movesWindow: Bool { (window as? AIChatPanel)?.isBar == true }
 
     /// Reaches here from what is neither a control nor text.
     override func mouseDown(with event: NSEvent) {

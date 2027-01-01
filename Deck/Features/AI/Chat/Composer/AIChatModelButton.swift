@@ -18,13 +18,7 @@ struct AIChatModelButton: View {
 
     var body: some View {
         let title = Self.title(accounts)
-        Button {
-            if accounts.providers.isEmpty {
-                model.openAccountSettings()
-            } else {
-                menu.toggle(entries, isTrailing: true)
-            }
-        } label: {
+        Button(action: open) {
             HStack(spacing: Self.spacing) {
                 Text(title.name)
                     .font(Font(Self.nameFont))
@@ -46,13 +40,21 @@ struct AIChatModelButton: View {
             .frame(width: width, height: AIChatMetrics.buttonSize, alignment: .trailing)
         }
         .buttonStyle(AIChatCapsuleButtonStyle(isOn: menu.isOpen))
-        .background(AIChatMenuAnchor(menu: menu))
+        .background(AIChatMenuAnchor(menu: menu, open: open))
         .tip(AIChatTip(
             NSLocalizedString("模型与权限", comment: "AI chat: button for the model, its effort and its permissions"),
             detail: NSLocalizedString("选择模型、思考强度和操作权限", comment: "AI chat tip: what the model button is for")
         ))
         .accessibilityLabel(NSLocalizedString("模型与权限", comment: "AI chat: button for the model, its effort and its permissions"))
         .accessibilityValue([title.name, title.effort].compactMap { $0 }.joined(separator: " "))
+    }
+
+    private func open() {
+        if accounts.providers.isEmpty {
+            model.openAccountSettings()
+        } else {
+            menu.toggle(entries, isTrailing: true)
+        }
     }
 
     /// The model's name, and the effort when one is set.

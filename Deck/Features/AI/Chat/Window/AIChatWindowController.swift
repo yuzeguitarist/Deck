@@ -413,7 +413,9 @@ final class AIChatWindowController: NSWindowController, NSWindowDelegate {
     private func settle() {
         settling?.cancel()
         settling = Task { [weak self] in
-            repeat { try? await Task.sleep(for: .milliseconds(60)) } while !Task.isCancelled && NSEvent.pressedMouseButtons & 1 == 1
+            repeat {
+                try? await Task.sleep(for: .milliseconds(60))
+            } while !Task.isCancelled && (NSEvent.pressedMouseButtons & 1 == 1 || self?.panel.isHeldByFinger == true)
             guard !Task.isCancelled, let self, let screen = self.panel.screen ?? NSScreen.main else { return }
             self.update(on: screen, isAnimated: true)
             AIChatPlaces.save(self.placement, on: screen)

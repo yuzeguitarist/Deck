@@ -40,6 +40,8 @@ enum SettingsMenuMetrics {
     /// Space between the button and the menu, and between the menu and the edge of its host.
     static let gap: CGFloat = 4
     static let margin: CGFloat = 8
+    /// How long a finger rests on a button to open its menu and go on to an entry.
+    static let holdDuration: TimeInterval = 0.2
     /// From the edge of a row to its text.
     static var textInset: CGFloat { padding + rowHorizontalPadding }
 

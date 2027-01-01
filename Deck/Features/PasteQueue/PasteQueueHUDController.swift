@@ -673,6 +673,7 @@ private final class DraggableHUDPanel: ClearGlassPanel {
     private var downScreenPoint: CGPoint?
     private(set) var isDragging = false
     private var trackingArea: NSTrackingArea?
+    private var touchDrag: TouchDrag?
     private(set) var cursorMode: CursorMode = .arrow
 
     override var canBecomeKey: Bool { false }
@@ -704,6 +705,7 @@ private final class DraggableHUDPanel: ClearGlassPanel {
         )
         surfaceView.addTrackingArea(area)
         trackingArea = area
+        touchDrag = TouchDrag(on: surfaceView, from: { [weak self] in self?.isDraggablePoint($0) ?? false }) { [weak self] in self?.follow($0) }
     }
 
     func removePointerTracking() {
@@ -711,6 +713,7 @@ private final class DraggableHUDPanel: ClearGlassPanel {
             surfaceView.removeTrackingArea(trackingArea)
         }
         trackingArea = nil
+        touchDrag = nil
         cancelDrag()
     }
 
@@ -762,8 +765,7 @@ private final class DraggableHUDPanel: ClearGlassPanel {
         case .leftMouseDown:
             let point = event.locationInWindow
             if isDraggablePoint(point) {
-                let surfacePoint = surfaceView.map { $0.convert(point, from: nil) } ?? point
-                grip = surfacePoint
+                grip = surfacePoint(point)
                 downScreenPoint = screenPointerLocation(from: event)
                 isDragging = false
             } else {
@@ -774,9 +776,7 @@ private final class DraggableHUDPanel: ClearGlassPanel {
             super.sendEvent(event)
 
         case .leftMouseDragged:
-            guard let grip,
-                  let pointer = screenPointerLocation(from: event),
-                  let top = NSScreen.screens.first?.frame.maxY else {
+            guard grip != nil, let pointer = screenPointerLocation(from: event) else {
                 super.sendEvent(event)
                 return
             }
@@ -793,14 +793,7 @@ private final class DraggableHUDPanel: ClearGlassPanel {
                 onDragStart?()
                 applyCursor(.closedHand)
             }
-
-            let clampedOrigin = PasteQueueHUDPlacement.origin(
-                closestTo: NSPoint(x: pointer.x - grip.x, y: top - pointer.y - grip.y),
-                size: capsuleFrame.size,
-                on: NSScreen.screens.map(\.visibleFrame)
-            )
-            moveCapsule(to: clampedOrigin)
-            onDragMove?(clampedOrigin)
+            drag(to: pointer)
 
         case .leftMouseUp:
             let wasDragging = isDragging
@@ -819,6 +812,43 @@ private final class DraggableHUDPanel: ClearGlassPanel {
 
         default:
             super.sendEvent(event)
+        }
+    }
+
+    private func surfacePoint(_ point: NSPoint) -> NSPoint {
+        surfaceView.map { $0.convert(point, from: nil) } ?? point
+    }
+
+    private func drag(to pointer: CGPoint) {
+        guard let grip, let top = NSScreen.screens.first?.frame.maxY else { return }
+        let clampedOrigin = PasteQueueHUDPlacement.origin(
+            closestTo: NSPoint(x: pointer.x - grip.x, y: top - pointer.y - grip.y),
+            size: capsuleFrame.size,
+            on: NSScreen.screens.map(\.visibleFrame)
+        )
+        moveCapsule(to: clampedOrigin)
+        onDragMove?(clampedOrigin)
+    }
+
+    private func follow(_ phase: TouchDrag.Phase) {
+        switch phase {
+        case .began:
+            guard let start = touchDrag?.start else { return }
+            grip = surfacePoint(start)
+            downScreenPoint = screenLocation(of: start)
+            isDragging = true
+            onDragStart?()
+        case .moved(let distance):
+            guard let downScreenPoint else { return }
+            drag(to: CGPoint(x: downScreenPoint.x + distance.width, y: downScreenPoint.y - distance.height))
+        case .ended:
+            guard isDragging else { return }
+            grip = nil
+            downScreenPoint = nil
+            isDragging = false
+            onDragEnd?(capsuleFrame.origin)
+        case .cancelled:
+            cancelDrag()
         }
     }
 
@@ -893,8 +923,12 @@ private final class DraggableHUDPanel: ClearGlassPanel {
         if let cgLocation = event.cgEvent?.location {
             return cgLocation
         }
+        return screenLocation(of: event.locationInWindow)
+    }
+
+    private func screenLocation(of point: NSPoint) -> CGPoint? {
         guard let top = NSScreen.screens.first?.frame.maxY else { return nil }
-        let screenPoint = convertPoint(toScreen: event.locationInWindow)
+        let screenPoint = convertPoint(toScreen: point)
         return CGPoint(x: screenPoint.x, y: top - screenPoint.y)
     }
 }

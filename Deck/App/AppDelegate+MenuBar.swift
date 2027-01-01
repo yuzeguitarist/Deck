@@ -232,6 +232,11 @@ extension AppDelegate: NSMenuDelegate {
         menuBarItem.button?.target = self
         menuBarItem.button?.action = #selector(statusBarClick)
         menuBarItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        menuBarHold = menuBarItem.button.map { button in
+            TouchMonitor.holds(on: button, for: NSEvent.doubleClickInterval) { [weak self, weak button] _ in
+                if let button { self?.openStatusMenu(from: button) }
+            }
+        }
 
         updateMenuBarIcon(paused: ClipboardService.shared.isPaused)
         updatePasteStackIndicator()
@@ -241,6 +246,7 @@ extension AppDelegate: NSMenuDelegate {
         guard let menuBarItem else { return }
         NSStatusBar.system.removeStatusItem(menuBarItem)
         self.menuBarItem = nil
+        menuBarHold = nil
         statusBarIcon = nil
         StatusBarIcon.purgeCachedFilms()
     }
@@ -254,17 +260,19 @@ extension AppDelegate: NSMenuDelegate {
     }
 
     @objc private func statusBarClick(sender: NSStatusBarButton) {
-        guard let event = NSApplication.shared.currentEvent else { return }
-
-        if event.type == .leftMouseUp {
-            ClipboardService.shared.reconcileOnUserInteractionIfNeeded()
-            mainWindowController.toggleWindow()
-        } else if event.type == .rightMouseUp {
-            updatePasteStackMenuItem()
-            menuBarItem?.menu = statusMenu
-            sender.performClick(nil)
-            menuBarItem?.menu = nil
+        // A tap with a finger is no event.
+        if NSApplication.shared.currentEvent?.type == .rightMouseUp {
+            openStatusMenu(from: sender)
+        } else {
+            showMainWindow()
         }
+    }
+
+    private func openStatusMenu(from button: NSStatusBarButton) {
+        updatePasteStackMenuItem()
+        menuBarItem?.menu = statusMenu
+        button.performClick(nil)
+        menuBarItem?.menu = nil
     }
 
     @objc func showMainWindow() {

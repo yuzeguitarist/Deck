@@ -51,12 +51,27 @@ class SettingsWindow: NSWindow {
         return super.performKeyEquivalent(with: event)
     }
 
+    private var taps: TouchMonitor?
+
+    override var contentView: NSView? {
+        didSet {
+            taps = contentView.map { content in
+                TouchMonitor.taps(on: content) { [weak self] in self?.press(at: $0) {} }
+            }
+        }
+    }
+
     override func sendEvent(_ event: NSEvent) {
-        let isMouseDown = event.type == .leftMouseDown || event.type == .rightMouseDown
-        let left = isMouseDown ? editedView.flatMap { $0.bounds.contains($0.convert(event.locationInWindow, from: nil)) ? nil : $0 } : nil
+        guard event.type == .leftMouseDown || event.type == .rightMouseDown else { return super.sendEvent(event) }
+        press(at: event.locationInWindow) { super.sendEvent(event) }
+    }
+
+    /// `deliver` hands the press to what is under it.
+    private func press(at place: NSPoint, deliver: () -> Void) {
+        let left = editedView.flatMap { $0.bounds.contains($0.convert(place, from: nil)) ? nil : $0 }
         let navigation = SettingsNavigationState.shared
-        let leaveSearch = isMouseDown && event.locationInWindow.x > SettingsMetrics.sidebarWidth && navigation.isSearching
-        super.sendEvent(event)
+        let leaveSearch = place.x > SettingsMetrics.sidebarWidth && navigation.isSearching
+        deliver()
 
         // A click beside a field ends its editing, unless the click has already given the keyboard to something else.
         if let left, editedView === left { _ = makeFirstResponder(nil) }
