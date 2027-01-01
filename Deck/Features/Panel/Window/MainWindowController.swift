@@ -99,6 +99,8 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         win.isMovableByWindowBackground = false
         win.hidesOnDeactivate = false
         win.isReleasedWhenClosed = false
+        // The panel slides in by itself. The system would also zoom the window, at a pace of its own.
+        win.animationBehavior = .none
         updateCollectionBehavior()
         win.ignoresMouseEvents = true
         win.delegate = self
@@ -776,7 +778,6 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         layoutPanel(screen: targetScreen)
         prepareAdaptiveAppearanceForPresentation(on: win, targetScreen: targetScreen)
         viewController.prepareForPresentationAnimation(animated: animated)
-        startAdaptiveAppearanceMonitoring(on: win)
         win.ignoresMouseEvents = false
         startDismissMonitoring()
         startResizeMonitoring()
@@ -794,12 +795,14 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
             guard let self = self else { return }
             presentation?.finish()
             self.isAnimating = false
+            // Until now the panel has covered only a part of its place, which may look different from the rest.
+            self.startAdaptiveAppearanceMonitoring(on: win)
             self.scheduleDockSuppression(true, delay: self.dockHideDelay)
 
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.viewController.isPresented else { return }
 
-                // Mark panel active only once the panel is fully presented.
+                // Mark panel active only once most of the panel is in sight.
                 self.dataStore.setPanelActive(true)
                 self.vm.flushPendingSearch()
 

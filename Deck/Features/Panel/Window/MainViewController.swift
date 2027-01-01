@@ -79,6 +79,8 @@ final class MainViewController: NSViewController {
         NSLayoutConstraint.activate([leading, trailing, top, bottom])
     }
     
+    /// Calls `completion` when the panel can be used, while the last part of its way still follows, or when it is
+    /// out of sight.
     func setPresented(_ presented: Bool, animated: Bool, completion: (() -> Void)? = nil) {
         guard presented != isPresented else {
             completion?()
@@ -116,21 +118,8 @@ final class MainViewController: NSViewController {
     /// Pre-set the slide container to its off-screen transform so the content
     /// is visually hidden when the window becomes visible via orderFront.
     func prepareForPresentationAnimation(animated: Bool) {
-        guard animated,
-              !reduceMotion,
-              let win = view.window else {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            slideContainer.layer?.transform = CATransform3DIdentity
-            CATransaction.commit()
-            return
-        }
-
-        let offset = slideTranslation(for: win.frame)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        slideContainer.layer?.transform = offset
-        CATransaction.commit()
+        guard !isPresented, let win = view.window else { return }
+        moveSlideContainer(to: animated && !reduceMotion ? slideTranslation(for: win.frame) : CATransform3DIdentity)
     }
 
     /// Insets the real rounded panel inside a slightly larger transparent animation host.
@@ -198,49 +187,65 @@ final class MainViewController: NSViewController {
         if presented {
             installHostingView()
         }
-        guard let win = view.window else {
+        guard let win = view.window, let layer = slideContainer.layer else {
             completion?()
             return
         }
 
         let offset = slideTranslation(for: win.frame)
-
-        if duration <= 0 {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            slideContainer.layer?.transform = presented ? CATransform3DIdentity : offset
-            CATransaction.commit()
+        let (start, goal) = presented ? (offset, CATransform3DIdentity) : (CATransform3DIdentity, offset)
+        guard duration > 0 else {
+            moveSlideContainer(to: goal)
             completion?()
             return
         }
 
-        let fromTransform = presented ? offset : CATransform3DIdentity
-        let toTransform = presented ? CATransform3DIdentity : offset
+        // The container stands in its place, and slides are added to it. A panel that is closed while it still comes in
+        // has two of them, so it slows down before it turns around.
+        let slide = Self.makeSlide(presented: presented, duration: duration)
+        slide.keyPath = "transform"
+        slide.isAdditive = true
+        slide.fromValue = start
+        slide.toValue = goal
+        slide.fillMode = .both
+        // The exit keeps the panel out of sight until the next entrance.
+        slide.isRemovedOnCompletion = presented
+        // Moves nothing. Core Animation counts from the first picture, however long that takes to draw.
+        let clock = CABasicAnimation()
+        clock.duration = duration
 
+        // All in one transaction, so no picture shows the panel in its place before its slide. And each under a name of
+        // its own: without one, the window server takes a new slide for the last one, which is over already.
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        slideContainer.layer?.transform = fromTransform
-        CATransaction.commit()
-
-        let anim = CABasicAnimation(keyPath: "transform")
-        anim.fromValue = NSValue(caTransform3D: fromTransform)
-        anim.toValue = NSValue(caTransform3D: toTransform)
-        anim.duration = duration
-        anim.timingFunction = Self.slideTimingFunction(presented: presented)
-        anim.fillMode = .forwards
-        anim.isRemovedOnCompletion = false
-
+        layer.transform = CATransform3DIdentity
+        layer.add(slide, forKey: UUID().uuidString)
         CATransaction.begin()
-        CATransaction.setCompletionBlock { [weak self] in
-            guard let self else { return }
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            self.slideContainer.layer?.transform = toTransform
-            self.slideContainer.layer?.removeAllAnimations()
-            CATransaction.commit()
-            completion?()
+        CATransaction.setCompletionBlock { completion?() }
+        layer.add(clock, forKey: UUID().uuidString)
+        CATransaction.commit()
+        CATransaction.commit()
+    }
+
+    private static func makeSlide(presented: Bool, duration: CFTimeInterval) -> CABasicAnimation {
+        guard presented else {
+            let exit = CABasicAnimation()
+            exit.duration = duration
+            exit.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            return exit
         }
-        slideContainer.layer?.add(anim, forKey: "slideTransition")
+        // Gathers speed and settles without a bounce, slowly enough for the eye to follow so large a surface.
+        let entrance = CASpringAnimation(perceptualDuration: 0.2, bounce: 0)
+        entrance.duration = entrance.settlingDuration
+        return entrance
+    }
+
+    /// Puts the slide container there at once and ends its slides.
+    private func moveSlideContainer(to transform: CATransform3D) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        slideContainer.layer?.removeAllAnimations()
+        slideContainer.layer?.transform = transform
         CATransaction.commit()
     }
 
@@ -260,13 +265,6 @@ final class MainViewController: NSViewController {
         v.wantsLayer = true
         v.layer?.backgroundColor = NSColor.clear.cgColor
         return v
-    }
-
-    private static func slideTimingFunction(presented: Bool) -> CAMediaTimingFunction {
-        if presented {
-            return CAMediaTimingFunction(controlPoints: 0.16, 0.82, 0.18, 1.0)
-        }
-        return CAMediaTimingFunction(controlPoints: 0.42, 0.0, 0.58, 1.0)
     }
 
     private func installHostingView() {
