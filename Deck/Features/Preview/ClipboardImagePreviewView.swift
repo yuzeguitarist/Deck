@@ -45,8 +45,8 @@ struct ClipboardImagePreviewView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let decodeBounds = pixelBounds(for: geo.size)
-            let taskKey = "\(picture.id)|\(Int(decodeBounds.width))x\(Int(decodeBounds.height))"
+            let decodeBounds = Self.pixelBounds(for: geo.size, scale: displayScale * quantizedZoomScale)
+            let taskKey = Self.request(for: picture, pixelBounds: decodeBounds)
             let current = currentImage(request: taskKey)
             let size = current.map { displayedSize(of: $0.image, isOfItem: $0.isOfItem, in: geo.size) } ?? geo.size
 
@@ -83,7 +83,7 @@ struct ClipboardImagePreviewView: View {
                 .simultaneousGesture(magnificationGesture)
                 .onTapGesture(count: 2) {
                     // A double click on text has selected a word.
-                    if ImageTextSelection.selectedText == nil { setZoom(zoomScale > 1.01 ? 1 : 2) }
+                    if NSApp.currentEvent?.window.flatMap(ImageTextSelection.selectedText) == nil { setZoom(zoomScale > 1.01 ? 1 : 2) }
                 }
 
                 let isDark = isBackgroundDark(under: current?.image)
@@ -142,9 +142,12 @@ struct ClipboardImagePreviewView: View {
         clampedZoom(zoomScale * gestureMagnification)
     }
 
-    private func pixelBounds(for size: CGSize) -> CGSize {
-        let scale = displayScale * quantizedZoomScale
-        let limit = CGFloat(Self.maximumDecodePixelSize)
+    private static func request(for picture: PreviewPicture, pixelBounds: CGSize) -> String {
+        "\(picture.id)|\(Int(pixelBounds.width))x\(Int(pixelBounds.height))"
+    }
+
+    private static func pixelBounds(for size: CGSize, scale: CGFloat) -> CGSize {
+        let limit = CGFloat(maximumDecodePixelSize)
         return CGSize(
             width: min(max((size.width * scale).rounded(.up), 1), limit),
             height: min(max((size.height * scale).rounded(.up), 1), limit)
@@ -179,6 +182,26 @@ struct ClipboardImagePreviewView: View {
             }
     }
 
+    /// Reads a picture for a preview of this size, which then has it at once.
+    static func prepare(_ picture: PreviewPicture, for size: CGSize, displayScale: CGFloat) async {
+        let bounds = pixelBounds(for: size, scale: displayScale)
+        let request = request(for: picture, pixelBounds: bounds)
+        if ClipboardImagePreviewCache.image(forKey: request as NSString) == nil { _ = await read(picture, request: request, pixelBounds: bounds) }
+    }
+
+    /// Outer nil if the picture is not wanted any more.
+    private static func read(_ picture: PreviewPicture, request: String, pixelBounds: CGSize) async -> ClipboardItem.HistoryImageThumbnail?? {
+        let gate = ClipItemThumbnailDecodeGate.shared
+        guard await gate.acquire(priority: .userInitiated, isPreview: true) else { return .none }
+        defer { gate.release() }
+        guard !Task.isCancelled else { return .none }
+
+        let result = await picture.original(fitting: pixelBounds)
+        guard !Task.isCancelled else { return .none }
+        if let result, result.sourceSize != nil { ClipboardImagePreviewCache.setImage(result.image, forKey: request as NSString) }
+        return .some(result)
+    }
+
     @MainActor
     private func loadImage(request: String, pixelBounds: CGSize) async {
         guard !Task.isCancelled else { return }
@@ -206,14 +229,8 @@ struct ClipboardImagePreviewView: View {
             }
         }
 
-        let gate = ClipItemThumbnailDecodeGate.shared
-        guard await gate.acquire(priority: .userInitiated, bypassFastScroll: true) else { return }
-        defer { gate.release() }
-        guard !Task.isCancelled else { return }
-
-        let result = await picture.original(fitting: pixelBounds)
-        guard !Task.isCancelled else { return }
-        guard let result else {
+        guard let read = await Self.read(picture, request: request, pixelBounds: pixelBounds) else { return }
+        guard let result = read else {
             unavailableItemID = itemID
             return
         }
@@ -226,9 +243,6 @@ struct ClipboardImagePreviewView: View {
         }
 
         loadedImage = (itemID, image, isOriginal ? pixelBounds : nil)
-        if isOriginal {
-            ClipboardImagePreviewCache.setImage(image, forKey: cacheKey)
-        }
     }
 }
 

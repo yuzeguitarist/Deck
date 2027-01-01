@@ -213,7 +213,16 @@ approval. It needs `CFFIXED_USER_HOME` and `DECK_MEMOPT_PASTEBOARD`.
 
 `paste-queue` changes and clears the shortcut of a running queue and drags its capsule, behind the
 desktop. It needs `CFFIXED_USER_HOME` and `DECK_MEMOPT_PASTEBOARD`, and reads what the capsule shows
-through the accessibility interface of its own process.
+through the accessibility interface of its own process. Then a pointer of its own goes from the rows to their
+previews: everything in them can be read to its end, they stay on the way and close afterwards, take no keyboard,
+stand beside the stack at every edge of every display, leave the preview of the panel alone, and keep what is only
+in the memory out of the history. `DECK_MEMOPT_RUN=preview` checks only the previews, and `preview-contents`,
+`preview-pointer`, `preview-windows`, `preview-edges` and `preview-copies` a part of that. `preview-times` prints how
+long they take, and `preview-pictures` saves pictures of them.
+
+`paste-queue-motion` measures the animations of the capsule on the display. With `DECK_MEMOPT_RUN=preview` the capsule
+stays behind the desktop and grows while the pointer goes from one large preview to the next, and the scenario fails when
+the main thread is busy for long.
 
 ### Diagnostics
 

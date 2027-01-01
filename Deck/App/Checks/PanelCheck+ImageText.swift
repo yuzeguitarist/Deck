@@ -119,8 +119,8 @@ extension PanelCheck {
         guard let item = await manager.fetchImages(below: .max, limit: 20)?.first(where: { $0.id == id }), item.blobPath != nil else {
             throw Failure(description: "the screenshot is not in the history as a file")
         }
-        PreviewWindowController.shared.show(item: item, relativeTo: panel.window)
-        defer { PreviewWindowController.shared.hide() }
+        MainWindowController.shared.preview.show(item: item, relativeTo: panel.window)
+        defer { MainWindowController.shared.preview.hide() }
         try await settle(800)
         guard let preview = NSApp.windows.first(where: { $0 !== panel.window && $0.isVisible && $0.styleMask.contains(.nonactivatingPanel) }),
               let content = preview.contentView, let view = views(of: ImageTextSelection.TextView.self, in: content).first else {

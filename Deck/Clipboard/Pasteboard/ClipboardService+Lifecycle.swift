@@ -154,16 +154,26 @@ extension ClipboardService {
         log.info("Clipboard recording resumed")
     }
 
+    /// What a text is copied out of, which says where the copy belongs.
+    enum CopyOrigin: Equatable {
+        /// An item of the history, which the copy joins.
+        case history
+        /// An item of the Paste Stack. Like any other copy, one of a part of it joins the stack while that collects copies. What
+        /// is in no history stays out of it in part as well.
+        case pasteStack(isEphemeral: Bool)
+    }
+
     @MainActor
     @discardableResult
-    func copyPlainTextFromDeck(_ text: String, sourceItem: ClipboardItem? = nil) -> Bool {
+    func copyPlainTextFromDeck(_ text: String, sourceItem: ClipboardItem? = nil, from origin: CopyOrigin = .history) -> Bool {
+        let isEphemeral = origin == .pasteStack(isEphemeral: true)
         pasteboard.clearContents()
         let didWrite = pasteboard.setString(text, forType: .string)
         guard didWrite else { return false }
 
         // Mark this as a Deck-originated pasteboard write so the poller does not re-parse it; the item is written to history directly below,
         // which records it without redoing type detection and semantic-vector generation.
-        _ = pasteboard.setData(Data([1]), forType: deckPasteboardType)
+        _ = markPasteboardWrite(startedAt: pasteboard.changeCount, transient: isEphemeral)
         changeCount = pasteboard.changeCount
         lastPastedItem = nil
         lastPastedChangeCount = pasteboard.changeCount
@@ -184,19 +194,24 @@ extension ClipboardService {
             tagId: -1,
             itemType: .text
         )
-        DeckDataStore.shared.addParsedItemWithRules(
-            derivedItem,
-            shouldScheduleSemanticEmbedding: false
-        )
+        if !isEphemeral {
+            DeckDataStore.shared.addParsedItemWithRules(
+                derivedItem,
+                shouldScheduleSemanticEmbedding: false
+            )
+        }
+        if origin != .history {
+            onPasteStackCapture?(PasteStackCaptureEvent(item: derivedItem, isEphemeral: isEphemeral, changeCount: changeCount))
+        }
         return true
     }
     
     /// Copies the text that was recognized in an image, all of it or the given part. It is in the history at once and
     /// comes from the app that the image came from.
     @MainActor
-    func copyRecognizedText(_ part: String? = nil, of image: ClipboardItem) {
+    func copyRecognizedText(_ part: String? = nil, of image: ClipboardItem, from origin: CopyOrigin = .history) {
         let text = (part ?? image.ocrTextForImage ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, copyPlainTextFromDeck(text, sourceItem: image) else { return }
+        guard !text.isEmpty, copyPlainTextFromDeck(text, sourceItem: image, from: origin) else { return }
         playLocalCopyFeedback()
     }
 

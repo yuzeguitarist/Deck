@@ -8,8 +8,6 @@ import SwiftUI
 final class PasteQueueHUDController: NSObject {
     static let shared = PasteQueueHUDController()
     private(set) static weak var existing: PasteQueueHUDController?
-    /// Tracks the active row peek tooltip owned by the HUD so `hide()` dismisses it synchronously.
-    static var activeTooltipOwnerID: UUID?
 
     private static let windowReleaseDelay: TimeInterval = 5.0
     private(set) var window: NSWindow?
@@ -26,13 +24,20 @@ final class PasteQueueHUDController: NSObject {
     private var windowReleaseWork: DispatchWorkItem?
     private var screenObserver: NSObjectProtocol?
 
+    private(set) lazy var preview = PasteStackPreview { [weak self] in
+        guard let self, let panel = hudPanel, panel.isVisible, animator?.isDismissing != true else { return nil }
+        return (panel, panel.capsuleFrame)
+    }
+
     /// What is seen of the window, on the screen.
     var capsuleFrame: CGRect {
         hudPanel?.capsuleFrame ?? .zero
     }
 
-    var isDismissing: Bool {
-        animator?.isDismissing == true || window?.isVisible != true
+    /// The pointer is on a row, at a point of the list.
+    func pointerMoved(to point: CGPoint, overRow row: UUID) {
+        guard let listHostingView, let window else { return }
+        preview.pointerMoved(to: window.convertPoint(toScreen: listHostingView.convert(point, to: nil)), overRow: row)
     }
 
     #if DEBUG
@@ -123,7 +128,7 @@ final class PasteQueueHUDController: NSObject {
     }
 
     func hide(style: PasteQueueHUDDismissalStyle = .earlyManual) {
-        dismissActiveTooltip()
+        preview.entries = []
         hudPanel?.cancelDrag()
 
         if style == .immediate {
@@ -167,7 +172,6 @@ final class PasteQueueHUDController: NSObject {
     func showCompletionAndHide() {
         windowReleaseWork?.cancel()
         windowReleaseWork = nil
-        dismissActiveTooltip()
 
         let service = PasteQueueService.shared
         syncViewModel(from: service, isFreshOpen: false)
@@ -215,10 +219,7 @@ final class PasteQueueHUDController: NSObject {
     func configureWindowSharing() {
         let sharingType: NSWindow.SharingType = DeckUserDefaults.showDuringScreenShare ? .readOnly : .none
         window?.sharingType = sharingType
-        DeckPanelTooltipController.configureWindowSharingIfInitialized(sharingType)
-        if !DeckUserDefaults.showDuringScreenShare {
-            dismissActiveTooltip()
-        }
+        preview.configureWindowSharing()
     }
 
     func createWindow() {
@@ -294,7 +295,7 @@ final class PasteQueueHUDController: NSObject {
 
         let windowAnimator = PasteQueueHUDWindowAnimator(window: panel, surfaceView: surface)
         panel.onDragStart = { [weak self, weak windowAnimator] in
-            self?.dismissActiveTooltip()
+            self?.preview.close()
             windowAnimator?.beginUserDrag()
         }
         panel.onDragMove = { [weak windowAnimator] origin in
@@ -467,6 +468,7 @@ final class PasteQueueHUDController: NSObject {
             }
             rowPreviewCache = nextCache
             viewModel.entries = newEntries
+            preview.entries = newEntries
             viewModel.rowSnapshots = nextSnapshots
             viewModel.entryIDs = newIDs
         }
@@ -594,6 +596,7 @@ final class PasteQueueHUDController: NSObject {
             self.animator?.cancelAll()
             self.hudPanel?.removePointerTracking()
             self.removeScreenObserver()
+            self.preview.releaseWindow()
             window.contentView = nil
             window.close()
             self.animator = nil
@@ -620,6 +623,7 @@ final class PasteQueueHUDController: NSObject {
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.preview.close()
                 self?.animator?.resyncForScreenChange()
             }
         }
@@ -629,13 +633,6 @@ final class PasteQueueHUDController: NSObject {
         if let screenObserver {
             NotificationCenter.default.removeObserver(screenObserver)
             self.screenObserver = nil
-        }
-    }
-
-    private func dismissActiveTooltip() {
-        if let id = Self.activeTooltipOwnerID {
-            DeckPanelTooltipController.hideIfInitialized(ownerID: id)
-            Self.activeTooltipOwnerID = nil
         }
     }
 }

@@ -35,6 +35,12 @@ enum MarkdownPreviewCache {
         return result
     }
 
+    /// Formats a text of ordinary length off the main thread, before its preview asks for it.
+    static func prepare(_ text: String) async {
+        guard cache.object(forKey: key(text)) == nil, text.utf16.count <= immediateLength, !LaTeXPreviewRenderer.containsLaTeX(text) else { return }
+        store(await Task.detached(priority: .userInitiated) { MarkdownPreviewRenderer.render(text) }.value, for: text)
+    }
+
     static func store(_ result: MarkdownPreviewRenderResult, for text: String) {
         cache.setObject(Box(result), forKey: key(text), cost: text.utf16.count)
     }

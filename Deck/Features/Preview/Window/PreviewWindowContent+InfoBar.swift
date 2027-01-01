@@ -22,9 +22,7 @@ extension PreviewWindowContent {
 
             if let anchor = item.sourceAnchor, anchor.canOpen {
                 Button {
-                    MainWindowController.shared.setPresented(false, animated: true) {
-                        IDEAnchorService.shared.open(anchor: anchor)
-                    }
+                    owner.openElsewhere { IDEAnchorService.shared.open(anchor: anchor) }
                 } label: {
                     Label("在 IDE 中打开", systemImage: "chevron.left.forwardslash.chevron.right")
                         .labelStyle(.titleAndIcon)
@@ -55,7 +53,7 @@ extension PreviewWindowContent {
                let url = item.url,
                QRCodeViewModel.shouldOfferQRCode(for: url) {
                 Button {
-                    QRCodeWindowController.shared.show(url: url, relativeTo: MainWindowController.shared.window)
+                    owner.showQRCode(of: url)
                 } label: {
                     HStack(spacing: Const.space4) {
                         Text(String(localized: "显示二维码"))
@@ -81,7 +79,7 @@ extension PreviewWindowContent {
 
             if item.hasOCRTextForImage {
                 Button {
-                    ClipboardService.shared.copyRecognizedText(of: item)
+                    ClipboardService.shared.copyRecognizedText(of: item, from: owner.copyOrigin(of: item))
                 } label: {
                     HStack(spacing: Const.space4) {
                         Text(String(localized: "复制 OCR 文本"))

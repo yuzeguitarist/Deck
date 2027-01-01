@@ -4,7 +4,9 @@ import SwiftUI
 
 struct PreviewWindowContent: View {
     let item: ClipboardItem
-    let heightMode: PreviewWindowHeight
+    /// What is seen of the preview, with the bar.
+    let size: CGSize
+    unowned let owner: any PreviewOwner
     @State var linkSourceURLForFooter: URL?
     @State var linkResolvedAppleStreamingStyle: Bool = false
     @State var didCopyMarkdownPlainText: Bool = false
@@ -30,6 +32,10 @@ struct PreviewWindowContent: View {
     }
 
     var canUseSmartAnalysis: Bool {
+        Self.canUseSmartAnalysis(item)
+    }
+
+    private static func canUseSmartAnalysis(_ item: ClipboardItem) -> Bool {
         switch item.itemType {
         case .text, .richText, .code:
             return true
@@ -38,9 +44,20 @@ struct PreviewWindowContent: View {
         }
     }
 
-    /// The content reaches below the bar.
-    var overlayViewportHeight: CGFloat {
-        heightMode.contentHeight + PreviewChromeMetrics.infoBarHeight
+    /// Gets off the main thread what the first frame needs: what a text is, or the picture.
+    static func prepare(_ item: ClipboardItem, size: CGSize, displayScale: CGFloat) async {
+        if canUseSmartAnalysis(item) {
+            let known = await SmartContentCache.shared.analysis(for: item)
+            if known.isMarkdown { await MarkdownPreviewCache.prepare(item.searchText) }
+        } else if item.itemType == .image {
+            let size = CGSize(width: size.width, height: size.height - PreviewChromeMetrics.infoBarHeight)
+            await ClipboardImagePreviewView.prepare(.clip(item), for: size, displayScale: displayScale)
+        }
+    }
+
+    /// The room above the bar.
+    var contentHeight: CGFloat {
+        size.height - PreviewChromeMetrics.infoBarHeight
     }
 
     /// The files to choose from. The picture of a single one is that of the clip, which the card has at once.
@@ -85,7 +102,7 @@ struct PreviewWindowContent: View {
             infoBar
                 .environment(\.colorScheme, barLook.bottom.map { $0 ? .dark : .light } ?? colorScheme)
         }
-        .frame(height: overlayViewportHeight)
+        .frame(height: size.height)
         .overlay(alignment: .top) {
             if files.count > 1 {
                 FileSwitcher(paths: files, index: shownFileIndex) { shownFile = (item.uniqueId, $0) }
@@ -93,7 +110,7 @@ struct PreviewWindowContent: View {
                     .environment(\.colorScheme, barLook.top.map { $0 ? .dark : .light } ?? colorScheme)
             }
         }
-        .frame(width: heightMode.contentWidth)
+        .frame(width: size.width)
         .background(Color(nsColor: .windowBackgroundColor))
         .clipShape(RoundedRectangle(cornerRadius: PreviewChromeMetrics.cornerRadius, style: .continuous))
         .overlay {
@@ -102,6 +119,8 @@ struct PreviewWindowContent: View {
                 .allowsHitTesting(false)
         }
         .padding(20)
+        .environment(\.marksPanelSearch, owner.hasKeyboard)
+        .environment(\.copyFromMenu, owner.hasKeyboard ? nil : CopyFromMenu(item: item, origin: owner.copyOrigin(of: item)))
         .onChange(of: item.uniqueId) { _, _ in
             linkSourceURLForFooter = nil
             linkResolvedAppleStreamingStyle = false

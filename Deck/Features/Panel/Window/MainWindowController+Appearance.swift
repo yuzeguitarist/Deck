@@ -129,9 +129,7 @@ extension MainWindowController {
             NSAnimationContext.endGrouping()
         }
         updateShadowForCurrentAppearance(on: win)
-        if PreviewWindowController.isInitialized {
-            PreviewWindowController.shared.syncAppearance(appearance)
-        }
+        preview.syncAppearance(appearance)
     }
 
     func updateShadowForCurrentAppearance(on win: NSWindow) {

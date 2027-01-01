@@ -79,6 +79,8 @@ Paste Stack collects items as you copy them and pastes them out in order.
 3. Keep copying with **⌘C** or cutting with **⌘X** in any app. Each copy appends to the floating stack (up to 50 items).
 4. Switch to your destination app and press **⌘V** to paste the top item, or **⌥⇧⌘V** to paste it as plain text. Click any row in the floating stack to paste that item out of order, drag a row to reorder it, or use **Oldest / Newest**, **Aa** (plain text), **Undo**, and **Paste All** (when every item is text) right in the stack.
 
+To see the whole content of an item, rest the pointer on its row. Its [preview](previews.md) opens beside the stack. Move the pointer into the preview to scroll, zoom, or click its buttons, or to another row to see the next item. The app you are working in keeps the keyboard, so **⌘V** still pastes, and the arrow and page keys work in that app rather than in the preview. To copy selected text, right-click it. While Paste Stack is collecting, what you copy from a preview joins the stack too.
+
 When you paste the last item, Paste Stack closes automatically and restores normal **⌘V**. To close early, press your Paste Stack shortcut again, click **×**, or choose **Close Paste Stack** from the menu bar; right-click the floating stack to **Clear Stack** while keeping it open.
 
 Sensitive content from password managers and ignored apps is skipped automatically. Items excluded from history stay in memory only while the stack is open, are never written to your clipboard history, and are cleared immediately when the stack closes or the screen locks.

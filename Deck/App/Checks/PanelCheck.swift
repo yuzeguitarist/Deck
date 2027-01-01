@@ -427,8 +427,8 @@ enum PanelCheck {
     /// panel's, whatever it changes to, or the panel covers the menu.
     private static func previewStandsWithPanel() async throws {
         guard let window = panel.window else { throw Failure(description: "no panel window") }
-        PreviewWindowController.shared.show(item: try item(1), relativeTo: window)
-        defer { PreviewWindowController.shared.hide() }
+        MainWindowController.shared.preview.show(item: try item(1), relativeTo: window)
+        defer { MainWindowController.shared.preview.hide() }
         try await settle(300)
         guard let preview = NSApp.windows.first(where: { $0 !== window && $0.isVisible && $0.styleMask.contains(.nonactivatingPanel) }) else {
             throw Failure(description: "no preview")
@@ -446,7 +446,7 @@ enum PanelCheck {
                 expect(false, "the preview or the panel is not on screen")
             }
         }
-        PreviewWindowController.shared.hide()
+        MainWindowController.shared.preview.hide()
         expect(preview.parent == nil && !preview.isVisible, "a hidden preview stays tied to the panel")
     }
 
@@ -462,7 +462,7 @@ enum PanelCheck {
         if image.hasOCRTextForImage {
             let position = store.items.firstIndex(of: image) ?? 0
             try await click(position)
-            PreviewWindowController.shared.show(item: image, relativeTo: panel.window)
+            MainWindowController.shared.preview.show(item: image, relativeTo: panel.window)
             try await settle(2_500)
             if let preview = NSApp.windows.first(where: { $0 !== panel.window && $0.isVisible && $0.styleMask.contains(.nonactivatingPanel) }) {
                 try await picture("image-preview", of: preview, folder)
@@ -472,7 +472,7 @@ enum PanelCheck {
                 expect(pasteboard.string(forType: .string) == whole, "the button copies “\(pasteboard.string(forType: .string) ?? "no text")” instead of “\(whole)”")
                 try await expectNewest(whole, from: image)
             }
-            PreviewWindowController.shared.hide()
+            MainWindowController.shared.preview.hide()
             try await selectInScreenshot(manager, folder)
             try await press(KeyCode.return, "\r", .shift)
             expect(pasteboard.string(forType: .string)?.contains("4711") == true, "⇧Return pastes \(pasteboard.string(forType: .string) ?? "no text")")
