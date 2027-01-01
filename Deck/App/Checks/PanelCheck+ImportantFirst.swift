@@ -60,7 +60,7 @@ extension PanelCheck {
         return try await store(texts, manager)
     }
 
-    private static func show(_ layout: LayoutMode) async throws {
+    private static func present(_ layout: LayoutMode) async throws {
         if viewModel.layoutMode != layout {
             // The list of the other layout is there for a moment after closing. When it goes, it takes the selection with it.
             guard await MemOptBenchmark.wait(5, { viewModel.focusedHistoryItemID == nil }) else { throw Failure(description: "the list of the other layout stays") }
@@ -68,6 +68,10 @@ extension PanelCheck {
         }
         panel.applyWindowLevelPreference()
         panel.setPresented(true, animated: false)
+    }
+
+    private static func show(_ layout: LayoutMode) async throws {
+        try await present(layout)
         guard await MemOptBenchmark.wait(10, { store.isPanelActive && !store.items.isEmpty && !store.isPreparingInitialPresentation && viewModel.focusedHistoryItemID != nil }) else {
             throw Failure(description: "the panel does not open in \(layout), active \(store.isPanelActive), \(store.items.count) clips, preparing \(store.isPreparingInitialPresentation), selected \(viewModel.focusedHistoryItemID ?? 0)")
         }
@@ -93,6 +97,14 @@ extension PanelCheck {
             space.size.height -= Const.verticalFloatingTopBarReservedHeight - Const.space4 + 50
         }
         return (cards + rows).filter { space.insetBy(dx: -1, dy: -1).contains($0.1) }.sorted { ($0.1.minX, $0.1.minY) < ($1.1.minX, $1.1.minY) }.compactMap(\.0)
+    }
+
+    /// Where the card or row of a clip is on the screen, from the corner of the list.
+    private static func place(of id: Int64) -> CGPoint? {
+        guard let clip else { return nil }
+        let cards: [NSView] = views(of: HorizontalHistoryCardView.self, in: clip).filter { !$0.isHidden && $0.item?.id == id }
+        let rows: [NSView] = views(of: VerticalHistoryRowView.self, in: clip).filter { !$0.isHidden && $0.currentItem?.id == id }
+        return (cards + rows).first.map { $0.convert($0.bounds, to: clip).origin }.map { CGPoint(x: $0.x - clip.bounds.minX, y: $0.y - clip.bounds.minY) }
     }
 
     private static func badges() -> [Int64: Int] {
@@ -185,10 +197,12 @@ extension PanelCheck {
             if store.items.allSatisfy(\.isImportant) {
                 // The clip of ⌘1 has to be read first. Whoever selects something else meanwhile does not get it.
                 let before = pasted
-                let release = await holdReader(of: manager)
-                try await press(digits[0], "1", .command)
-                viewModel.markedItemIDs = [ids[ids.count - 2]]
-                release()
+                do {
+                    let release = await holdReader(of: manager)
+                    defer { release() }
+                    try await press(digits[0], "1", .command)
+                    viewModel.markedItemIDs = [ids[ids.count - 2]]
+                }
                 try await settle(400)
                 expect(pasted == before, "\(name): ⌘1 pastes \(pasted ?? "nothing") after something else was selected")
                 viewModel.markedItemIDs = []
@@ -206,13 +220,17 @@ extension PanelCheck {
         let important = Array(ids[0..<180].reversed())
         // Opened twice: once from nothing, once from what the panel kept.
         for round in ["cold", "warm"] {
-            viewModel.layoutMode = layout
-            panel.applyWindowLevelPreference()
-            panel.setPresented(true, animated: false)
+            try await present(layout)
             guard await MemOptBenchmark.wait(10, { clip != nil && !inSight().isEmpty }) else { throw Failure(description: "\(name): no list") }
-            let first = clip?.bounds.origin
-            try await settle(700)
-            expect(clip?.bounds.origin == first, "\(name), \(round): the list moves from \(first ?? .zero) to \(clip?.bounds.origin ?? .zero) after the panel opened")
+            let first = place(of: ids[239])
+            for _ in 0..<70 {
+                try await settle(10)
+                let now = place(of: ids[239])
+                guard let first, let now, abs(now.x - first.x) < 1, abs(now.y - first.y) < 1 else {
+                    expect(false, "\(name), \(round): the newest copy moves from \(first ?? .zero) to \(now ?? .zero) after the panel opened")
+                    break
+                }
+            }
             expect(viewModel.focusedHistoryItemID == ids.last, "\(name), \(round): behind 180 important clips, clip \(viewModel.focusedHistoryItemID ?? 0) is selected instead of the newest copy \(ids[239])")
             let sight = inSight()
             expect(sight.contains(ids[239]) && sight.contains(ids[238]), "\(name), \(round): behind 180 important clips, \(sight) are in sight and not the newest copies")
@@ -220,6 +238,8 @@ extension PanelCheck {
                 panel.setPresented(false, animated: false)
                 guard await MemOptBenchmark.wait(5, { !store.isPanelActive }) else { throw Failure(description: "the panel does not close") }
                 try await settle(900)
+                // The page that is read then has more clips in front than what the panel kept, as when the rows got smaller meanwhile.
+                store.openingWindow?.narrow(to: 21)
             }
         }
         // Key by key through all important clips, which are not loaded yet.

@@ -148,6 +148,7 @@ extension HistoryListView {
             queuePositions: queuePositions,
             edit: activeHistoryEdit,
             opening: dataStore.listWindow.opening,
+            hasNewer: dataStore.hasNewerDataBeforeCurrentWindow,
             previewItemID: showPreviewId,
             draggedID: ClipItemDrag.shared.item?.uniqueId,
             onTap: { item in
@@ -311,6 +312,7 @@ extension HistoryListView {
             queuePositions: queuePositions,
             edit: activeHistoryEdit,
             opening: dataStore.listWindow.opening,
+            hasNewer: dataStore.hasNewerDataBeforeCurrentWindow,
             draggedID: ClipItemDrag.shared.item?.uniqueId,
             showsSurvey: shouldShowFeedbackSurveyCard,
             surveyCardSize: vm.horizontalCardSize,

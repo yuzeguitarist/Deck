@@ -21,6 +21,8 @@ final class VerticalHistoryStripView: NSView {
         var edit: HistoryEdit?
         /// The item that the list opens with.
         var opening: Int?
+        /// Whether there are items before those that are loaded.
+        var hasNewer = false
         /// `uniqueId` of the item that is being dragged. An outline is in the place of its row.
         var draggedID: String?
         var showsSurvey: Bool
@@ -587,7 +589,7 @@ final class VerticalHistoryStripView: NSView {
         case .center: rowRect.midY - viewHeight * 0.5
         case .bottom: rowRect.maxY - viewHeight * 0.74
         case .reveal: HistoryViewportPagingPolicy.origin(revealing: shown, in: clip.bounds.minY...clip.bounds.maxY)
-        case .opening: HistoryViewportPagingPolicy.origin(openingAt: shown, in: viewHeight, of: document.frame.height)
+        case .opening: HistoryViewportPagingPolicy.origin(openingAt: shown, in: viewHeight, of: document.frame.height, hasNewer: configuration.hasNewer)
         }
         return min(max(0, targetY), max(0, document.frame.height - viewHeight))
     }

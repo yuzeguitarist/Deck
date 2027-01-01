@@ -54,10 +54,8 @@ final class ScrollGestureGuard {
     }
 
     /// Synchronously terminates live scroll / momentum tracking on a single scroll view.
+    /// It waits for no events, since SwiftUI takes views out of their window while it renders.
     func endScrolling(in view: NSScrollView) {
-        if let window = view.window {
-            discardQueuedScrollEvents(for: window)
-        }
         end(view, isPosted: false)
         let clipView = view.contentView
         let origin = clipView.bounds.origin

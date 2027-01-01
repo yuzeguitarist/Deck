@@ -40,6 +40,8 @@ final class HistoryStripView: NSView {
         var edit: HistoryEdit?
         /// The item that the list opens with.
         var opening: Int?
+        /// Whether there are items before those that are loaded.
+        var hasNewer = false
         var previewItemID: ClipboardItem.ID?
         /// `uniqueId` of the item that is being dragged. An outline is in the place of its card.
         var draggedID: String?
@@ -872,9 +874,14 @@ final class HistoryStripView: NSView {
                 in: clip.bounds.minX...clip.bounds.maxX
             )
         case .opening:
-            HistoryViewportPagingPolicy.origin(
-                openingAt: (x - Const.horizontalCardInset)...(x + activeCardSize + Const.horizontalCardInset), in: width, of: document.frame.width
-            )
+            if case .clipboard(let configuration, _, _, _, _) = mode {
+                HistoryViewportPagingPolicy.origin(
+                    openingAt: (x - Const.horizontalCardInset)...(x + activeCardSize + Const.horizontalCardInset),
+                    in: width, of: document.frame.width, hasNewer: configuration.hasNewer
+                )
+            } else {
+                0
+            }
         }
         return NSPoint(x: min(max(0, target), max(0, document.frame.width - width)), y: clip.bounds.minY)
     }
