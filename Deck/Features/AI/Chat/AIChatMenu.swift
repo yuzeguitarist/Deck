@@ -17,6 +17,9 @@ final class AIChatMenu {
     @ObservationIgnored private(set) var levels: [AIChatMenuLevel] = []
     @ObservationIgnored private var monitors: [Any] = []
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored private var touches: TouchMonitor?
+    /// A finger beside a menu at the pointer only closes it. Clicks close it before they get here.
+    @ObservationIgnored private var shield: TouchShield?
     @ObservationIgnored private var closedByPress: TimeInterval = 0
     @ObservationIgnored private var isAbove = false
     /// Whether the keys go to the submenu.
@@ -29,6 +32,11 @@ final class AIChatMenu {
     @ObservationIgnored private var crossed: Int?
     @ObservationIgnored var pointer: () -> CGPoint = { NSEvent.mouseLocation }
     @ObservationIgnored var onClose: () -> Void = {}
+    /// The finger on the screen, and where it was when the menu opened under it.
+    @ObservationIgnored private var finger: CGPoint?
+    @ObservationIgnored private var restingPlace: CGPoint?
+    /// What the finger has slid to.
+    @ObservationIgnored private var slid: (menu: SettingsMenuModel?, entry: Int?)?
     /// Whether the menu is at the pointer instead of at a button.
     @ObservationIgnored private var isAtPointer = false
     #if DEBUG
@@ -39,6 +47,8 @@ final class AIChatMenu {
     private static let gap: CGFloat = 8
     private static let submenuGap: CGFloat = 4
     private static let widthLimit: CGFloat = 400
+    /// How far a resting finger strays. The menu opens right beside it.
+    private static let slip: CGFloat = 10
     /// A pointer that stops on another entry on its way means that entry.
     private static let restBeforeSwitch: TimeInterval = 0.2
 
@@ -84,6 +94,8 @@ final class AIChatMenu {
         isAtPointer = true
         let model = SettingsMenuModel(entries: entries, searchable: false, rowHeight: SettingsMenuMetrics.compactRowHeight)
         model.highlighted = nil
+        // A finger that is gone may have left without a word, when macOS made it the mouse. The pointer opens menus elsewhere.
+        restingPlace = finger.flatMap { hypot($0.x - point.x, $0.y - point.y) < Self.slip ? $0 : nil }
         let natural = SettingsMenuMetrics.size(for: model, minimumWidth: 188)
         let below = point.y - bounds.minY
         let above = bounds.maxY - point.y
@@ -117,6 +129,7 @@ final class AIChatMenu {
 
     private func show(_ model: SettingsMenuModel, at frame: CGRect, of natural: CGSize, from corner: UnitPoint, in parent: NSWindow) {
         model.dismiss = { [weak self] in self?.close() }
+        model.onFinger = { [weak self] in self?.follow($0, at: $1) }
         let panel = SettingsMenuPanel(model: model, size: frame.size, scrolls: frame.height < natural.height) { _ in }
         levels.append(AIChatMenuLevel(panel, model: model, frame: frame, from: corner, in: parent))
     }
@@ -132,7 +145,7 @@ final class AIChatMenu {
             if index != menu.model?.highlighted { settle(on: index) }
             return
         }
-        aim.move(to: pointer(), at: ProcessInfo.processInfo.systemUptime)
+        aim.move(to: finger ?? pointer(), at: ProcessInfo.processInfo.systemUptime)
         if index == menu.model?.highlighted {
             // Back from the submenu to the entry that it belongs to.
             isInSubmenu = false
@@ -155,7 +168,7 @@ final class AIChatMenu {
             while !Task.isCancelled {
                 guard let self, self.levels.count > 1 else { return }
                 let now = ProcessInfo.processInfo.systemUptime
-                self.aim.move(to: self.pointer(), at: now)
+                self.aim.move(to: self.finger ?? self.pointer(), at: now)
                 if let crossed = self.crossed {
                     switch self.aim.course(to: self.levels[1].frame) {
                     case .toSubmenu:
@@ -255,6 +268,56 @@ final class AIChatMenu {
         while levels.count > 1 { levels.removeLast().close() }
     }
 
+    // MARK: - Fingers
+
+    /// A finger that opened the menu can slide to an entry without being lifted, and chooses it by leaving.
+    /// `place` is on the screen.
+    func follow(_ phase: TouchFollower.Phase, at place: CGPoint) {
+        switch phase {
+        case .came:
+            (finger, restingPlace, slid) = (place, nil, nil)
+        case .moved:
+            finger = place
+            guard isOpen, let restingPlace else { return }
+            if slid == nil, hypot(place.x - restingPlace.x, place.y - restingPlace.y) < Self.slip { return }
+            slide(to: place)
+        case .left:
+            let chosen = slid
+            (finger, restingPlace, slid) = (nil, nil, nil)
+            if isOpen, let index = chosen?.entry { chosen?.menu?.choose(index) }
+        case .lost:
+            // macOS makes the secondary button of a resting finger, which opens the menu and goes on from here.
+            break
+        }
+    }
+
+    /// Follows a finger that took hold of an entry, or of the button, whose menu `open` opens.
+    func follow(_ phase: TouchDrag.Phase, at place: CGPoint, open: (() -> Void)? = nil) {
+        switch phase {
+        case .began:
+            follow(.came, at: place)
+            if let open, !isOpen { open() }
+            restingPlace = place
+            if open == nil { slide(to: place) }
+        case .moved: follow(.moved, at: place)
+        case .ended: follow(.left, at: place)
+        case .cancelled: (finger, restingPlace, slid) = (nil, nil, nil)
+        }
+    }
+
+    private func slide(to place: CGPoint) {
+        let level = levels.last { $0.frame.contains(place) }
+        let entry = level.flatMap { $0.model?.entry(at: $0.window.convertPoint(fromScreen: place)) }
+        let isNew = slid?.menu !== level?.model || slid?.entry != entry
+        slid = (level?.model, entry)
+        guard isNew else { return }
+        if let entry {
+            level?.model?.pointerEntered(entry)
+        } else if levels.count == 1 {
+            levels.first?.model?.highlighted = nil
+        }
+    }
+
     // MARK: - Closing
 
     func close() {
@@ -265,12 +328,16 @@ final class AIChatMenu {
         isInSubmenu = false
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []
+        touches = nil
+        shield?.removeFromSuperview()
+        shield = nil
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
         levels.forEach { $0.close() }
         levels = []
         isOpen = false
         isAtPointer = false
+        (restingPlace, slid) = (nil, nil)
         onClose()
     }
 
@@ -291,7 +358,19 @@ final class AIChatMenu {
         let elsewhere = !isAtPointer ? nil : NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
             self?.close()
         }
-        monitors = [presses, keys, elsewhere].compactMap { $0 }
+        // The mouse never gets to what this does: it has no resting place.
+        let slides = restingPlace == nil ? nil : NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDragged, .rightMouseUp]) { [weak self] event in
+            self?.follow(event.type == .rightMouseUp ? .left : .moved, at: NSEvent.mouseLocation)
+            return event
+        }
+        monitors = [presses, keys, elsewhere, slides].compactMap { $0 }
+        touches = parent.contentView.map { content in
+            TouchMonitor.touches(on: content) { [weak self] _ in
+                self?.closedByPress = ProcessInfo.processInfo.systemUptime
+                self?.close()
+            }
+        }
+        if isAtPointer, let content = parent.contentView { shield = TouchShield(over: content) }
         for name in [NSWindow.didResignKeyNotification, NSWindow.didMoveNotification, NSWindow.didResizeNotification, NSWindow.willCloseNotification] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: parent, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.close() }
@@ -400,7 +479,18 @@ private struct AIChatMenuEntrance: ViewModifier {
 }
 
 /// Tells a menu where its button is.
-struct AIChatMenuAnchor: NSViewRepresentable {
+struct AIChatMenuAnchor: View {
+    let menu: AIChatMenu
+    /// What a tap on the button does, for a finger that rests on it and goes on to an entry.
+    let open: () -> Void
+
+    var body: some View {
+        AIChatMenuPlace(menu: menu)
+            .background(TouchHoldArea(rest: SettingsMenuMetrics.holdDuration) { menu.follow($0, at: $1.placeOnScreen, open: open) })
+    }
+}
+
+private struct AIChatMenuPlace: NSViewRepresentable {
     let menu: AIChatMenu
 
     func makeNSView(context: Context) -> NSView {

@@ -38,7 +38,7 @@ struct AIChatMessageView: View {
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .contentShape(Rectangle())
-        .onHover { isHovered = $0 }
+        .onHoverOrTouch { isHovered = $0 }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(NSLocalizedString("你", comment: "AI chat: who wrote a message, for VoiceOver"))
     }

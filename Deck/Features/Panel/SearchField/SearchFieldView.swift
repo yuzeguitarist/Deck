@@ -280,29 +280,33 @@ struct SearchFieldView: View {
 
         // Click-outside monitor: keep search only when clicking inside search or tag area
         monitorStorage.clickOutsideMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [monitorStorage] event in
-            let vm = DeckViewModel.shared
-            guard vm.focusArea == .search, !vm.isRulePickerPresented, !PanelMenu.shared.isOpen else {
-                return event
-            }
-            guard let anchor = monitorStorage.searchAnchor, anchor.window != nil else {
-                return event
-            }
-            let clickPt = event.locationInWindow
-            let searchSafeZone = anchor.convert(anchor.bounds, to: nil).insetBy(dx: -4, dy: -4)
-            let isInSearchSafeZone = searchSafeZone.contains(clickPt)
-            let isInTagSafeZone: Bool
-            if let tagAnchor = monitorStorage.tagAnchor, tagAnchor.window != nil {
-                isInTagSafeZone = monitorStorage.tagLocalRects.contains { localRect in
-                    tagAnchor.convert(localRect, to: nil).contains(clickPt)
-                }
-            } else {
-                isInTagSafeZone = false
-            }
-
-            if !isInSearchSafeZone && !isInTagSafeZone {
-                vm.focusArea = .history
-            }
+            Self.leaveSearch(unlessAt: event.locationInWindow, monitorStorage)
             return event
+        }
+        monitorStorage.tapMonitor = MainWindowController.shared.window?.contentView.map { content in
+            TouchMonitor.taps(on: content) { [weak monitorStorage] place in
+                if let monitorStorage { Self.leaveSearch(unlessAt: place, monitorStorage) }
+            }
+        }
+    }
+
+    private static func leaveSearch(unlessAt place: NSPoint, _ monitorStorage: SearchBarMonitorStorage) {
+        let vm = DeckViewModel.shared
+        guard vm.focusArea == .search, !vm.isRulePickerPresented, !PanelMenu.shared.isOpen else { return }
+        guard let anchor = monitorStorage.searchAnchor, anchor.window != nil else { return }
+        let searchSafeZone = anchor.convert(anchor.bounds, to: nil).insetBy(dx: -4, dy: -4)
+        let isInSearchSafeZone = searchSafeZone.contains(place)
+        let isInTagSafeZone: Bool
+        if let tagAnchor = monitorStorage.tagAnchor, tagAnchor.window != nil {
+            isInTagSafeZone = monitorStorage.tagLocalRects.contains { localRect in
+                tagAnchor.convert(localRect, to: nil).contains(place)
+            }
+        } else {
+            isInTagSafeZone = false
+        }
+
+        if !isInSearchSafeZone && !isInTagSafeZone {
+            vm.focusArea = .history
         }
     }
 
@@ -313,6 +317,7 @@ struct SearchFieldView: View {
             NSEvent.removeMonitor(monitor)
             monitorStorage.clickOutsideMonitor = nil
         }
+        monitorStorage.tapMonitor = nil
     }
 
     func handleFocusAreaChange(_ oldValue: FocusArea, _ newValue: FocusArea) {

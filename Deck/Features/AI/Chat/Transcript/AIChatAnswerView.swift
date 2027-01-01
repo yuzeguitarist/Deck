@@ -41,7 +41,7 @@ struct AIChatAnswerView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .onHover { isHovered = $0 }
+        .onHoverOrTouch { isHovered = $0 }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(NSLocalizedString("回复", comment: "AI chat: an answer, for VoiceOver"))
     }

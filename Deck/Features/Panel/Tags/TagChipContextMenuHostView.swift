@@ -75,6 +75,16 @@ final class TagChipContextMenuHostView: NSView {
         return true
     }
 
+    /// Opens the menu of the tag at a place in the window, for a finger that rests there. Answers whether it has one.
+    static func openMenu(at place: NSPoint, in window: NSWindow) -> Bool {
+        let host = registeredHosts.allObjects.first { host in
+            host.hostView.map { $0.window === window && $0.bounds.contains($0.convert(place, from: nil)) } ?? false
+        }
+        guard let entries = host?.makeEntries?(), !entries.isEmpty else { return false }
+        PanelMenu.shared.open(entries, at: place, in: window)
+        return true
+    }
+
     private static func register(_ host: TagChipContextMenuHostView) {
         registeredHosts.add(host)
         installSharedMonitorsIfNeeded()

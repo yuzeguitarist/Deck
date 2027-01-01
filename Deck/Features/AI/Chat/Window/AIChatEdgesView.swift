@@ -25,8 +25,8 @@ final class AIChatEdgesView: NSView {
     private static let reach: CGFloat = 26
 
     /// Along the round corners there are three small areas each.
-    private var grips: [Grip] {
-        let (width, height, depth, reach) = (bounds.width, bounds.height, Self.depth, Self.reach)
+    private func grips(depth: CGFloat = depth) -> [Grip] {
+        let (width, height, reach) = (bounds.width, bounds.height, Self.reach)
         var grips = [
             Grip(area: CGRect(x: 0, y: reach, width: depth, height: height - reach * 2), edges: .left),
             Grip(area: CGRect(x: width - depth, y: reach, width: depth, height: height - reach * 2), edges: .right),
@@ -43,7 +43,12 @@ final class AIChatEdgesView: NSView {
     }
 
     func edges(at point: CGPoint) -> AIChatPlacement.Edges? {
-        isEnabled ? grips.first { $0.area.contains(point) }?.edges : nil
+        isEnabled ? grips().first { $0.area.contains(point) }?.edges : nil
+    }
+
+    /// The sides and the bottom can be taken from further inside. The top stays narrow, for the header moves the window.
+    func edgesForFinger(at point: CGPoint) -> AIChatPlacement.Edges? {
+        isEnabled ? grips(depth: TouchDrag.targetSize / 2).first { $0.area.contains(point) }?.edges : nil
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -64,7 +69,7 @@ final class AIChatEdgesView: NSView {
 
     override func resetCursorRects() {
         guard isEnabled else { return }
-        for grip in grips { addCursorRect(grip.area, cursor: Self.cursor(for: grip.edges)) }
+        for grip in grips() { addCursorRect(grip.area, cursor: Self.cursor(for: grip.edges)) }
     }
 
     private static func cursor(for edges: AIChatPlacement.Edges) -> NSCursor {

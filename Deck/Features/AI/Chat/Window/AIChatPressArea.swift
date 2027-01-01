@@ -3,6 +3,11 @@
 import AppKit
 import SwiftUI
 
+/// What the window can be moved by.
+protocol AIChatHandle: NSView {
+    var movesWindow: Bool { get }
+}
+
 /// Lies behind SwiftUI views and takes the presses nothing in front of it wants. SwiftUI may keep one
 /// to itself even where it has no control.
 struct AIChatPressArea: NSViewRepresentable {
@@ -13,7 +18,7 @@ struct AIChatPressArea: NSViewRepresentable {
 
     func updateNSView(_ view: NSView, context: Context) {}
 
-    private final class Area: NSView {
+    private final class Area: NSView, AIChatHandle {
         private let isHandle: Bool
 
         init(isHandle: Bool) {
@@ -25,6 +30,8 @@ struct AIChatPressArea: NSViewRepresentable {
         required init?(coder: NSCoder) {
             return nil
         }
+
+        var movesWindow: Bool { isHandle || (window as? AIChatPanel)?.isBar == true }
 
         override var mouseDownCanMoveWindow: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

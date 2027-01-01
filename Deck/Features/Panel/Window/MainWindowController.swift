@@ -72,6 +72,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     private var resizeDragStartY: CGFloat = 0
     private var resizeDragStartHeight: CGFloat = 0
     private var localResizeMouseMonitor: Any?
+    private var resizeTouch: TouchDrag?
     
     private init() {
         let panel = DeckPanel(contentViewController: viewController)
@@ -105,6 +106,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         win.ignoresMouseEvents = true
         win.delegate = self
         applyWindowLevelPreference()
+        if let content = win.contentView { PanelMenu.shared.followFingers(on: content) }
         
         configureWindowSharing()
     }
@@ -324,6 +326,21 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
             guard let self else { return event }
             return self.handleResizeEvent(event)
         }
+        guard let content = window?.contentView else { return }
+        resizeTouch = TouchDrag(
+            on: content,
+            from: { [weak self, weak content] place in
+                guard let self, let window = content?.window, !PanelMenu.shared.isOpen else { return false }
+                return self.isInResizeZone(window.convertPoint(toScreen: place), depth: TouchDrag.targetSize)
+            },
+            towards: { abs($0.height) > abs($0.width) }
+        ) { [weak self] phase in
+            switch phase {
+            case .began: self?.beginResize()
+            case .moved(let distance): self?.resize(by: distance.height)
+            case .ended, .cancelled: self?.endResize()
+            }
+        }
     }
 
     func stopResizeMonitoring() {
@@ -331,6 +348,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
             NSEvent.removeMonitor(monitor)
             localResizeMouseMonitor = nil
         }
+        resizeTouch = nil
         if isResizing || isHoveringResizeZone {
             isResizing = false
             isHoveringResizeZone = false
@@ -338,15 +356,41 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         }
     }
 
-    private func isMouseInResizeZone(_ mouseLocation: NSPoint) -> Bool {
+    /// `depth` is how far the zone reaches into the panel.
+    private func isInResizeZone(_ location: NSPoint, depth: CGFloat = Const.resizeHandleHeight) -> Bool {
         guard let win = window, vm.layoutMode == .horizontal else { return false }
         let frame = visiblePanelFrame(in: win)
         let topEdge = frame.maxY
-        let handleHeight = Const.resizeHandleHeight
-        return mouseLocation.x >= frame.minX &&
-               mouseLocation.x <= frame.maxX &&
-               mouseLocation.y >= (topEdge - handleHeight) &&
-               mouseLocation.y <= (topEdge + handleHeight)
+        return location.x >= frame.minX &&
+               location.x <= frame.maxX &&
+               location.y >= (topEdge - depth) &&
+               location.y <= (topEdge + Const.resizeHandleHeight)
+    }
+
+    private func beginResize() {
+        isResizing = true
+        resizeDragStartHeight = windowHeight
+    }
+
+    /// Up is positive, and makes the panel higher.
+    private func resize(by distance: CGFloat) {
+        let newHeight = min(
+            max(resizeDragStartHeight + distance, Const.minHorizontalPanelHeight),
+            Const.maxHorizontalPanelHeight
+        )
+        if let screen = activeScreen() {
+            let maxScreenHeight = screen.frame.height * 0.85
+            let clampedHeight = min(newHeight, maxScreenHeight)
+            applyResizedHeight(clampedHeight)
+        } else {
+            applyResizedHeight(newHeight)
+        }
+    }
+
+    private func endResize() {
+        isResizing = false
+        let finalHeight = vm.horizontalPanelHeight
+        DeckUserDefaults.horizontalPanelHeight = Double(finalHeight)
     }
 
     private func handleResizeEvent(_ event: NSEvent) -> NSEvent? {
@@ -357,7 +401,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
 
         switch event.type {
         case .mouseMoved:
-            let inZone = isMouseInResizeZone(mouseLocation)
+            let inZone = isInResizeZone(mouseLocation)
             if inZone != isHoveringResizeZone {
                 isHoveringResizeZone = inZone
                 if inZone {
@@ -368,38 +412,23 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
             }
 
         case .leftMouseDown:
-            if isMouseInResizeZone(mouseLocation) {
-                isResizing = true
+            if isInResizeZone(mouseLocation) {
+                beginResize()
                 resizeDragStartY = mouseLocation.y
-                resizeDragStartHeight = windowHeight
                 NSCursor.resizeUpDown.set()
                 return nil
             }
 
         case .leftMouseDragged:
             if isResizing {
-                // Mouse moves up → deltaY positive → height increases
-                let deltaY = mouseLocation.y - resizeDragStartY
-                let newHeight = min(
-                    max(resizeDragStartHeight + deltaY, Const.minHorizontalPanelHeight),
-                    Const.maxHorizontalPanelHeight
-                )
-                if let screen = activeScreen() {
-                    let maxScreenHeight = screen.frame.height * 0.85
-                    let clampedHeight = min(newHeight, maxScreenHeight)
-                    applyResizedHeight(clampedHeight)
-                } else {
-                    applyResizedHeight(newHeight)
-                }
+                resize(by: mouseLocation.y - resizeDragStartY)
                 NSCursor.resizeUpDown.set()
                 return nil
             }
 
         case .leftMouseUp:
             if isResizing {
-                isResizing = false
-                let finalHeight = vm.horizontalPanelHeight
-                DeckUserDefaults.horizontalPanelHeight = Double(finalHeight)
+                endResize()
                 NSCursor.arrow.set()
                 return nil
             }

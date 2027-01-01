@@ -72,6 +72,8 @@ struct PasteQueueHUDView: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
     @State private var hoveredEntryID: UUID?
+    /// The row that a finger rests on. The menu it opens can remove it, for which the pointer has a button in the row.
+    @State var touchedEntryID: UUID?
     @State private var isOrderHovered = false
     @State private var isPlainTextHovered = false
     @State private var isCloseHovered = false
@@ -88,9 +90,12 @@ struct PasteQueueHUDView: View {
     @State private var hasReportedScrollMetrics = false
 
     // P1 vertical drag-to-reorder state (GestureState auto-resets on any SwiftUI cancellation or row removal)
-    @GestureState private var rowDrag = RowReorderDragState()
+    @GestureState private var pointerDrag = RowReorderDragState()
+    @State private var fingerDrag = RowReorderDragState()
+    @State private var fingerTranslation = CGSize.zero
+    private var rowDrag: RowReorderDragState { pointerDrag.entryID == nil ? fingerDrag : pointerDrag }
     @State private var rowReorderLiftTracker = RowReorderLiftTracker()
-    @State private var rowActions = PasteQueueHUDRowActions(
+    @State var rowActions = PasteQueueHUDRowActions(
         onPaste: { PasteQueueService.shared.pasteEntry(id: $0) },
         onRemove: { _ in },
         onPointer: { _, _ in }
@@ -131,6 +136,10 @@ struct PasteQueueHUDView: View {
                         }
                         .onAppear {
                             wireRowActions()
+                        }
+                        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
+                            // What was chosen is done right after this.
+                            DispatchQueue.main.async { touchedEntryID = nil }
                         }
                         .onChange(of: rowDrag.entryID) { oldID, newID in
                             if oldID == nil && newID != nil {
@@ -660,6 +669,7 @@ struct PasteQueueHUDView: View {
             }
         }
         .padding(.horizontal, PasteQueueHUDMetrics.horizontalInset)
+        .background(TouchHoldArea(rest: 0.25, isExclusive: false, onHold: followFinger))
         .animation(
             reduceMotion ? PasteQueueHUDMotion.reduceMotionCrossfade : PasteQueueHUDMotion.rowInsert,
             value: viewModel.entryIDs
@@ -672,6 +682,8 @@ struct PasteQueueHUDView: View {
     }
 
     private func resetTransientInteractionState() {
+        touchedEntryID = nil
+        fingerDrag = RowReorderDragState()
         hoveredEntryID = nil
         isOrderHovered = false
         isPlainTextHovered = false
@@ -685,53 +697,84 @@ struct PasteQueueHUDView: View {
     }
 
     private func rowReorderGesture(for entry: PasteStackEntry<ClipboardItem>) -> some Gesture {
-        DragGesture(minimumDistance: PasteQueueHUDMotion.rowReorderDeadZone, coordinateSpace: .named(Self.rootSpace))
-            .updating($rowDrag) { value, state, transaction in
-                guard viewModel.entries.count >= 2,
-                      let currentIndex = viewModel.entries.firstIndex(where: { $0.id == entry.id }) else {
-                    rowReorderLiftTracker.liftedEntryID = nil
-                    state = RowReorderDragState()
-                    return
-                }
-                let dy = value.translation.height
-                if state.entryID == nil {
-                    guard abs(dy) >= PasteQueueHUDMotion.rowReorderDeadZone,
-                          abs(dy) > abs(value.translation.width) else { return }
-                    rowReorderLiftTracker.liftedEntryID = entry.id
-                    transaction.animation = reduceMotion ? nil : PasteQueueHUDMotion.dragLift
-                }
-                guard state.entryID == nil || state.entryID == entry.id else { return }
-                let stride = PasteQueueHUDMetrics.rowHeight + PasteQueueHUDMetrics.rowSpacing
-                let minDY = -CGFloat(currentIndex) * stride
-                let maxDY = CGFloat(viewModel.entries.count - 1 - currentIndex) * stride
-                let clampedDY = min(max(dy, minDY), maxDY)
-                let deltaSlots = Int((clampedDY / stride).rounded())
-                let clampedTarget = max(0, min(viewModel.entries.count - 1, currentIndex + deltaSlots))
-                state = RowReorderDragState(
-                    entryID: entry.id,
-                    translationY: clampedDY,
-                    insertionIndex: clampedTarget
-                )
+        // A finger scrolls the list, and takes a row only after resting on it.
+        DragGesture.pointer(minimumDistance: PasteQueueHUDMotion.rowReorderDeadZone, coordinateSpace: .named(Self.rootSpace))
+            .updating($pointerDrag) { value, state, transaction in
+                moveRow(entry, by: value.translation, &state, &transaction)
             }
-            .onEnded { value in
-                let wasLifted = rowReorderLiftTracker.liftedEntryID == entry.id
-                rowReorderLiftTracker.liftedEntryID = nil
-                guard wasLifted,
-                      viewModel.entries.count >= 2,
-                      let currentIndex = viewModel.entries.firstIndex(where: { $0.id == entry.id }) else { return }
-                let dy = value.translation.height
-                let stride = PasteQueueHUDMetrics.rowHeight + PasteQueueHUDMetrics.rowSpacing
-                let minDY = -CGFloat(currentIndex) * stride
-                let maxDY = CGFloat(viewModel.entries.count - 1 - currentIndex) * stride
-                let clampedDY = min(max(dy, minDY), maxDY)
-                let deltaSlots = Int((clampedDY / stride).rounded())
-                let finalTarget = max(0, min(viewModel.entries.count - 1, currentIndex + deltaSlots))
-                if finalTarget != currentIndex {
-                    withAnimation(reduceMotion ? PasteQueueHUDMotion.reduceMotionCrossfade : PasteQueueHUDMotion.dragSwap) {
-                        PasteQueueService.shared.reorderEntry(fromIndex: currentIndex, toIndex: finalTarget)
-                    }
-                }
+            .onEnded { finishMovingRow(entry, by: $0.translation) }
+    }
+
+    private func followFinger(_ phase: TouchDrag.Phase, _ finger: TouchHoldArea.Finger) {
+        switch phase {
+        case .began:
+            let index = Int(finger.start.y / (PasteQueueHUDMetrics.rowHeight + PasteQueueHUDMetrics.rowSpacing))
+            touchedEntryID = viewModel.entries.indices.contains(index) ? viewModel.entries[index].id : nil
+        case .moved(let distance):
+            guard let entry = viewModel.entries.first(where: { $0.id == touchedEntryID }) else { return }
+            var (state, transaction) = (fingerDrag, Transaction())
+            fingerTranslation = CGSize(width: distance.width, height: -distance.height)
+            moveRow(entry, by: fingerTranslation, &state, &transaction)
+            withTransaction(transaction) { fingerDrag = state }
+        case .ended:
+            if let entry = viewModel.entries.first(where: { $0.id == fingerDrag.entryID }) { finishMovingRow(entry, by: fingerTranslation) }
+            fingerDrag = RowReorderDragState()
+            touchedEntryID = nil
+        case .cancelled:
+            // The menu of the row opens now, and needs to know which one it is.
+            rowReorderLiftTracker.liftedEntryID = nil
+            fingerDrag = RowReorderDragState()
+        }
+    }
+
+    private func moveRow(
+        _ entry: PasteStackEntry<ClipboardItem>, by translation: CGSize, _ state: inout RowReorderDragState, _ transaction: inout Transaction
+    ) {
+        guard viewModel.entries.count >= 2,
+              let currentIndex = viewModel.entries.firstIndex(where: { $0.id == entry.id }) else {
+            rowReorderLiftTracker.liftedEntryID = nil
+            state = RowReorderDragState()
+            return
+        }
+        let dy = translation.height
+        if state.entryID == nil {
+            guard abs(dy) >= PasteQueueHUDMotion.rowReorderDeadZone,
+                  abs(dy) > abs(translation.width) else { return }
+            rowReorderLiftTracker.liftedEntryID = entry.id
+            transaction.animation = reduceMotion ? nil : PasteQueueHUDMotion.dragLift
+        }
+        guard state.entryID == nil || state.entryID == entry.id else { return }
+        let stride = PasteQueueHUDMetrics.rowHeight + PasteQueueHUDMetrics.rowSpacing
+        let minDY = -CGFloat(currentIndex) * stride
+        let maxDY = CGFloat(viewModel.entries.count - 1 - currentIndex) * stride
+        let clampedDY = min(max(dy, minDY), maxDY)
+        let deltaSlots = Int((clampedDY / stride).rounded())
+        let clampedTarget = max(0, min(viewModel.entries.count - 1, currentIndex + deltaSlots))
+        state = RowReorderDragState(
+            entryID: entry.id,
+            translationY: clampedDY,
+            insertionIndex: clampedTarget
+        )
+    }
+
+    private func finishMovingRow(_ entry: PasteStackEntry<ClipboardItem>, by translation: CGSize) {
+        let wasLifted = rowReorderLiftTracker.liftedEntryID == entry.id
+        rowReorderLiftTracker.liftedEntryID = nil
+        guard wasLifted,
+              viewModel.entries.count >= 2,
+              let currentIndex = viewModel.entries.firstIndex(where: { $0.id == entry.id }) else { return }
+        let dy = translation.height
+        let stride = PasteQueueHUDMetrics.rowHeight + PasteQueueHUDMetrics.rowSpacing
+        let minDY = -CGFloat(currentIndex) * stride
+        let maxDY = CGFloat(viewModel.entries.count - 1 - currentIndex) * stride
+        let clampedDY = min(max(dy, minDY), maxDY)
+        let deltaSlots = Int((clampedDY / stride).rounded())
+        let finalTarget = max(0, min(viewModel.entries.count - 1, currentIndex + deltaSlots))
+        if finalTarget != currentIndex {
+            withAnimation(reduceMotion ? PasteQueueHUDMotion.reduceMotionCrossfade : PasteQueueHUDMotion.dragSwap) {
+                PasteQueueService.shared.reorderEntry(fromIndex: currentIndex, toIndex: finalTarget)
             }
+        }
     }
 
     private var rowExitAnimation: Animation {

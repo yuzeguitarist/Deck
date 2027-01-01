@@ -8,6 +8,7 @@ struct NewTagChipView: View {
     @State private var anchorView: NSView?
     @State private var leftClickMonitor: Any?
     @State private var rightClickMonitor: Any?
+    @State private var tapMonitor: TouchMonitor?
     
     var body: some View {
         HStack(spacing: TagChipMetrics.textSpacing) {
@@ -53,21 +54,21 @@ struct NewTagChipView: View {
                 handleOutsideClick(event)
             }
         }
+
+        if tapMonitor == nil {
+            tapMonitor = MainWindowController.existing?.window?.contentView.map { TouchMonitor.taps(on: $0, finishEditing) }
+        }
     }
 
     private func handleOutsideClick(_ event: NSEvent) -> NSEvent? {
-        guard vm.isCreatingTag,
-              let anchorView,
-              let window = anchorView.window,
-              event.window === window else {
-            return event
-        }
-
-        let safeZone = anchorView.convert(anchorView.bounds, to: nil).insetBy(dx: -4, dy: -4)
-        if !safeZone.contains(event.locationInWindow) {
-            vm.commitNewTag()
-        }
+        if let window = anchorView?.window, event.window === window { finishEditing(unlessAt: event.locationInWindow) }
         return event
+    }
+
+    private func finishEditing(unlessAt place: NSPoint) {
+        guard vm.isCreatingTag, let anchorView else { return }
+        let safeZone = anchorView.convert(anchorView.bounds, to: nil).insetBy(dx: -4, dy: -4)
+        if !safeZone.contains(place) { vm.commitNewTag() }
     }
 
     private func uninstallOutsideClickMonitors() {
@@ -80,5 +81,7 @@ struct NewTagChipView: View {
             NSEvent.removeMonitor(rightClickMonitor)
             self.rightClickMonitor = nil
         }
+
+        tapMonitor = nil
     }
 }

@@ -291,6 +291,17 @@ extension PasteQueueHUDView {
                 PasteQueueService.shared.closeQueue(style: .earlyManual)
             }
         } else {
+            if let touchedEntryID {
+                Button(
+                    viewModel.isCollectingCopies
+                        ? NSLocalizedString("从粘贴栈移除", comment: "Remove from stack")
+                        : NSLocalizedString("从队列移除", comment: "Remove from queue")
+                ) {
+                    rowActions.onRemove(touchedEntryID)
+                }
+                Divider()
+            }
+
             if viewModel.canPasteAllText {
                 Button(NSLocalizedString("全部粘贴", comment: "Paste All")) {
                     PasteQueueService.shared.pasteAllTextItems()

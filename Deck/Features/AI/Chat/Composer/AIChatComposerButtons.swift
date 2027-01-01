@@ -41,7 +41,7 @@ private struct AIChatAddButton: View {
                 .rotationEffect(.degrees(Double(turns) * 45))
         }
         .buttonStyle(AIChatRoundButtonStyle(size: AIChatMetrics.buttonSize, isOn: menu.isOpen))
-        .background(AIChatMenuAnchor(menu: menu))
+        .background(AIChatMenuAnchor(menu: menu) { menu.toggle(entries) })
         .onHover { if $0 { model.readRecentClips() } }
         .onChange(of: menu.isOpen) {
             withAnimation(AIChatMotion.isReduced ? nil : .spring(response: 0.34, dampingFraction: 0.72)) { turns += 1 }
