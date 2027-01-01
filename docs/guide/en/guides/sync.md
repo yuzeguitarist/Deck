@@ -32,6 +32,10 @@ Use nearby sync to share history and tags over your local network and Bluetooth 
 > [!NOTE]
 > If this Mac is already paired with other nearby devices, entering a new pairing link replaces the current pairing key and disconnects existing nearby-only devices. To add a new device to your existing group, click **Show Code** on this Mac and scan or paste the link on the new device instead.
 
+## Paste what you copied on another device
+
+Once an item you copied on another device arrives, press **⌘V** in any app on this Mac. You don't need to open Deck. If you copied something else on this Mac later, that stays on the clipboard. While recording is paused, Deck leaves the clipboard as it is.
+
 ## What syncs and what stays on this Mac
 
 - **Syncs across devices**: text, rich text, code, links, colors, tags, images (including image files copied in Finder), and files received from other synced devices (up to 2 GB).

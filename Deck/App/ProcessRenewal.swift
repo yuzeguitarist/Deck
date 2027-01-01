@@ -247,7 +247,7 @@ final class ProcessRenewal {
         service.stopListening()
         service.isHandedOver = true
         let isUniversalUnrecorded = service.universalClipboardUnrecorded == service.changeCount
-        let payload = isUniversalUnrecorded ? "\(service.changeCount)\n1" : "\(service.changeCount)"
+        let payload = "\(service.changeCount)\n\(isUniversalUnrecorded ? 1 : 0)\n\(service.contents.copied.timeIntervalSince1970)"
         try? payload.write(to: Self.countFile(token), atomically: true, encoding: .utf8)
         NSApp.terminate(nil)
     }
@@ -296,27 +296,23 @@ final class ProcessRenewal {
         return arguments[index + 1]
     }
 
-    /// The count of the last copy the previous process recorded and whether it was a deferred Universal Clipboard
-    /// generation whose fetch was not yet asked for.
-    static func takePreviousClipboardState() -> (changeCount: Int, isUniversalClipboardUnrecorded: Bool)? {
+    /// The count of the last copy the previous process recorded, whether it was a deferred Universal Clipboard
+    /// generation whose fetch was not yet asked for, and when it was copied. It is the one the process left when it
+    /// ended, or, if it was ended before it could, the one it had when the hand-over began, without a time.
+    static func takePreviousClipboardState() -> (changeCount: Int, isUniversalClipboardUnrecorded: Bool, copied: Date?)? {
         if let token = Self.token, let text = try? String(contentsOf: countFile(token), encoding: .utf8) {
             let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
             if let first = lines.first, let count = Int(first) {
                 try? FileManager.default.removeItem(at: countFile(token))
                 let unrecorded = lines.count > 1 && lines[1] == "1"
-                return (count, unrecorded)
+                let copied = lines.count > 2 ? TimeInterval(lines[2]).map(Date.init(timeIntervalSince1970:)) : nil
+                return (count, unrecorded, copied)
             }
         }
         let arguments = CommandLine.arguments
         guard let index = arguments.firstIndex(of: changeCountArgument), index + 1 < arguments.count,
               let count = Int(arguments[index + 1]) else { return nil }
-        return (count, arguments.contains(universalUnrecordedArgument))
-    }
-
-    /// The count of the last copy the previous process recorded: the one it left when it ended, or, if it was
-    /// ended before it could, the one it had when the hand-over began.
-    static func takePreviousChangeCount() -> Int? {
-        takePreviousClipboardState()?.changeCount
+        return (count, arguments.contains(universalUnrecordedArgument), nil)
     }
 
     /// Whether the displays slept when the previous process handed over.

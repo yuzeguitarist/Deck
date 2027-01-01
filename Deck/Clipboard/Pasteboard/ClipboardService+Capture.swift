@@ -21,6 +21,7 @@ extension ClipboardService {
             hasPendingCheckForChanges = false
             await checkForChangesInternal()
         } while hasPendingCheckForChanges && !isHandedOver && universalClipboardFetch?.state != .underWay
+        placeReceived()
     }
 
     @MainActor
@@ -61,6 +62,7 @@ extension ClipboardService {
         }
 
         let currentChangeCount = pasteboard.changeCount
+        noteContents(currentChangeCount)
         let trackedChangeCountBeforeCapture = changeCount
         let isLateWrite = unpopulatedPasteboardChangeCount == currentChangeCount &&
             pasteboard.types?.isEmpty == false

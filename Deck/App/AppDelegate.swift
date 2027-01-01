@@ -284,6 +284,7 @@ extension AppDelegate: NSApplicationDelegate {
         // What was copied while the previous process handed over is recorded now.
         if let state = ProcessRenewal.takePreviousClipboardState() {
             ClipboardService.shared.changeCount = state.changeCount
+            if let copied = state.copied { ClipboardService.shared.contents = (state.changeCount, copied) }
             if state.isUniversalClipboardUnrecorded {
                 ClipboardService.shared.universalClipboardUnrecorded = state.changeCount
             }

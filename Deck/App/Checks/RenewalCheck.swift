@@ -33,12 +33,16 @@ enum RenewalCheck {
         if let previous = ProcessRenewal.previousProcess {
             // The second process.
             await withCheckedContinuation { done in ProcessRenewal.whenExited(previous) { done.resume() } }
-            if let changeCount = ProcessRenewal.takePreviousChangeCount() { service.changeCount = changeCount }
+            let state = ProcessRenewal.takePreviousClipboardState()
+            // The first process waited three seconds after that copy.
+            let knowsTime = state?.copied.map { $0.timeIntervalSinceNow < -3 } ?? false
+            if let state { service.changeCount = state.changeCount }
             service.startListening()
             try await Task.sleep(for: .seconds(3))
             let texts = await manager.fetchAll(limit: 10).map(\.searchText)
             let verdict = texts.contains("Copied while the process was handed over")
-                && texts.contains("Copied before the renewal") ? "RENEWAL_OK" : "RENEWAL_FAIL history: \(texts)"
+                && texts.contains("Copied before the renewal") && knowsTime
+                ? "RENEWAL_OK" : "RENEWAL_FAIL history: \(texts), time of the last copy: \(String(describing: state?.copied))"
             try verdict.write(toFile: output, atomically: true, encoding: .utf8)
             return
         }

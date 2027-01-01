@@ -4,8 +4,8 @@
 // Universal Clipboard check for isolated debug runs (DECK_MEMOPT_SCENARIO=universal-clipboard).
 // Puts texts on the isolated pasteboard that are marked as another device's and arrive seconds after they are
 // asked for, and fails when the main thread waits for one, when Deck does not record one that arrives, when
-// pasting a clip waits for one that has not arrived, when Deck asks again after an answer that was slow, or when it
-// asks for one that it would not record.
+// pasting a clip waits for one that has not arrived, when Deck asks again after an answer that was slow, when it
+// asks for one that it would not record, or when a later copy that sync brought meanwhile is lost.
 
 import AppKit
 
@@ -75,6 +75,7 @@ enum UniversalClipboardCheck {
         try await recording(manager)
         try await duringRead(manager)
         try await waiting(manager)
+        try await laterCopy(manager)
         try await empty(manager)
         try await fulfilledElsewhere(manager)
         for stage in ResetStage.allCases { try await resetDuringRecheck(manager, at: stage) }
@@ -171,6 +172,26 @@ enum UniversalClipboardCheck {
         expect(arrived && provider.requests == 1, "an explicit paste did not fetch exactly once")
         try await Task.sleep(for: .milliseconds(500))
         expect(await isRecorded(text, manager), "an explicitly fetched text did not reach history")
+    }
+
+    /// The person pastes, and while the text is on its way sync brings what was copied after it.
+    private static func laterCopy(_ manager: DeckSQLManager) async throws {
+        let text = "On its way \(UUID().uuidString)"
+        let later = "Copied later \(UUID().uuidString)"
+        service.changeCount = pasteboard.changeCount
+        put(text, after: 1)
+        let count = pasteboard.changeCount
+        await service.checkForChanges()
+        let isLeft = await MemOptBenchmark.wait(6) { service.universalClipboardUnrecorded == count }
+        expect(isLeft && ClipboardService.shouldAvoidSynchronousUniversalClipboardRead(), "the text is not on its way")
+        service.receive(
+            ClipboardItem(
+                pasteboardType: .string, data: Data(later.utf8), previewData: nil, timestamp: Int64(Date().timeIntervalSince1970),
+                appPath: "", appName: "", searchText: later, contentLength: later.utf16.count), copied: .now)
+        expect(pasteboard.changeCount == count, "a busy pasteboard was written")
+        let isPlaced = await MemOptBenchmark.wait(4) { pasteboard.changeCount != count && pasteboard.string(forType: .string) == later }
+        expect(isPlaced, "a later copy that came while a text was on its way is lost")
+        expect(await isRecorded(text, manager), "the text that was on its way did not reach history")
     }
 
     /// A provider can immediately refuse a request. The remote marker by itself is not a clip.

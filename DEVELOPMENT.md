@@ -114,6 +114,9 @@ memory, `MemoryNetwork` of `DeckSync`, and use neither the network nor Bluetooth
 | `CloudLink`, `NearbyLink`, `CloudRelay` | Connect the replica and the AI with other devices, in `DeckSync` |
 | `DeviceSecrets` | The number, the identity and the keys of this Mac, in the login keychain under a name that belongs to the machine |
 
+The clipboard holds what was copied last on any device. `HistoryLink` gives a clip that another device copied or
+used to `ClipboardService.receive`, which puts it on the clipboard of this Mac alone, unless that changed later.
+
 Only what a person deletes is deleted on other devices. Deletes that are upkeep of this Mac, such
 as the retention period, pass `isUpkeep: true` or run in `DeckSQLManager.keepingToThisMac`.
 
@@ -208,7 +211,8 @@ a few minutes instead and fails when it keeps the processor busy or its memory g
 `cloud-sync` connects the isolated history with a phone and an iCloud in memory, does what people do
 on both sides, and fails when one side does not get it, when upkeep of the Mac reaches
 the phone, or when doing a step twice makes a difference. Then a phone joins with a code and syncs directly,
-without iCloud. On a Mac that has Deck it needs a build with a `PRODUCT_BUNDLE_IDENTIFIER` of its own.
+without iCloud. It needs `DECK_MEMOPT_PASTEBOARD`, and on a Mac that has Deck a build with a
+`PRODUCT_BUNDLE_IDENTIFIER` of its own.
 `DECK_MEMOPT_RUN=measure` prints what a large history costs.
 
 `remote-ai` asks the AI as an iPhone does, and fails when a request runs twice, late or without its
