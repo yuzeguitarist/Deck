@@ -11,6 +11,7 @@ final class AppDelegate: NSObject {
 
     var menuBarItem: NSStatusItem?
     var statusBarIcon: StatusBarIcon?
+    var menuBarHold: TouchMonitor?
     var pasteStackMenuItem: NSMenuItem?
     var pauseMenuItem: NSMenuItem?
     private var pauseSubmenu: NSMenu?

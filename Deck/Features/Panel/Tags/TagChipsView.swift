@@ -43,6 +43,7 @@ struct TagChipsView: View {
     @State var isAddButtonHovering: Bool = false
     @State var viewportWidth: CGFloat = 0
     @State var scrollContentFrame: CGRect = .zero
+    @State var heldGlass: HeldGlass?
     /// The tag that a dragged card is over.
     @State var dropTargetID: Int?
 
@@ -145,10 +146,13 @@ struct TagChipsView: View {
                     target: $dropTargetID
                 )
             }
+            .background { TagFingerArea(isEnabled: vm.editingTagId == nil && !vm.isCreatingTag && !isCommandHeld, onFinger: followFinger) }
             .backgroundPreferenceValue(TagSelectionBoundsKey.self) { anchor in
                 GeometryReader { geometry in
                     if let anchor {
-                        SlidingSelection(frame: geometry[anchor], isStill: reduceMotion || draggingTagId != nil)
+                        SlidingSelection(
+                            frame: heldGlass?.frame ?? geometry[anchor], isStill: reduceMotion || draggingTagId != nil, isHeld: heldGlass != nil
+                        )
                             .opacity(isOverlappingWithDragged(tagId: vm.selectedTagId) ? 0.35 : 1.0)
                     }
                 }
@@ -166,6 +170,8 @@ struct TagChipsView: View {
         }
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .scrollDisabled(draggingTagId != nil)
+        // The glass under a finger is higher than the row.
+        .scrollClipDisabled(heldGlass != nil)
         .scrollContentBackground(.hidden)
         .modifier(TagScrollEdgeFeather(edges: scrollEdges))
         .background(SearchAreaAnchorView(anchorView: $scrollAnchorView))
@@ -178,7 +184,7 @@ struct TagChipsView: View {
                 .background(tagFrameReader(for: tag.id))
                 .transition(Self.tagChipMutationTransition)
         } else {
-            let isSelected = vm.selectedTagId == tag.id
+            let isSelected = (heldGlass?.tagID ?? vm.selectedTagId) == tag.id
             TagChipView(tag: tag, isSelected: isSelected, isDragging: draggingTagId == tag.id, isDropTarget: dropTargetID == tag.id, scrollEdges: scrollEdges)
                 .anchorPreference(key: TagSelectionBoundsKey.self, value: .bounds) { bounds in
                     isSelected && draggingTagId != tag.id ? bounds : nil
@@ -200,7 +206,7 @@ struct TagChipsView: View {
                     value: tagIDs
                 )
                 .highPriorityGesture(
-                    DragGesture(minimumDistance: 4)
+                    reorderGesture
                         .onChanged { value in
                             handleDragChanged(tag: tag, value: value)
                         }
@@ -265,7 +271,53 @@ struct TagChipsView: View {
         .id("tagCreation")
     }
 
+    // MARK: - Glass under a finger
+
+    /// The glass that a finger holds, and the tag that it is on.
+    struct HeldGlass: Equatable {
+        let frame: CGRect
+        let tagID: Int
+    }
+
+    /// The glass has its middle under the finger and never leaves what is in sight of the row. On the way from one tag to the
+    /// next it changes from the width of the one to that of the other.
+    private func glass(at place: CGFloat, visible: ClosedRange<CGFloat>) -> HeldGlass? {
+        let placed = vm.tags.compactMap { tag in tagFrames[tag.id].map { (id: tag.id, frame: $0.offsetBy(dx: -scrollContentFrame.minX, dy: -scrollContentFrame.minY)) } }
+        guard let first = placed.first?.frame, let last = placed.last?.frame else { return nil }
+        func width(at middle: CGFloat) -> CGFloat {
+            let next = placed.first { $0.frame.midX >= middle }?.frame ?? last
+            let previous = placed.last { $0.frame.midX <= middle }?.frame ?? first
+            let way = next.midX > previous.midX ? (middle - previous.midX) / (next.midX - previous.midX) : 0
+            return previous.width + (next.width - previous.width) * way
+        }
+        let growth = TagChipMetrics.heldGrowth
+        let wanted = min(max(place, first.midX), last.midX)
+        let half = width(at: wanted) / 2 + growth.width
+        let middle = min(max(wanted, visible.lowerBound + half), max(visible.upperBound - half, visible.lowerBound + half))
+        guard let tag = placed.min(by: { abs($0.frame.midX - middle) < abs($1.frame.midX - middle) }) else { return nil }
+        return HeldGlass(
+            frame: CGRect(x: middle - half, y: first.minY - growth.height, width: half * 2, height: first.height + growth.height * 2), tagID: tag.id
+        )
+    }
+
+    private func followFinger(_ phase: TagFingerArea.Phase) {
+        switch phase {
+        case .held(let place, let visible):
+            heldGlass = glass(at: place, visible: visible)
+        case .left:
+            if let tag = vm.tags.first(where: { $0.id == heldGlass?.tagID }) { vm.selectTag(tag) }
+            heldGlass = nil
+        case .lost:
+            heldGlass = nil
+        }
+    }
+
     // MARK: - Drag Handling
+
+    /// Without ⌘ a finger scrolls the tags.
+    private var reorderGesture: DragGesture {
+        isCommandHeld ? DragGesture(minimumDistance: 4) : .pointer(minimumDistance: 4)
+    }
 
     func handleDragChanged(tag: DeckTag, value: DragGesture.Value) {
         guard isCommandHeld else {

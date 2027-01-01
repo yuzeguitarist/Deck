@@ -157,9 +157,7 @@ private struct CodeBlockView: View {
             .help(NSLocalizedString("复制", comment: "Copy command"))
         }
         .contentShape(Rectangle())
-        .onHover { hovering in
-            isHovering = hovering
-        }
+        .onHoverOrTouch { isHovering = $0 }
     }
 
     private var buttonAlignment: Alignment {

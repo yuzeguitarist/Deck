@@ -33,6 +33,7 @@ struct SettingsMenuTrigger<Label: View>: View {
             }
             .buttonStyle(.plain)
         }
+        .background(SettingsMenuHold(host: host, owner: owner, open: open))
         .onGeometryChange(for: CGRect.self) { proxy in
             proxy.frame(in: .named(SettingsMenuHostState.coordinateSpace))
         } action: { newFrame in
@@ -86,6 +87,7 @@ struct SettingsCardTrigger<Label: View, Card: View>: View {
             }
             .buttonStyle(.plain)
         }
+        .background(SettingsMenuHold(host: host, owner: owner, open: open))
         .onGeometryChange(for: CGRect.self) { proxy in
             proxy.frame(in: .named(SettingsMenuHostState.coordinateSpace))
         } action: { newFrame in
@@ -108,6 +110,20 @@ struct SettingsCardTrigger<Label: View, Card: View>: View {
             return
         }
         host.toggleCard(owner: owner, anchor: frame, alignment: alignment, card: card())
+    }
+}
+
+/// Opens the menu of a button for a finger that rests on it, and hands the finger on to the menu.
+private struct SettingsMenuHold: View {
+    let host: SettingsMenuHostState?
+    let owner: UUID
+    let open: () -> Void
+
+    var body: some View {
+        // The open menu may lie over this button.
+        TouchHoldArea(rest: SettingsMenuMetrics.holdDuration, accepts: { host?.covers($0) != true }) { phase, finger in
+            host?.follow(phase, at: finger.placeOnScreen, from: owner, open: open)
+        }
     }
 }
 

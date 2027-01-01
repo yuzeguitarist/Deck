@@ -54,6 +54,7 @@ final class PanelMenu {
     static let shared = PanelMenu()
     private static let keysHandler = "panelMenu"
     private let menu = AIChatMenu()
+    private var fingers: TouchMonitor?
 
     private init() {
         menu.onClose = {
@@ -63,6 +64,13 @@ final class PanelMenu {
     }
 
     var isOpen: Bool { menu.isOpen }
+
+    /// Lets a finger that opened a menu in this view go on to an entry.
+    func followFingers(on view: NSView) {
+        fingers = TouchMonitor.follow(on: view) { [menu, weak view] phase, place in
+            if let window = view?.window { menu.follow(phase, at: window.convertPoint(toScreen: place)) }
+        }
+    }
 
     func open(_ entries: [SettingsMenuEntry], for event: NSEvent) {
         guard let window = event.window else { return }

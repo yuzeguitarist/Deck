@@ -12,4 +12,6 @@ enum TagChipMetrics {
     static let controlSize: CGFloat = 28
     /// The height of a tag, whose text is 15 points high.
     static let chipHeight: CGFloat = 15 + verticalPadding * 2
+    /// How much the glass grows on each side while a finger holds it.
+    static let heldGrowth = CGSize(width: 7, height: 5)
 }

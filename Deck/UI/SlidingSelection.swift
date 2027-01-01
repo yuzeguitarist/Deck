@@ -26,6 +26,8 @@ struct SelectionCapsule: View {
 struct SlidingSelection: View {
     let frame: CGRect
     let isStill: Bool
+    /// Whether a finger holds the glass, which then stays close to it.
+    var isHeld = false
 
     /// Which way the glass goes has to be known in the same update that moves it.
     private final class Direction {
@@ -43,16 +45,20 @@ struct SlidingSelection: View {
 
     private static let front = Animation.spring(response: 0.24, dampingFraction: 0.86)
     private static let back = Animation.spring(response: 0.38, dampingFraction: 0.86)
+    private static let heldFront = Animation.interactiveSpring(response: 0.12, dampingFraction: 0.9)
+    private static let heldBack = Animation.interactiveSpring(response: 0.2, dampingFraction: 0.9)
 
     var body: some View {
+        let (front, back) = isHeld ? (Self.heldFront, Self.heldBack) : (Self.front, Self.back)
         let isForward = direction.isForward(to: frame.minX)
         // Both edges count from the start of the row, whose length may change.
         SelectionCapsule()
             .frame(height: frame.height)
+            .animation(isStill ? nil : Self.front, value: frame.height)
             .modifier(EdgeSpace(edge: .leading, length: frame.minX))
-            .animation(isStill ? nil : isForward ? Self.back : Self.front, value: frame.minX)
+            .animation(isStill ? nil : isForward ? back : front, value: frame.minX)
             .modifier(EdgeSpace(edge: .trailing, length: -frame.maxX))
-            .animation(isStill ? nil : isForward ? Self.front : Self.back, value: frame.maxX)
+            .animation(isStill ? nil : isForward ? front : back, value: frame.maxX)
             .frame(width: 0)
             .position(x: 0, y: frame.midY)
     }

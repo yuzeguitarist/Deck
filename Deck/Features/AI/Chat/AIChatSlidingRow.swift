@@ -55,6 +55,8 @@ final class AIChatSlidingView<Content: View>: NSView, AIChatSliding {
     /// What the fingers leave of their speed is spent once the row swings.
     private var isSpent = false
     private var lastPush: TimeInterval = 0
+    private var drag: TouchDrag?
+    private var fingerDistance: CGFloat = 0
 
     /// How far the row runs out at its ends, which is the empty room it begins and ends with.
     private static var fadeWidth: CGFloat { AIChatMetrics.buttonInset }
@@ -72,6 +74,7 @@ final class AIChatSlidingView<Content: View>: NSView, AIChatSliding {
         row.sizingOptions = [.intrinsicContentSize]
         watch.onWidth = { [weak self] in self?.contentChanged(to: $0) }
         addSubview(row)
+        drag = TouchDrag(on: self, towards: { abs($0.width) > abs($0.height) }) { [weak self] in self?.follow($0) }
     }
 
     @available(*, unavailable)
@@ -159,6 +162,23 @@ final class AIChatSlidingView<Content: View>: NSView, AIChatSliding {
         }
         if isWheel || isOver || !event.momentumPhase.isEmpty { release(after: isOver ? pause : 0) }
         move()
+    }
+
+    /// Follows a finger, which comes without scroll events.
+    private func follow(_ phase: TouchDrag.Phase) {
+        let now = ProcessInfo.processInfo.systemUptime
+        switch phase {
+        case .began:
+            stop()
+            (isHeld, isSpent, fingerDistance, lastPush) = (true, false, 0, now - 1.0 / 60)
+        case .moved(let distance):
+            slide.push(by: fingerDistance - distance.width, in: min(max(now - lastPush, 1.0 / 240), 0.1))
+            (fingerDistance, lastPush) = (distance.width, now)
+            move()
+        case .ended, .cancelled:
+            isHeld = false
+            release(after: now - lastPush)
+        }
     }
 
     private func release(after pause: TimeInterval) {

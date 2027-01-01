@@ -11,6 +11,7 @@ final class AIChatTips {
     private weak var place: AIChatTipPlace?
     private var waiting: Task<Void, Never>?
     private var monitor: Any?
+    private var touches: TouchMonitor?
     private var hiddenAt: TimeInterval = 0
 
     /// Long enough not to be in the way of someone who knows where to click.
@@ -71,7 +72,7 @@ final class AIChatTips {
         window.contentView?.addSubview(view)
         parent.addChildWindow(window, ordered: .above)
         self.window = window
-        observe()
+        observe(parent)
         guard isNew, !AIChatMotion.isReduced else { return }
         window.alphaValue = 0
         NSAnimationContext.runAnimationGroup { context in
@@ -90,12 +91,13 @@ final class AIChatTips {
     }
 
     /// A press, a key or a scroll means the person goes on; the tip comes back when the pointer does.
-    private func observe() {
+    private func observe(_ parent: NSWindow) {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown, .scrollWheel]) { [weak self] event in
             self?.hide()
             return event
         }
+        touches = parent.contentView.map { TouchMonitor.touches(on: $0) { [weak self] _ in self?.hide() } }
     }
 
     func hide() {
@@ -106,6 +108,7 @@ final class AIChatTips {
         close()
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        touches = nil
     }
 
     private func close() {

@@ -73,6 +73,9 @@ struct SettingsMenuPanel: View {
                     }
                     .padding(SettingsMenuMetrics.padding)
                     .padding(.trailing, scrolls ? SettingsMenuMetrics.scrollGutter : 0)
+                    .background(SettingsMenuRows(model: model))
+                    // A list that scrolls leaves a finger the time to set out with it.
+                    .background(TouchHoldArea(rest: scrolls ? 0.15 : 0, accepts: { model.entry(at: $0) != nil }) { model.follow($0, at: $1.placeOnScreen) })
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.scrollSpace)) } action: { rows = $0 }
                 }
                 .coordinateSpace(name: Self.scrollSpace)
@@ -233,6 +236,24 @@ private struct SettingsMenuRow: View {
     private var titleColor: Color {
         if entry.isDestructive { return Color(nsColor: .systemRed) }
         return SettingsColors.textPrimary
+    }
+}
+
+/// Tells the menu where its entries are.
+private struct SettingsMenuRows: NSViewRepresentable {
+    let model: SettingsMenuModel
+
+    func makeNSView(context: Context) -> NSView {
+        let view = FlippedView()
+        model.rows = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    private final class FlippedView: NSView {
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
 
