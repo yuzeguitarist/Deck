@@ -1,10 +1,10 @@
 # Third-Party Notices
 
-Version 2026-12-10.1. Effective 10 December 2026.
+Version 2027-01-01.1. Effective 1 January 2027.
 
 This file identifies the software and artwork of others that is included with Deck and DeckClip for macOS. Their owners keep their rights. The Deck License and the Deck End User License Agreement do not restrict rights that a component's own terms give directly. License texts and copyright notices appear below each component of the app, or in the numbered notices that the DeckClip package tables refer to.
 
-Deck 1.4.7 includes SQLite.swift, sqlite-vec, DeckClip and Orbit 1.7. The source in this repository also includes the DeckSync libraries described below. The Rust standard-library notices identify the toolchain that built the DeckClip binary of Deck 1.4.7.
+Deck includes SQLite.swift, sqlite-vec, DeckClip and Orbit 1.9. The source in this repository also includes the DeckSync libraries described below. The Rust standard-library notices identify the toolchain that built the DeckClip binary of Deck 1.4.7.
 
 ## Components of the macOS app
 
@@ -451,7 +451,7 @@ SOFTWARE
 
 ## Orbit
 
-Official Deck releases that include Orbit 1.7 carry a separate application by Yuze Pan. Copyright (c) 2024-2026 Yuze Pan (潘禹泽). All Rights Reserved. The license of the Orbit 1.7 repository governs its source and provides that the author's official compiled Orbit app may be used subject to the terms provided with that app. Licensing inquiries concerning Orbit may be sent to orbit@deckclip.app. [Orbit 1.7 license](https://github.com/yuzeguitarist/Orbit/blob/098845d7b01f23251dfc587057da1556689d532b/LICENSE)
+Official Deck releases that include Orbit 1.9 carry a separate application by Yuze Pan. Copyright (c) 2024-2026 Yuze Pan (潘禹泽) (https://github.com/yuzeguitarist/Orbit). Orbit 1.9 is licensed under the PolyForm Strict License 1.0.0 with the Additional Terms in the license of its repository. Licensing inquiries concerning Orbit may be sent to orbit@deckclip.app. [Orbit 1.9 license](https://github.com/yuzeguitarist/Orbit/blob/e4346a97b42a9dd4a9e7669793328c05815b6361/LICENSE)
 
 ## Product names and artwork
 
