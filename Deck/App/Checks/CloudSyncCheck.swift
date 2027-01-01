@@ -283,7 +283,7 @@ final class CloudSyncCheck {
         try await settle()
         let (rowID, secretRow) = (try await row(id)?.id ?? 0, try await row(secret)?.id ?? 0)
         await database.updateItemTemporary(id: rowID, isTemporary: true)
-        await database.updateItemTag(id: secretRow, tagId: HistoryRecord.sensitiveTagId)
+        await database.updateItemTags(ids: [secretRow], tagId: HistoryRecord.sensitiveTagId)
         try await settle()
         for id in [id, secret] {
             try await expect(try await phoneClip(id) == nil, "a clip that became private is still on the phone")
@@ -296,7 +296,7 @@ final class CloudSyncCheck {
         // It becomes private and is deleted before anything is sent.
         let quick = try await save("becomes sensitive and goes", age: 4)
         try await settle()
-        await database.updateItemTag(id: try await row(quick)?.id ?? 0, tagId: HistoryRecord.sensitiveTagId)
+        await database.updateItemTags(ids: [try await row(quick)?.id ?? 0], tagId: HistoryRecord.sensitiveTagId)
         let isGone = await store.deleteItemByUniqueId(quick)
         try await expect(isGone, "the sensitive clip was not deleted")
         try await settle()
@@ -326,7 +326,7 @@ final class CloudSyncCheck {
         let index = store.items.firstIndex { $0.uniqueId == id }
         try await expect(index.map { $0 > 3 } == true, "a clip from the phone is at \(index ?? -1) in the panel")
         try await expect(isSorted(store.items), "the panel is out of order")
-        try await expect(isSorted(store.recentItemsCache), "the recent clips are out of order")
+        try await expect(store.openingWindow.map { isSorted($0.items) } == true, "the recent clips are out of order")
         try await expect(store.lastChangeType == .synced, "a clip from the phone would move the selection")
         try await expect(store.items.first { $0.uniqueId == id }?.customTitle == "From the phone", "the name of a new clip is missing")
         try await expect(try await outbox().isEmpty, "a clip from the phone came back as an echo")
@@ -343,13 +343,13 @@ final class CloudSyncCheck {
         try await settle()
         try await expect(shown?.customTitle == "Renamed", "a name did not reach the open panel")
         try await expect(shown?.tagId == DeckUserDefaults.userTags.first?.id, "a tag did not reach the open panel")
-        try await expect(store.items.first === shown, "a clip that was used on the phone is not first")
+        try await expect(store.items.first { $0.tagId != DeckTag.importantTagId } === shown, "a clip that was used on the phone is not first")
 
         try await phone.edit { try $0.delete(DocumentKey(.clip, id)) }
         try await settle()
         try await expect(try await row(id) == nil, "a clip that was deleted on the phone is still in the history")
         try await expect(!store.items.contains { $0.uniqueId == id }, "a clip that was deleted on the phone is still in the panel")
-        try await expect(!store.recentItemsCache.contains { $0.uniqueId == id }, "a clip that was deleted on the phone is still remembered")
+        try await expect(store.openingWindow?.items.contains { $0.uniqueId == id } == false, "a clip that was deleted on the phone is still remembered")
         try await expect(NSPasteboard.general.changeCount == pasteboard, "sync wrote to the clipboard")
         try await expectQuiet("after receiving")
     }
@@ -930,7 +930,8 @@ final class CloudSyncCheck {
     private func userTagNames() -> [String] { DeckViewModel.shared.tags.filter { !$0.isSystem }.map(\.name) }
 
     private func isSorted(_ items: [ClipboardItem]) -> Bool {
-        zip(items, items.dropFirst()).allSatisfy { ($0.timestamp, $0.id ?? 0) > ($1.timestamp, $1.id ?? 0) }
+        func place(_ item: ClipboardItem) -> (Int, Int64, Int64) { (item.tagId == DeckTag.importantTagId ? 1 : 0, item.timestamp, item.id ?? 0) }
+        return zip(items, items.dropFirst()).allSatisfy { place($0) > place($1) }
     }
 
     // MARK: Expectations

@@ -88,10 +88,27 @@ enum HistoryStripCheck {
         try checkWheelJitter()
         try checkFractionalWheelRouting()
         try checkHistoryMotion()
+        try checkRemoval()
         try await checkRealIOSurfaceOwnershipAndTextFlush(window: window, problems: &problems)
 
         if !problems.isEmpty { throw Failure(description: problems.joined(separator: "\n")) }
         print("HISTORY_STRIP_OK")
+    }
+
+    /// SwiftUI takes a list out of its window while it renders. Whoever waits for events then makes it render again inside that, which crashes.
+    private static func checkRemoval() throws {
+        var hasWaited = false
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.entry.rawValue, true, 0) { _, _ in hasWaited = true }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        defer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
+        let frame = NSRect(x: 0, y: 0, width: 800, height: 300)
+        for strip in [HistoryStripView(frame: frame), VerticalHistoryStripView(frame: frame)] as [NSView] {
+            let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+            window.contentView?.addSubview(strip)
+            hasWaited = false
+            strip.removeFromSuperview()
+            guard !hasWaited else { throw Failure(description: "\(type(of: strip)) waits for events while it leaves its window") }
+        }
     }
 
     /// Inspect the installed Core Animation transactions before the run loop can advance them.

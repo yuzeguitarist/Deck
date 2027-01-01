@@ -44,7 +44,8 @@ enum PanelCheck {
         DeckUserDefaults.pasteDirectly = false
         DeckUserDefaults.contextAwareEnabled = false
         let run = environment["DECK_MEMOPT_RUN"]
-        if run == "history-edits" || run == "shortcuts" || run == "undo" || run == "history-motion" {
+        let important = run.flatMap { $0.hasPrefix("important-first") ? $0.dropFirst("important-first".count) : nil }
+        if run == "history-edits" || run == "shortcuts" || run == "undo" || run == "history-motion" || important != nil {
             MainWindowController.isStaged = true
             guard let window = panel.window, !window.canBecomeKey, !window.canBecomeMain else {
                 throw Failure(description: "a staged history panel could take keyboard focus")
@@ -57,6 +58,10 @@ enum PanelCheck {
             if run == "shortcuts" {
                 try await rapidToggles()
                 try await reopening()
+            }
+            if let important {
+                try await importantFirst(manager, part: important, output.isEmpty ? nil : URL(fileURLWithPath: output, isDirectory: true))
+                return try finish()
             }
             _ = try await fill(manager)
             if run == "history-motion" {
@@ -619,7 +624,7 @@ enum PanelCheck {
         try await open(.horizontal)
         let old = try item(5)
         guard let id = old.id else { return }
-        await manager.updateItemTag(id: id, tagId: 7)
+        await manager.updateItemTags(ids: [id], tagId: 7)
         old.updateTag(7)
         expect(await store.replaceText(of: old, with: "Item 5: changed") != nil, "the edit is not saved")
         try await settle(1_000)

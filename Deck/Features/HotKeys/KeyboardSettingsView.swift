@@ -40,7 +40,7 @@ struct KeyboardSettingsView: View {
         switch queueQuickSelectAnchor {
         case .leftmost:
             return String(
-                format: NSLocalizedString("%@1 选择最左侧的卡片，%@2 选择下一张。", comment: "Queue quick select hint: leftmost anchor"),
+                format: NSLocalizedString("%@1 选择历史中的第一张卡片，%@2 选择下一张。", comment: "Queue quick select hint: anchor at the first card of the history"),
                 quickPasteNumberModifier.symbol,
                 quickPasteNumberModifier.symbol
             )

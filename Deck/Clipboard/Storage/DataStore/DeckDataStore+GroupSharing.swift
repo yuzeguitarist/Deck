@@ -17,14 +17,11 @@ extension DeckDataStore {
 
         // A group can span pages and include copies of existing rows. Read the resulting
         // window and its cursor together in database order.
-        captureCountRequestSerial &+= 1
+        historyDidChange()
+        openingWindow = nil
         applyHistoryCount(await readHistoryCount())
         if searchSerial == receivingSearchSerial, !isBrowsingFilteredHistory {
-            if isPanelPresenting || isPreparingInitialPresentation || preparedSnapshot != nil {
-                retryPreparedPresentation()
-            } else {
-                await loadInitialData()
-            }
+            await loadInitialData()
         }
 
         await log.info("Received group '\(group.name)' with \(receivedItems.count) items")

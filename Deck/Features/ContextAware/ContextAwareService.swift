@@ -406,7 +406,9 @@ final class ContextAwareService {
     }
 
     /// Reorder with a previously captured context snapshot. This is the hot path used by the panel.
-    func reorderItems(_ items: [ClipboardItem], snapshot: RankingSnapshot) -> [ClipboardItem] {
+    /// The items before `start` stay where they are.
+    func reorderItems(_ items: [ClipboardItem], from start: Int = 0, snapshot: RankingSnapshot) -> [ClipboardItem] {
+        guard start == 0 else { return Array(items[..<start]) + reorderItems(Array(items[start...]), snapshot: snapshot) }
         guard DeckUserDefaults.contextAwareEnabled else { return items }
         guard items.count > 1 else { return items }
 

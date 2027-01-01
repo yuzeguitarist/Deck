@@ -53,7 +53,7 @@ struct HistoryListView: View {
         switch DeckUserDefaults.queueQuickSelectAnchor {
         case .leftmost:
             return String.localizedStringWithFormat(
-                NSLocalizedString("%@ 从最左侧开始", comment: "Queue quick select hint: leftmost"),
+                NSLocalizedString("%@ 从历史中的第一张卡片开始", comment: "Queue quick select hint: first card of the history"),
                 quickPasteNumberShortcutText
             )
         case .focused:
@@ -77,7 +77,7 @@ struct HistoryListView: View {
         if pasteQueue.isQueueMode {
             return dataStore.items
         }
-        if dataStore.lastChangeType == .listTail || dataStore.lastChangeType == .loadPrevious {
+        if dataStore.startsAtOldest {
             return dataStore.items
         }
         if DeckUserDefaults.contextAwareEnabled, let rankedHistory, !rankedHistory.items.isEmpty,
@@ -87,7 +87,22 @@ struct HistoryListView: View {
         return dataStore.items
     }
 
+    /// What the list opens with: the newest clip, or the first one of a ranked history. The clips in front are not ranked.
+    var openingItem: ClipboardItem? {
+        dataStore.listWindow.opening.flatMap { displayItems[safe: $0] }
+    }
+
+    var quickPasteList: DeckQuickPasteResolver.List {
+        .init(items: displayItems, historyStart: dataStore.listWindow.historyStart)
+    }
+
     var activeHistoryEdit: HistoryEdit? {
+        if case .moved(let id) = dataStore.lastChangeType {
+            // A ranked list may still show the previous places for one update.
+            let start = dataStore.listWindow.historyStart
+            guard displayItems.prefix(start).elementsEqual(dataStore.items.prefix(start), by: ===) else { return nil }
+            return HistoryEdit(id: id, publication: dataStore.searchPublicationSerial, animated: !reduceMotion)
+        }
         guard let historyEdit, dataStore.isPanelActive,
               historyEdit.publication == dataStore.searchPublicationSerial else { return nil }
         // A ranked list may still show the previous order for one update.
@@ -100,10 +115,10 @@ struct HistoryListView: View {
         item.id.flatMap(vm.markedItemIDs.firstIndex).map { $0 + 1 }
     }
 
-    func quickPasteOverlayMap(for items: [ClipboardItem]) -> [ClipboardItem.ID: Int] {
+    func quickPasteOverlayMap() -> [ClipboardItem.ID: Int] {
         // With several items selected, the numbers are those of the selection.
         guard isQuickPasteModifierHeld, vm.markedItemIDs.isEmpty else { return [:] }
-        return DeckQuickPasteResolver.quickPasteNumbers(in: items, selectedItemId: selectedId)
+        return DeckQuickPasteResolver.quickPasteNumbers(in: quickPasteList, selectedItemId: selectedId)
     }
 
     var shouldShowInitialLoadingState: Bool {
@@ -222,8 +237,8 @@ struct HistoryListView: View {
             }
         }
         // Keep selection updates active while the list switches to or from the empty state.
-        .onChange(of: dataStore.historySelectionUpdate) { _, _ in
-            handleItemsChanged()
+        .onChange(of: dataStore.historySelectionUpdate) { previous, _ in
+            handleItemsChanged(from: rankedHistory?.items ?? previous.items)
         }
         .onChange(of: preview.map(ObjectIdentifier.init)) { _, _ in
             if let preview {

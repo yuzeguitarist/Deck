@@ -7,12 +7,6 @@ extension DeckDataStore {
         panelEdits.history.last?.snapshot.generation == sqlManager.currentStorageGeneration
     }
 
-    private var historyWindow: HistoryWindow<ClipboardItem> {
-        HistoryWindow(items: items, hasNewer: hasNewerDataBeforeCurrentWindow, hasOlder: hasMoreData) { item in
-            .init(timestamp: item.timestamp, id: item.id ?? 0)
-        }
-    }
-
     func deleteFromPanel(
         _ selected: [ClipboardItem],
         confirmPermanent: @escaping () -> Bool,
@@ -31,7 +25,7 @@ extension DeckDataStore {
             identities: Dictionary(uniqueKeysWithValues: selection),
             paths: selected.filter { $0.pasteboardType == .fileURL }.flatMap(\.normalizedFilePaths)
         )
-        let edges = isBrowsingFilteredHistory ? nil : historyWindow.edges(removing: removed)
+        let edges = isBrowsingFilteredHistory ? nil : listWindow.edges(removing: removed)
         panelEdits.submit { [self] isCurrent in
             var result = await sqlManager.deleteFromPanel(request, budget: panelEdits.history.byteLimit)
             if case .needsPermanentConfirmation = result {
@@ -60,7 +54,7 @@ extension DeckDataStore {
             }
             guard sqlManager.currentStorageGeneration == generation else { return }
             applyHistoryCount(count)
-            removeFromHistory(removed, localChange: hasNewerDataBeforeCurrentWindow ? .loadPrevious : .update)
+            removeFromHistory(removed, localChange: .update)
         }
     }
 
@@ -78,17 +72,7 @@ extension DeckDataStore {
             let count = await readHistoryCount()
             guard batch.snapshot.generation == sqlManager.currentStorageGeneration else { return }
             applyHistoryCount(count)
-            if preparedSnapshot != nil || isPreparingInitialPresentation { retryPreparedPresentation() }
-            if isPanelActive && !isBrowsingFilteredHistory {
-                var window = historyWindow
-                window.restore(saved, at: batch.window)
-                lastChangeType = hasNewerDataBeforeCurrentWindow ? .loadPrevious : .update
-                items = window.items
-                if !hasNewerDataBeforeCurrentWindow { cacheRecentItems(items) }
-            }
-            if !isPanelActive || isBrowsingFilteredHistory || hasNewerDataBeforeCurrentWindow {
-                cacheRecentItems(merging(saved, into: recentItemsCache, hasNewer: false, hasOlder: totalCount > recentItemsCache.count + saved.count))
-            }
+            restoreToHistory(saved, at: batch.window)
             guard isCurrent(), isPanelActive else { return }
             let returned = Set(restored)
             select(batch.selection.filter(returned.contains))

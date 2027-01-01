@@ -1685,50 +1685,50 @@
         }
       }
     },
-    "%@ 从最左侧开始" : {
-      "comment" : "Queue quick select hint: leftmost",
+    "%@ 从历史中的第一张卡片开始" : {
+      "comment" : "Queue quick select hint: first card of the history",
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ beginnt bei der linken Karte"
+            "value" : "%@ beginnt bei der ersten Karte im Verlauf"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ starts from the leftmost card"
+            "value" : "%@ starts from the first card in history"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ commence depuis la carte la plus à gauche"
+            "value" : "%@ commence depuis la première carte de l’historique"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ で左端のカードから開始"
+            "value" : "%@ で履歴の最初のカードから開始"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@로 가장 왼쪽 카드부터 시작"
+            "value" : "%@로 기록의 첫 번째 카드부터 시작"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ 从最左侧开始"
+            "value" : "%@ 从历史中的第一张卡片开始"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ 從最左側開始"
+            "value" : "%@ 從歷史記錄中的第一張卡片開始"
           }
         }
       }
@@ -2016,49 +2016,49 @@
         }
       }
     },
-    "%@1 选择最左侧的卡片，%@2 选择下一张。" : {
-      "comment" : "Queue quick select hint: leftmost anchor",
+    "%@1 选择历史中的第一张卡片，%@2 选择下一张。" : {
+      "comment" : "Queue quick select hint: anchor at the first card of the history",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@1 wählt die Karte ganz links, %2$@2 die nächste."
+            "value" : "%1$@1 wählt die erste Karte im Verlauf, %2$@2 die nächste."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@1 selects the leftmost card, %2$@2 the next one."
+            "value" : "%1$@1 selects the first card in history, %2$@2 the next one."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@1 sélectionne la carte la plus à gauche, %2$@2 la suivante."
+            "value" : "%1$@1 sélectionne la première carte de l’historique, %2$@2 la suivante."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@1 で左端のカード、%2$@2 で次のカードを選択します。"
+            "value" : "%1$@1 で履歴の最初のカード、%2$@2 で次のカードを選択します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@1은 가장 왼쪽 카드를, %2$@2는 다음 카드를 선택합니다."
+            "value" : "%1$@1은 기록의 첫 번째 카드를, %2$@2는 다음 카드를 선택합니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@1 选择最左侧的卡片，%@2 选择下一张。"
+            "value" : "%@1 选择历史中的第一张卡片，%@2 选择下一张。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@1 選擇最左側的卡片，%2$@2 選擇下一張。"
+            "value" : "%1$@1 選擇歷史記錄中的第一張卡片，%2$@2 選擇下一張。"
           }
         }
       }
@@ -29247,53 +29247,6 @@
         }
       }
     },
-    "最左侧卡片" : {
-      "comment" : "Queue quick select anchor: leftmost card",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Linkeste Karte"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Leftmost card"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Carte la plus à gauche"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "左端のカード"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "맨 왼쪽 카드"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最左侧卡片"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最左側卡片"
-          }
-        }
-      }
-    },
     "最近 7 天" : {
       "comment" : "Statistics: copied in the last 7 days",
       "localizations" : {
@@ -32480,6 +32433,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "即時計算"
+          }
+        }
+      }
+    },
+    "历史中的第一张卡片" : {
+      "comment" : "Queue quick select anchor: first card of the history",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erste Karte im Verlauf"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "First card in history"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Première carte de l’historique"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "履歴の最初のカード"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기록의 첫 번째 카드"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "历史中的第一张卡片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "歷史記錄中的第一張卡片"
           }
         }
       }

@@ -14,8 +14,21 @@ final class DeckDataStore {
     static let shared = DeckDataStore()
     
     var items: [ClipboardItem] = []
+    /// The order of `items`.
+    var listOrder = HistoryOrder.importantFirst
+    /// Counts the changes of tags that loaded clips have. Cards that show a tag are drawn again for it.
+    var tagRevision: UInt64 = 0
+    /// Whether the list was opened at its oldest end. It then shows the history as it happened, without ranking.
+    var startsAtOldest = false
+    /// Where clips that were used stand until the list may move again. In the history they are the newest already.
     @ObservationIgnored
-    var recentItemsCache: [ClipboardItem] = []
+    var heldPlaces: [Int64: HistoryPlace] = [:]
+    /// The history as the panel opens with it. Nil when only the database knows that.
+    @ObservationIgnored
+    var openingWindow: HistoryWindow<ClipboardItem>?
+    /// Counts the changes that lists have to take. What was read before one is read again.
+    @ObservationIgnored
+    var historyRevision: UInt64 = 0
     #if DEBUG
     @ObservationIgnored
     var historyLoadGeneration: UInt64 = 0
@@ -44,7 +57,7 @@ final class DeckDataStore {
     @ObservationIgnored
     var isPanelPresenting: Bool = false
     
-    enum ChangeType {
+    enum ChangeType: Equatable {
         case loadMore
         case loadPrevious
         case search
@@ -53,10 +66,12 @@ final class DeckDataStore {
         case update
         /// Fetches the last page from the database in one query and replaces the list (no intermediate pages).
         case listTail
-        /// Fetches the newest page from the database in one query and replaces the list (mirrors listTail; used by Ctrl+A to truly return to the newest).
+        /// Opens the list at the newest item again and replaces it (mirrors listTail; used by Ctrl+A to truly return to the newest).
         case listHead
         /// Another device changed clips in the list. Nothing else about the list changes.
         case synced
+        /// The person gave clips of the list another place, and they slide there.
+        case moved(UUID)
     }
     var lastChangeType: ChangeType = .reset
     /// Set while the list must not move under the pointer, as when the panel is kept open or several items are selected.
@@ -159,8 +174,6 @@ final class DeckDataStore {
     var preparedCommitWhenReady: Bool = false
     @ObservationIgnored
     var preparedCommittedDuringPresentation: Bool = false
-    @ObservationIgnored
-    var presentationLiveInserts: [ClipboardItem] = []
     @ObservationIgnored
     var pendingMissingFileUniqueIds: Set<String> = []
     @ObservationIgnored

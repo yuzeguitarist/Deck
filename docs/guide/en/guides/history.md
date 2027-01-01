@@ -27,8 +27,12 @@ In the vertical layout, turn on **Compact List** to show each item on one line.
 
 Right-click an item to change how Deck treats it:
 
-- **Mark as Important** keeps the item out of automatic cleanup and lists it under the **Important** chip. Choose **Remove Important** to undo it.
+- **Mark as Important** puts the item at the front of the list under **All**, before the rest of your history, and keeps it out of automatic cleanup. A pin on the card shows that it is important. Choose **Remove Important** to put it back where it was.
 - **Mark as Temporary** deletes the item right after you paste it. Choose **Remove Temporary** to undo it.
+
+You can also drag an item onto the **Important** chip. The chip lists only the important items.
+
+New items appear behind the important ones. Deck still opens with your newest item selected, and **⌘1** to **⌘9** count from the first item behind the important ones. Press **←**, or **↑** in the vertical layout, to reach the important items from there. Searches, tags, and the other chips keep their own order.
 
 ## Select several items
 

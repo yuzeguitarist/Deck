@@ -64,12 +64,12 @@ extension HistoryListView {
             if allowSelectionRepair,
                let current = selectedId,
                !dataStore.items.contains(where: { $0.id == current }) {
-                selectedId = dataStore.items.first?.id
+                selectedId = openingItem?.id
             }
             return
         }
         
-        let orderedItems = ContextAwareService.shared.reorderItems(dataStore.items, snapshot: snapshot)
+        let orderedItems = ContextAwareService.shared.reorderItems(dataStore.items, from: dataStore.listWindow.historyStart, snapshot: snapshot)
         rankedHistory = .init(searchPublication: dataStore.searchPublicationSerial, items: orderedItems)
         if log.isEnabled(.debug) {
             let topReordered = orderedItems.prefix(9).map { $0.itemType.rawValue }.joined(separator: ",")
@@ -88,7 +88,7 @@ extension HistoryListView {
         if allowSelectionRepair,
            let current = selectedId,
            !orderedItems.contains(where: { $0.id == current }) {
-            selectedId = orderedItems.first?.id
+            selectedId = openingItem?.id
         }
 
     }

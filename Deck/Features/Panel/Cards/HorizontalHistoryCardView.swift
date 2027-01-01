@@ -82,6 +82,7 @@ final class HorizontalHistoryCardView: NSView, NSTextFieldDelegate, DeferredText
     var isSelected: Bool = false
     var quickPasteNumber: Int?
     private var drawnAsMissing = false
+    private var drawnAsImportant = false
     var selectionNumber: Int?
     var badge: ItemBadge? { ItemBadge(selectionNumber: selectionNumber, quickPasteNumber: quickPasteNumber) }
     var queuePosition: Int?
@@ -133,7 +134,8 @@ final class HorizontalHistoryCardView: NSView, NSTextFieldDelegate, DeferredText
     let appIconLayer = HorizontalHistoryCardView.makeLayer()
     let headerTextSurfaceLayer = HorizontalHistoryCardView.makeLayer()
     let typeIconLayer = HorizontalHistoryCardView.makeLayer()
-    let timerIconLayer = HorizontalHistoryCardView.makeLayer()
+    /// Tells at the right edge of the header how long the item stays.
+    let markIconLayer = HorizontalHistoryCardView.makeLayer()
 
     // Body
     let contentLayer = HorizontalHistoryCardView.makeLayer()
@@ -279,6 +281,7 @@ final class HorizontalHistoryCardView: NSView, NSTextFieldDelegate, DeferredText
         let appearanceDark = isDarkAppearance
         let appearanceChanged = lastAppearanceDark != appearanceDark
         let missingChanged = drawnAsMissing != item.isMissingFile
+        let markChanged = drawnAsImportant != item.isImportant
 
         self.onTap = onTap
         self.onTogglePreview = onTogglePreview
@@ -293,6 +296,7 @@ final class HorizontalHistoryCardView: NSView, NSTextFieldDelegate, DeferredText
         self.dwellGeneration = dwellGeneration
         self.lastAppearanceDark = appearanceDark
         self.drawnAsMissing = item.isMissingFile
+        self.drawnAsImportant = item.isImportant
 
         let wasActive = isSlotActive
         self.isSlotActive = true
@@ -360,7 +364,7 @@ final class HorizontalHistoryCardView: NSView, NSTextFieldDelegate, DeferredText
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if itemChanged || sizeChanged || appearanceChanged || queueChanged || missingChanged || !wasActive {
+        if itemChanged || sizeChanged || appearanceChanged || queueChanged || missingChanged || markChanged || !wasActive {
             applyColorsAndTypography(for: item)
             updateContentPresentation(for: item)
         } else {

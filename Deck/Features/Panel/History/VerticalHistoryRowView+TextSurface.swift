@@ -23,10 +23,15 @@ extension VerticalHistoryRowView {
     }
 
     /// The badge stands in the line of the subtitle, below the date, or in the only line there is.
-    private func badgeTop(rowHeight h: CGFloat) -> CGFloat {
+    func badgeTop(rowHeight h: CGFloat) -> CGFloat {
         let middle = isCompact ? h * 0.5 : (h + 17 + 2) * 0.5
         return (middle - ItemBadge.height * 0.5).rounded()
     }
+
+    static let pinSize: CGFloat = 12
+
+    /// What the pin takes from the only line of a compact row, with the space beside it.
+    var pinWidth: CGFloat { isCompact && hasPin ? Self.pinSize + Const.space4 : 0 }
 
     var hasMarks: Bool {
         currentQueuePosition != nil || (currentItem?.isTemporary ?? false)
@@ -52,7 +57,7 @@ extension VerticalHistoryRowView {
         let trailingWidth: CGFloat = isCompact ? 56 : Const.verticalRowTrailingWidth
         let trailingX = max(hPad + iconSize + Const.space8, w - hPad - trailingWidth)
         let textX = hPad + iconSize + Const.space8
-        let textWidth = max(20, trailingX - textX - Const.space8)
+        let textWidth = max(20, trailingX - textX - Const.space8 - pinWidth)
         let surfaceW = max(1, w - hPad - textX)
         let trailingLocalX = trailingX - textX
 
@@ -76,9 +81,9 @@ extension VerticalHistoryRowView {
         let cacheKey: String
         if useSharedImmutable {
             // Content-addressed key (no item.uniqueId): all identical image rows share one Tier A IOSurface.
-            cacheKey = "vi|\(compact ? 1 : 0)|\(dark ? 1 : 0)|\(Int(surfaceW.rounded()))x\(Int(surfaceH.rounded()))@\(Int(scale.rounded()))|\(badgeKey)|\(queuePos ?? -1)|\(item.isTemporary ? 1 : 0)|\(multiCount)|\(hasCustomTitle ? 1 : 0)|\(titleText)|\(item.appName)|\(dateStr)"
+            cacheKey = "vi|\(compact ? 1 : 0)|\(Int(pinWidth))|\(dark ? 1 : 0)|\(Int(surfaceW.rounded()))x\(Int(surfaceH.rounded()))@\(Int(scale.rounded()))|\(badgeKey)|\(queuePos ?? -1)|\(item.isTemporary ? 1 : 0)|\(multiCount)|\(hasCustomTitle ? 1 : 0)|\(titleText)|\(item.appName)|\(dateStr)"
         } else {
-            cacheKey = "v|\(item.uniqueId)|\(compact ? 1 : 0)|\(dark ? 1 : 0)|\(Int(surfaceW.rounded()))x\(Int(surfaceH.rounded()))@\(Int(scale.rounded()))|\(badgeKey)|\(queuePos ?? -1)|\(item.isTemporary ? 1 : 0)|\(dateStr)|\(item.displayTitle ?? "")"
+            cacheKey = "v|\(item.uniqueId)|\(compact ? 1 : 0)|\(Int(pinWidth))|\(dark ? 1 : 0)|\(Int(surfaceW.rounded()))x\(Int(surfaceH.rounded()))@\(Int(scale.rounded()))|\(badgeKey)|\(queuePos ?? -1)|\(item.isTemporary ? 1 : 0)|\(dateStr)|\(item.displayTitle ?? "")"
         }
 
         if cacheKey == lastTextCacheKey && textSurfaceLayer.contents != nil {
