@@ -13,7 +13,11 @@ extension PanelCheck {
     private static var clock = Int64(Date().timeIntervalSince1970) - 86_400
 
     static func importantFirst(_ manager: DeckSQLManager, part: Substring, _ folder: URL?) async throws {
-        if part == "-pictures", let folder { return try await pictures(manager, folder) }
+        if part == "-pictures" {
+            guard let folder else { throw Failure(description: "the pictures need DECK_MEMOPT_OUTPUT") }
+            return try await pictures(manager, folder)
+        }
+        guard ["", "-horizontal", "-vertical", "-compact", "-changes"].contains(part) else { throw Failure(description: "important-first has no part \(part)") }
         func isWanted(_ name: String) -> Bool { part.isEmpty || part == "-" + name }
         for (name, layout) in [("horizontal", LayoutMode.horizontal), ("vertical", .vertical), ("compact", .vertical)] where isWanted(name) {
             viewModel.usesCompactRows = name == "compact"
@@ -110,6 +114,10 @@ extension PanelCheck {
         try await settle(100)
     }
 
+    private nonisolated static func occupyReader(of manager: DeckSQLManager) async {
+        _ = await manager.withReadDBAsync { _, _ in Thread.sleep(forTimeInterval: 0.5) }
+    }
+
     private static var pasted: String? { ClipboardService.shared.pasteboard.string(forType: .string) }
     private static func back(_ layout: LayoutMode) -> UInt16 { layout == .horizontal ? KeyCode.leftArrow : KeyCode.upArrow }
     private static func forward(_ layout: LayoutMode) -> UInt16 { layout == .horizontal ? KeyCode.rightArrow : KeyCode.downArrow }
@@ -160,6 +168,19 @@ extension PanelCheck {
             try await show(layout)
             expect(viewModel.focusedHistoryItemID == ids.last, "\(name): with \(count) important clips the newest copy, an important one, is not selected")
             expect(ids.last.map(inSight().contains) == true, "\(name): with \(count) important clips the newest copy is not in sight")
+            if store.items.allSatisfy(\.isImportant) {
+                // The clip of ⌘1 has to be read first. Whoever selects something else meanwhile does not get it.
+                let before = pasted
+                async let reading: Void = occupyReader(of: manager)
+                try await settle(50)
+                try postKey(digits[0], "1", .command)
+                try await settle(100)
+                viewModel.markedItemIDs = [ids[ids.count - 2]]
+                await reading
+                try await settle(400)
+                expect(pasted == before, "\(name): ⌘1 pastes \(pasted ?? "nothing") after something else was selected")
+                viewModel.markedItemIDs = []
+            }
             try await press(digits[0], "1", .command)
             guard await MemOptBenchmark.wait(5, { pasted == "\(count)-12" }) else {
                 expect(false, "\(name): with \(count) important clips in front, ⌘1 pastes \(pasted ?? "nothing")")
@@ -385,7 +406,7 @@ extension PanelCheck {
     }
 
     private static func checkMark(of id: Int64, isThere: Bool, _ state: String) throws {
-        guard let clip else { return }
+        guard let clip else { throw Failure(description: "\(state): no list") }
         var mark: CGRect?, others: [String: CGRect] = [:]
         if let card = views(of: HorizontalHistoryCardView.self, in: clip).first(where: { !$0.isHidden && $0.item?.id == id }) {
             mark = card.markIconLayer.isHidden || card.markIconLayer.contents == nil ? nil : card.markIconLayer.convert(card.markIconLayer.bounds, to: card.layer)

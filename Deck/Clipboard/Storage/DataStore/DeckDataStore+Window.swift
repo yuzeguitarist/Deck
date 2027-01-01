@@ -125,14 +125,16 @@ extension DeckDataStore {
             if isUsed(copy) { copy.updateTimestamp(to: item.timestamp) }
         }
         UnfinishedWork.begin()
-        sqlManager.recordPasteTimestamp(row: row, uniqueId: item.uniqueId, timestamp: item.timestamp) { [self] in
+        sqlManager.recordPasteTimestamp(row: row, uniqueId: item.uniqueId, timestamp: item.timestamp) { [self] isStored in
             Task {
                 defer { UnfinishedWork.end() }
                 guard row.storageGeneration == sqlManager.currentStorageGeneration else { return }
-                guard let shown, items.contains(where: { $0 === shown }) else {
-                    // A detached clip carries the old payload, not necessarily the row's current metadata.
-                    var current = openingWindow?.items.filter(isUsed) ?? []
+                guard isStored, let shown, items.contains(where: { $0 === shown }) else {
+                    // A detached clip carries the old payload, not necessarily the row's current metadata, and one
+                    // that could not be stored has a time that the database does not know.
+                    var current = isStored ? openingWindow?.items.filter(isUsed) ?? [] : []
                     if current.isEmpty { current = await fetchItems(ids: [row.id]) }
+                    heldPlaces[row.id] = nil
                     return placeInHistory(current, as: .update)
                 }
                 historyDidChange()

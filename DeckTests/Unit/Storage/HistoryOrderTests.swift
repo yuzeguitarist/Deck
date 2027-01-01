@@ -54,7 +54,7 @@ struct HistoryOrderTests {
     @Test("Pages of any size from any clip, in both directions, are the list", arguments: [HistoryOrder.newestFirst, .importantFirst])
     func pages(order: HistoryOrder) {
         let list = clips.sorted { place($0, in: order) > place($1, in: order) }
-        for limit in [1, 3, 8, 50] {
+        for limit in 1...clips.count + 1 {
             #expect(read(order, .older, from: nil, limit: limit) == Array(list.prefix(limit)))
             #expect(read(order, .newer, from: nil, limit: limit) == list.suffix(limit).reversed())
             for (index, clip) in list.enumerated() {

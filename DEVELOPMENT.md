@@ -201,7 +201,7 @@ fails when it is not where AppKit draws it or when the list is not beside it.
 behind the desktop. It needs `CFFIXED_USER_HOME` and `DECK_MEMOPT_PASTEBOARD`.
 `DECK_MEMOPT_RUN=dark` does it in the dark appearance, and `dragging` or `dragging-dark` only drags. `vertical` only
 checks the bars of the vertical panel. `important-first` checks where the panel opens, its numbers, keys and marks with
-few and many Important items, and `important-first-pictures` takes pictures of them. `image-text` or
+few and many Important items, and `important-first-pictures` writes pictures of them into `DECK_MEMOPT_OUTPUT`. `image-text` or
 `image-text-dark` only recognizes the text of images and selects it in the preview. `DECK_MEMOPT_RUN=soak` uses the panel for
 a few minutes instead and fails when it keeps the processor busy or its memory grows.
 

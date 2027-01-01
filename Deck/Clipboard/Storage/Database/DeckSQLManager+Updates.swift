@@ -151,19 +151,20 @@ extension DeckSQLManager {
         return persisted || (Col.id == pending.key && Col.uniqueId == "")
     }
 
+    /// Calls back with whether the database has the time now.
     nonisolated func recordPasteTimestamp(
-        row: HistoryRowID, uniqueId: String, timestamp: Int64, completion: @escaping @MainActor () -> Void
+        row: HistoryRowID, uniqueId: String, timestamp: Int64, completion: @escaping @MainActor (Bool) -> Void
     ) {
         // Submit timestamps in the same order as the paste calls.
         dbQueue.async { [weak self] in
-            defer { DispatchQueue.main.async(execute: completion) }
-            guard let self, self.currentStorageGeneration == row.storageGeneration else { return }
-            self.withDB {
-                guard let db = self.db, let table = self.table else { return }
+            let isStored = self?.withDB {
+                guard let self, self.currentStorageGeneration == row.storageGeneration, let db = self.db, let table = self.table else { return false }
                 let identity = self.historyIdentity(uniqueId)
                 let query = table.filter(Col.id == row.id && identity && Col.ts != timestamp)
                 _ = try db.run(query.update(Col.ts <- timestamp))
-            }
+                return true
+            } ?? false
+            DispatchQueue.main.async { completion(isStored) }
         }
     }
 

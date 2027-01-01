@@ -7,26 +7,26 @@ EXTENDS Naturals, Sequences, FiniteSets, TLC
 \* and the list hears of it later, so a page can be older or newer than what is shown.
 CONSTANTS Bug, Clips, PageSize, MaxTime, MaxPending
 
-None == [time |-> 0, important |-> FALSE]
-ASSUME None.time = 0
+None(c) == [clip |-> c, time |-> 0, important |-> FALSE]
 
 VARIABLES
     stored,    \* What the database says of each clip. Time 0 is a clip that is not there.
-    clock,
     shown,     \* The list: numbers of clips, as they are on the screen.
-    places,    \* Where the list believes that its clips stand.
+    places,    \* Where the list believes that its clips stand, and nothing of other clips.
     before,    \* Whether the list says that there are clips beyond either end.
     after,
     pending,   \* Changes that are in the database and not yet in the list.
-    reading    \* A page on its way: the snapshot it was read from, and whether the list changed since.
-vars == <<stored, clock, shown, places, before, after, pending, reading>>
+    reading    \* A page on its way: the snapshot it was read from, and what the list was then.
+vars == <<stored, shown, places, before, after, pending, reading>>
 
 Front(p) == p.important /\ Bug # "one-order"
-Above(p, q) == IF Front(p) # Front(q) THEN Front(p) ELSE p.time > q.time
+\* Several clips can have the same second. The number of the row decides between them.
+Newer(p, q) == IF p.time # q.time THEN p.time > q.time ELSE p.clip > q.clip
+Above(p, q) == IF Front(p) # Front(q) THEN Front(p) ELSE Newer(p, q)
 Live(db) == {c \in Clips : db[c].time > 0}
 
 \* The real order, which a wrong one is measured with.
-Before(db, c, d) == IF db[c].important # db[d].important THEN db[c].important ELSE db[c].time > db[d].time
+Before(db, c, d) == IF db[c].important # db[d].important THEN db[c].important ELSE Newer(db[c], db[d])
 
 RECURSIVE Sort(_, _)
 Sort(s, db) == IF s = {} THEN <<>>
@@ -37,7 +37,7 @@ Take(s, n) == SubSeq(s, 1, IF Len(s) < n THEN Len(s) ELSE n)
 Last(s, n) == SubSeq(s, IF Len(s) < n THEN 1 ELSE Len(s) - n + 1, Len(s))
 
 \* The list opens with the newest clip, and with a page of what is before it.
-Newest(db) == CHOOSE c \in Live(db) : \A d \in Live(db) : db[c].time >= db[d].time
+Newest(db) == CHOOSE c \in Live(db) : \A d \in Live(db) \ {c} : Newer(db[c], db[d])
 Open(db) ==
     IF Live(db) = {} THEN [items |-> <<>>, before |-> FALSE, after |-> FALSE]
     ELSE LET start == Newest(db)
@@ -46,13 +46,13 @@ Open(db) ==
          IN [items |-> Last(newer, PageSize) \o Take(older, PageSize),
              before |-> Len(newer) > PageSize, after |-> Len(older) > PageSize]
 
+Of(db, items) == [c \in Clips |-> IF c \in Range(items) THEN db[c] ELSE None(c)]
+
 Init ==
-    /\ stored \in {db \in [Clips -> [time : 0..Cardinality(Clips), important : BOOLEAN]] :
-                     /\ \A c \in Clips : db[c].time \in {0, c}
-                     /\ \A c \in Clips : db[c].time = 0 => ~db[c].important}
-    /\ clock = Cardinality(Clips)
+    /\ stored \in {db \in [Clips -> [clip : Clips, time : 0..MaxTime, important : BOOLEAN]] :
+                     \A c \in Clips : db[c].clip = c /\ (db[c].time = 0 => ~db[c].important)}
     /\ LET w == Open(stored) IN shown = w.items /\ before = w.before /\ after = w.after
-    /\ places = stored
+    /\ places = Of(stored, shown)
     /\ pending = <<>>
     /\ reading = <<>>
 
@@ -62,9 +62,13 @@ Write(c, row) ==
     /\ stored' = [stored EXCEPT ![c] = row]
     /\ pending' = Append(pending, [clip |-> c, row |-> row])
     /\ UNCHANGED <<shown, places, before, after, reading>>
-Copy(c) == clock < MaxTime /\ clock' = clock + 1 /\ Write(c, [time |-> clock + 1, important |-> stored[c].important])
-Mark(c) == stored[c].time > 0 /\ Write(c, [stored[c] EXCEPT !.important = ~@]) /\ UNCHANGED clock
-Delete(c) == stored[c].time > 0 /\ Write(c, None) /\ UNCHANGED clock
+\* A clip that is copied again or used gets a later time, which others may have too.
+Copy(c) == \E now \in (stored[c].time + 1)..MaxTime : Write(c, [stored[c] EXCEPT !.time = now])
+Mark(c) == stored[c].time > 0 /\ Write(c, [stored[c] EXCEPT !.important = ~@])
+Delete(c) == stored[c].time > 0 /\ Write(c, None(c))
+
+\* A change makes the list read a page again that is on its way, whatever it has.
+Stale == [changed |-> TRUE]
 
 Without(s, c) == SelectSeq(s, LAMBDA d : d # c)
 
@@ -79,40 +83,44 @@ Hear ==
                      /\ shown # <<>> \/ (~before /\ ~after)
                      /\ shown # <<>> => /\ ~(before /\ Above(change.row, places[Head(shown)]))
                                         /\ ~(after /\ Above(places[shown[Len(shown)]], change.row))
-       IN  /\ places' = known
-           /\ shown' = IF inside \/ (Bug = "no-ends" /\ change.row.time > 0) THEN Sort(Range(rest) \cup {c}, known) ELSE rest
+       IN  /\ shown' = IF inside \/ (Bug = "no-ends" /\ change.row.time > 0) THEN Sort(Range(rest) \cup {c}, known) ELSE rest
+           /\ places' = Of(known, shown')
     /\ pending' = Tail(pending)
-    /\ reading' = [i \in DOMAIN reading |-> [reading[i] EXCEPT !.changed = TRUE]]
-    /\ UNCHANGED <<stored, clock, before, after>>
+    /\ reading' = IF Bug = "stale-page" THEN reading ELSE [i \in DOMAIN reading |-> Stale]
+    /\ UNCHANGED <<stored, before, after>>
 
 \* A page is read from one snapshot. What it starts from is known when it is asked for.
 Ask(forward) ==
     /\ reading = <<>> /\ shown # <<>>
     /\ IF forward THEN after ELSE before
     /\ reading' = <<[forward |-> forward, from |-> places[IF forward THEN shown[Len(shown)] ELSE Head(shown)],
-                     db |-> stored, changed |-> FALSE]>>
-    /\ UNCHANGED <<stored, clock, shown, places, before, after, pending>>
+                     besides |-> Range(shown), db |-> stored, changed |-> FALSE]>>
+    /\ UNCHANGED <<stored, shown, places, before, after, pending>>
 
 \* A new copy, a filter that ends or a jump opens the list anew, also while a page is on its way.
 Reopen ==
     /\ pending = <<>>
     /\ LET w == Open(stored) IN shown' = w.items /\ before' = w.before /\ after' = w.after
-    /\ places' = stored
-    /\ UNCHANGED <<stored, clock, pending, reading>>
+    /\ places' = Of(stored, shown')
+    /\ UNCHANGED <<stored, pending, reading>>
+
+\* Whether the list still ends where the page starts.
+Fits(page) == shown # <<>> /\ page.from = places[IF page.forward THEN shown[Len(shown)] ELSE Head(shown)]
 
 Receive ==
     /\ reading # <<>>
     /\ reading' = <<>>
-    /\ UNCHANGED <<stored, clock, pending>>
+    /\ UNCHANGED <<stored, pending>>
     /\ LET page == reading[1]
-           beyond == Sort({c \in Live(page.db) : IF page.forward THEN Above(page.from, page.db[c]) ELSE Above(page.db[c], page.from)}, page.db)
+           \* A clip that the list shows elsewhere stays there until the list hears of its new place. The scan goes on past it.
+           elsewhere == IF Bug \in {"twice", "stuck"} THEN {} ELSE page.besides
+           beyond == Sort({c \in Live(page.db) \ elsewhere :
+                              IF page.forward THEN Above(page.from, page.db[c]) ELSE Above(page.db[c], page.from)}, page.db)
            part == IF page.forward THEN Take(beyond, PageSize) ELSE Last(beyond, PageSize)
-           \* A clip that the list shows elsewhere stays there until the list hears of its new place.
-           clips == SelectSeq(part, LAMBDA c : c \notin Range(shown) \/ Bug = "twice")
+           clips == SelectSeq(part, LAMBDA c : Bug # "stuck" \/ c \notin page.besides)
            more == Len(beyond) > PageSize
-           same == shown # <<>> /\ page.from = places[IF page.forward THEN shown[Len(shown)] ELSE Head(shown)]
        IN  \* A change that came meanwhile, or a list that ends elsewhere now, makes it read the page again.
-           IF (page.changed /\ Bug # "stale-page") \/ (~same /\ Bug # "other-list")
+           IF page.changed \/ (~Fits(page) /\ Bug # "other-list")
            THEN UNCHANGED <<shown, places, before, after>>
            ELSE /\ shown' = IF page.forward THEN shown \o clips ELSE clips \o shown
                 /\ places' = [c \in Clips |-> IF c \in Range(clips) THEN page.db[c] ELSE places[c]]
@@ -128,8 +136,8 @@ Early(c) ==
        IN  /\ places' = known
            /\ shown' = Sort(Range(shown), known)
            /\ pending' = <<[clip |-> c, row |-> row]>>
-    /\ reading' = [i \in DOMAIN reading |-> [reading[i] EXCEPT !.changed = TRUE]]
-    /\ UNCHANGED <<stored, clock, before, after>>
+    /\ reading' = IF Bug = "stale-page" THEN reading ELSE [i \in DOMAIN reading |-> Stale]
+    /\ UNCHANGED <<stored, before, after>>
 
 Next == \/ \E c \in Clips : Copy(c) \/ Mark(c) \/ Delete(c) \/ Early(c)
         \/ Hear \/ Receive \/ Reopen \/ Ask(TRUE) \/ Ask(FALSE)
@@ -137,6 +145,11 @@ Spec == Init /\ [][Next]_vars
 
 \* Never twice, whatever is on its way.
 Once == Cardinality(Range(shown)) = Len(shown)
+
+\* A page brings a clip, or the list ends there. Otherwise it would be read for ever.
+Progress ==
+    [][(reading # <<>> /\ reading' = <<>> /\ ~reading[1].changed /\ Fits(reading[1])) =>
+           Len(shown') > Len(shown) \/ ~(IF reading[1].forward THEN after' ELSE before')]_vars
 
 \* Once the list has heard of everything, it is one stretch of the real order, and its ends are true.
 Stretch ==

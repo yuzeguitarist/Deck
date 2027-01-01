@@ -124,6 +124,7 @@ extension MemOptBenchmark {
             try await outside(check, kind)
             try await interleaving(check, kind)
             try await pinned(check, kind)
+            try await pasting(check, kind)
             try await kept(check, kind)
             try await sequences(check, kind, seed: encrypted ? 2 : 1)
         }
@@ -358,7 +359,8 @@ extension MemOptBenchmark {
                     case "deleting": _ = await store.deleteItemByUniqueId(uniqueId)
                     case "copying": _ = await check.copy()
                     case "opening anew": await store.loadInitialData()
-                    default: _ = await store.jumpToTrueListTail()
+                    // The jump ends the reading that waits here, so it must not run in it.
+                    default: check.expect(await Task { await store.jumpToTrueListTail() }.value, "\(kind)the jump during a page does not happen")
                     }
                 }
                 await towardsOlder ? check.older() : check.newer()
@@ -402,6 +404,50 @@ extension MemOptBenchmark {
         store.keepsListPosition = false
         await store.loadInitialData()
         try await check.checkWindow("\(kind)after the pinned panel")
+        check.close()
+    }
+
+    /// What was used is the newest clip once the database has it, also when much else happens to it.
+    @MainActor
+    private static func pasting(_ check: ImportantFirst, _ kind: String) async throws {
+        let store = check.store
+        try await check.clear()
+        for index in 0..<400 { _ = try await check.insert(important: index % 2 == 0) }
+        await check.open()
+        guard await store.jumpToTrueListTail() else { throw BenchError("no jump to the oldest clip") }
+        for _ in 0..<2 { await check.newer() }
+
+        // More clips than a page has keep their places here, and are the next ones in the database.
+        store.keepsListPosition = true
+        for item in store.items.prefix(Const.pageSize + 20) { store.recordPaste(item) }
+        guard await wait(5, { UnfinishedWork.isEmpty }) else { throw BenchError("the pastes do not end") }
+        for _ in 0..<12 where store.hasNewerDataBeforeCurrentWindow { await check.newer() }
+        let shown = store.items.compactMap(\.id), all = try await check.wholeList()
+        check.expect(!store.hasNewerDataBeforeCurrentWindow && shown.count == all.count && Set(shown) == Set(all),
+                     "\(kind)after pasting more than a page from a pinned panel, \(shown.count) cards show \(Set(shown).count) clips of \(all.count), and there are more: \(store.hasNewerDataBeforeCurrentWindow)")
+        store.keepsListPosition = false
+        await store.loadInitialData()
+
+        // Another device deletes a clip while it is pasted here.
+        let gone = store.items[5]
+        guard gone.isImportant, let id = gone.id else { throw BenchError("no clip that was not used yet") }
+        try await check.manager.syncWork { _ = try $0.run("DELETE FROM ClipboardHistory WHERE id = ?", id) }
+        store.recordPaste(gone)
+        store.removeFromHistory([id])
+        guard await wait(5, { UnfinishedWork.isEmpty }) else { throw BenchError("the paste does not end") }
+        try await check.checkWindow("\(kind)a clip that was deleted elsewhere while it was pasted")
+        check.expect(store.heldPlaces.isEmpty, "\(kind)the place of a deleted clip is kept")
+
+        // The database refuses the new time.
+        try await check.manager.syncWork { try $0.execute("CREATE TRIGGER refuse BEFORE UPDATE OF timestamp ON ClipboardHistory BEGIN SELECT RAISE(ABORT, 'refused'); END") }
+        let refused = store.items[5]
+        guard refused.isImportant else { throw BenchError("no clip that was not used yet") }
+        store.recordPaste(refused)
+        guard await wait(5, { UnfinishedWork.isEmpty }) else { throw BenchError("the paste does not end") }
+        try await check.manager.syncWork { try $0.execute("DROP TRIGGER refuse") }
+        try await check.checkWindow("\(kind)a paste that could not be stored")
+        let stored = try await check.history().first { $0.id == refused.id }
+        check.expect(store.items.first { $0.id == refused.id }?.timestamp == stored?.timestamp, "\(kind)a paste that could not be stored changes the time of the clip")
         check.close()
     }
 

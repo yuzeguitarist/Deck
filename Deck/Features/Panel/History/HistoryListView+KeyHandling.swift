@@ -267,10 +267,13 @@ extension HistoryListView {
                 return nil
             }
             if dataStore.hasMoreData {
+                // The number belongs to what the panel shows now.
+                let shown = { (dataStore.searchSerial, dataStore.historyRevision, selectedId, vm.markedItemIDs, pasteQueue.isQueueMode) }
+                let asked = shown()
                 Task {
                     let list = await DeckQuickPasteResolver.resolvingHistory(dataStore: dataStore)
-                    guard dataStore.isPanelActive,
-                          let item = DeckQuickPasteResolver.itemForQuickPasteNumber(index + 1, in: list, selectedItemId: selectedId) else { return NSSound.beep() }
+                    guard dataStore.isPanelActive, shown() == asked else { return }
+                    guard let item = DeckQuickPasteResolver.itemForQuickPasteNumber(index + 1, in: list, selectedItemId: selectedId) else { return NSSound.beep() }
                     useQuickPasteItem(item)
                 }
                 return nil

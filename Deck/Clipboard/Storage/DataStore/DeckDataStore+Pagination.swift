@@ -53,14 +53,14 @@ extension DeckDataStore {
 
             while !Task.isCancelled && isPanelActive {
                 let (revision, cursor) = (historyRevision, nextListCursor)
-                guard let page = await listPage(in: listOrder, scanning: .older, after: cursor) else { return }
+                guard let page = await listPage(in: listOrder, scanning: .older, after: cursor, besides: shownIDs) else { return }
                 // The page may hold a clip that has another place now, or belong to a list that ended elsewhere.
                 guard historyRevision == revision, nextListCursor == cursor else { continue }
                 hasMoreData = page.hasMore
                 guard !page.items.isEmpty else { return }
                 currentPage += 1
                 paginationCursor = page.items.last.map(listOrder.place)
-                items.append(contentsOf: withoutShown(page.items))
+                items.append(contentsOf: page.items)
                 if items.count > Const.pageSize * 2 {
                     let keepStart = items.count - Const.pageSize * 2
                     evictOffWindowPayloads(keeping: keepStart..<items.count, padding: 0)
@@ -75,17 +75,13 @@ extension DeckDataStore {
         isFiltered ? paginationCursor : items.last.map(place(of:))
     }
 
-    /// A page can have a clip that the list shows elsewhere: one that is held there, or whose change the list has not
-    /// heard of yet.
-    private func withoutShown(_ page: [ClipboardItem]) -> [ClipboardItem] {
-        let shown = Set(items.compactMap(\.id))
-        return page.filter { !($0.id.map(shown.contains) ?? false) }
-    }
+    private var shownIDs: Set<Int64> { Set(items.compactMap(\.id)) }
 
     /// Keep the database order across page boundaries. One further match proves the next page exists,
-    /// even when the rules reject entire batches of rows.
+    /// even when the rules reject entire batches of rows. The scan goes on past the clips that the list shows
+    /// elsewhere: those that are held there, or whose change it has not heard of yet.
     private func listPage(
-        in order: HistoryOrder, scanning direction: HistoryOrder.Direction, after cursor: HistoryPlace? = nil
+        in order: HistoryOrder, scanning direction: HistoryOrder.Direction, after cursor: HistoryPlace? = nil, besides shown: Set<Int64> = []
     ) async -> (items: [ClipboardItem], hasMore: Bool)? {
         let serial = searchSerial
         let generation = sqlManager.currentStorageGeneration
@@ -103,7 +99,9 @@ extension DeckDataStore {
             guard !Task.isCancelled, isPanelActive, searchSerial == serial,
                   sqlManager.currentStorageGeneration == generation,
                   sqlManager.isEncryptedSearchScopeCurrent(scope) else { return nil }
-            matches += rules.isEmpty ? candidates : candidates.filter { rules.matches($0) }
+            matches += candidates.filter { item in
+                !(item.id.map(shown.contains) ?? false) && (rules.isEmpty || rules.matches(item))
+            }
             guard rows.count == limit, let next = rows.last.flatMap(order.place) else { break }
             position = next
         }
@@ -180,12 +178,12 @@ extension DeckDataStore {
 
         while true {
             let (revision, cursor) = (historyRevision, items.first.map(place(of:)))
-            guard let page = await listPage(in: listOrder, scanning: .newer, after: cursor) else { return false }
+            guard let page = await listPage(in: listOrder, scanning: .newer, after: cursor, besides: shownIDs) else { return false }
             guard items.first.map(place(of:)) == cursor else { return false }
             guard historyRevision == revision else { continue }
             hasNewerDataBeforeCurrentWindow = page.hasMore
             guard !page.items.isEmpty else { return false }
-            items.insert(contentsOf: withoutShown(page.items.reversed()), at: 0)
+            items.insert(contentsOf: page.items.reversed(), at: 0)
             lastChangeType = .loadPrevious
             return true
         }
