@@ -100,6 +100,9 @@ extension CloudSyncCheck {
 
     private func usedAgain() async throws {
         let id = Self.id("from the Mac")
+        // The history counts whole seconds.
+        let last = try await row(id)?.timestamp ?? 0
+        try await eventually("the second of its last use is over") { Int64(Date().timeIntervalSince1970) > last }
         let used = try await later()
         try await phone.edit { try $0.use(DocumentKey(.clip, id), at: used) }
         try await settle()

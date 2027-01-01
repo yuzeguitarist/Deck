@@ -23,8 +23,8 @@ extension ClipboardService {
         guard let received, universalClipboardFetch?.state != .underWay else { return }
         self.received = nil
         let (item, copied) = received
-        guard !isPaused, !isHandedOver, item.isSearchTextComplete,
-              pasteboard.changeCount == contents.changeCount, copied >= contents.copied else { return }
+        guard !isPaused, !isHandedOver, pasteboard.changeCount == contents.changeCount, copied >= contents.copied,
+              item.isSearchTextComplete else { return }
         guard !isOnPasteboard(item) else {
             contents.copied = copied
             return
